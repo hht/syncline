@@ -19,11 +19,16 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - Every synced column of the table keeps its name. A synced column cannot be named `space`: it fails the export.
 - The primary key must be `space` followed by the synced primary key, with no other unique index.
 
-Wire it into the space, naming each table's destination:
+Create it in the space's constructor, naming each table's destination:
 
 ```ts
     const d1 = d1Exporter(env.EXPORTS, ctx.id, { tables: { note: 'exported_note' } });
-    super(ctx, env, { note }, { exporters: { d1 }, ...exportDelay });
+```
+
+Then pass it in `exporters`, beside the example's exporter of [requests from devices](requests.md):
+
+```ts
+        exporters: { d1, requests: { position: async () => this.#requestsAt(), write: (chunk) => this.#sendRequests(chunk) } },
 ```
 
 - Each chunk is one D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch), which D1 runs as one transaction.

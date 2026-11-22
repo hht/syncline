@@ -29,7 +29,7 @@ Opens the local database, creating it on first use, and starts syncing the signe
   const syncline = openSyncline({
     name: 'app',
     userID,
-    schema: { note },
+    schema: { note, request, requestResult },
     url: 'https://api.example.com/sync',
     token,
   });
@@ -291,7 +291,7 @@ It needs `expo-background-task` and `expo-task-manager`, in the versions under [
 ```ts
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note }, url: 'https://api.example.com/sync', ...user };
+    return user && { name: 'app', schema: { note, request, requestResult }, url: 'https://api.example.com/sync', ...user };
   });
 ```
 

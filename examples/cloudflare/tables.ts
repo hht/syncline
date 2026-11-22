@@ -27,3 +27,9 @@ export const section = sqliteTable('section', {
   revision_id: text().notNull(),
   body: text().notNull(),
 });
+
+/** A device's request that the cloud rename a shared document: devices insert it and never change it. */
+export const request = sqliteTable('request', { id: text().primaryKey(), document_id: text().notNull(), title: text().notNull() });
+
+/** The cloud's answer to a request, under the request's id: devices only read it. */
+export const requestResult = sqliteTable('request_result', { id: text().primaryKey(), status: text().notNull(), reason: text() });

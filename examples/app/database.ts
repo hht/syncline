@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { openSyncline, type Syncline } from 'syncline/expo';
-import { note } from '../cloudflare/tables.ts';
+import { note, request, requestResult } from '../cloudflare/tables.ts';
 
 // App side of the example's private space: opening the local database for the signed-in user, writing, syncing, and signing out.
 
@@ -9,7 +9,7 @@ export async function openDatabase(userID: string, token: () => Promise<string>)
   const syncline = openSyncline({
     name: 'app',
     userID,
-    schema: { note },
+    schema: { note, request, requestResult },
     url: 'https://api.example.com/sync',
     token,
   });

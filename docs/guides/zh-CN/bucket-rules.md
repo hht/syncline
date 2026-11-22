@@ -16,11 +16,9 @@
 
 一个文档有多个版本，一个版本有多个段落。所有人都能看到已发布的文档及其全部版本和段落。管理员能看到全部内容。
 
-每个子行保存一份所属文档 `status` 的副本。设备不需要它，所以它是只在云端的列：
+每个子行保存一份所属文档 `status` 的副本。设备不需要它，所以它是只在云端的列，声明在共享空间的 `cloud` 表中：
 
 ```ts
-export const cloud = {
-  import_progress: imports,
   revision: sqliteTable('revision', {
     id: text().primaryKey(),
     document_id: text().notNull(),
@@ -33,7 +31,6 @@ export const cloud = {
     body: text().notNull(),
     status: text().notNull(),
   }),
-};
 ```
 
 `where` 可以使用只在云端的列。规则按副本过滤：

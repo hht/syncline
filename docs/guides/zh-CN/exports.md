@@ -21,11 +21,16 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - 表的每个同步列保持原名。同步列不能叫 `space`：这会让导出失败。
 - 主键必须是 `space` 加上同步表的主键，且没有其他唯一索引。
 
-把它接到空间上，并写明每张表的目的地：
+在空间的构造函数中创建它，写明每张表的目的地：
 
 ```ts
     const d1 = d1Exporter(env.EXPORTS, ctx.id, { tables: { note: 'exported_note' } });
-    super(ctx, env, { note }, { exporters: { d1 }, ...exportDelay });
+```
+
+然后把它传给 `exporters`，与示例中[来自设备的请求](requests.md)的导出器并列：
+
+```ts
+        exporters: { d1, requests: { position: async () => this.#requestsAt(), write: (chunk) => this.#sendRequests(chunk) } },
 ```
 
 - 每一块是一个 D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)，D1 把它作为一个事务执行。

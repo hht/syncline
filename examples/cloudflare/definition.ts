@@ -1,5 +1,6 @@
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { Bucket, SharedDefinition } from 'syncline/cloudflare';
+import { answeredRequest, teamMember } from './requests.ts';
 import { document, revision, section } from './tables.ts';
 
 // Bucket rules and cloud tables of the example shared space, imported by both the entry Worker and the shared space Durable Object.
@@ -7,7 +8,10 @@ import { document, revision, section } from './tables.ts';
 /** Cloud-only table: how far each import job has got. */
 export const imports = sqliteTable('import_progress', { job: text().primaryKey(), after: text().notNull() });
 
-/** Cloud tables: children keep a copy of their document's status, which devices never receive, and imports record their progress. */
+/**
+ * Cloud tables: children keep a copy of their document's status, which devices never receive, imports record their progress, and
+ * handled requests their outcomes.
+ */
 export const cloud = {
   import_progress: imports,
   revision: sqliteTable('revision', {
@@ -22,6 +26,8 @@ export const cloud = {
     body: text().notNull(),
     status: text().notNull(),
   }),
+  answered_request: answeredRequest,
+  team_member: teamMember,
 };
 
 /** The shared space's tables and bucket rules. */

@@ -31,7 +31,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
   const syncline = openSyncline({
     name: 'app',
     userID,
-    schema: { note },
+    schema: { note, request, requestResult },
     url: 'https://api.example.com/sync',
     token,
   });
@@ -293,7 +293,7 @@ function useUnsynced() {
 ```ts
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note }, url: 'https://api.example.com/sync', ...user };
+    return user && { name: 'app', schema: { note, request, requestResult }, url: 'https://api.example.com/sync', ...user };
   });
 ```
 

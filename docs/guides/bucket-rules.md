@@ -14,11 +14,9 @@ That matters when a child row should be visible only while its parent is. The ch
 
 A document has revisions, and a revision has sections. Everyone sees published documents with all their revisions and sections. Admins see everything.
 
-Each child keeps a copy of its document's `status`. Devices don't need it, so it is a cloud-only column:
+Each child keeps a copy of its document's `status`. Devices don't need it, so it is a cloud-only column, declared in the `cloud` tables of the shared space:
 
 ```ts
-export const cloud = {
-  import_progress: imports,
   revision: sqliteTable('revision', {
     id: text().primaryKey(),
     document_id: text().notNull(),
@@ -31,7 +29,6 @@ export const cloud = {
     body: text().notNull(),
     status: text().notNull(),
   }),
-};
 ```
 
 `where` may use cloud-only columns. The rules filter on the copies:
