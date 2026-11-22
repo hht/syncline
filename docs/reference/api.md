@@ -10,7 +10,7 @@ Every export, by package entrypoint.
 | [`syncline/react`](#synclinereact) | The app | `SynclineProvider`, `useQuery`, `useSyncline`, `useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | The app, on iOS and Android | `defineBackgroundSync`, `startBackgroundSync`, `stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | Your Metro configuration | `withSyncline` |
-| [`syncline/cloudflare`](#synclinecloudflare) | Your Worker | `SynclineSpace`, `forward`, `restoreSpace`, and the [shared space](#shared-spaces) exports |
+| [`syncline/cloudflare`](#synclinecloudflare) | Your Worker | `SynclineSpace`, `forward`, `restoreSpace`, `eraseSpace`, and the [shared space](#shared-spaces) exports |
 
 Most apps need only `openSyncline`, `SynclineProvider`, `useQuery`, and `useSyncline` in the app, plus `SynclineSpace` and `forward` in the cloud. Start with the [Quick start](../../README.md#quick-start), and read [Limits](limits.md) before you design your tables.
 
@@ -418,6 +418,16 @@ Restores the private space `name` to the time `at`, in epoch milliseconds, withi
 - **It rejects when the object may not have restarted**, such as after a lost connection. The restore then stays staged and applies whenever the object next starts, so call it again.
 - **A call after a restore that did apply restores to `at` once more**, discarding the writes made since.
 - **Exporters export again, with `reset`, only on the space's next write.** See [After a rebuild or restore](../guides/exports.md#after-a-rebuild-or-restore).
+
+### `eraseSpace(namespace, name)`
+
+Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account.
+
+- **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows.
+- **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
+- **Exporter destinations keep their rows** until the space is written again. Delete this space's rows there yourself.
+- **`restoreSpace` can bring it back for 30 days.** After that, the data is gone.
+- **It rejects when the space may not be erased**, such as after a lost connection, or when a restore that `restoreSpace` left staged applied instead. Call it again until it resolves.
 
 ### Shared spaces
 

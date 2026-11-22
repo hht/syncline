@@ -12,7 +12,7 @@ export type { Transaction } from '../cloud/transaction.ts';
 export type { Exporter } from '../features/exports.ts';
 export type { Change } from '../protocol/messages.ts';
 export { ValidationError } from '../tables/validation.ts';
-export { restoreSpace } from './durable-object.ts';
+export { eraseSpace, restoreSpace } from './durable-object.ts';
 export { forward, type Identity } from './forward.ts';
 export {
   forwardShared,

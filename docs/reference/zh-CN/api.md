@@ -12,7 +12,7 @@
 | [`syncline/react`](#synclinereact) | 应用 | `SynclineProvider`、`useQuery`、`useSyncline`、`useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | 应用，iOS 和 Android | `defineBackgroundSync`、`startBackgroundSync`、`stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | 你的 Metro 配置 | `withSyncline` |
-| [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`，以及[共享空间](#共享空间)的导出 |
+| [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`、`eraseSpace`，以及[共享空间](#共享空间)的导出 |
 
 大多数应用只需要应用里的 `openSyncline`、`SynclineProvider`、`useQuery` 和 `useSyncline`，加上云端的 `SynclineSpace` 和 `forward`。从[快速上手](../../../README.zh-CN.md#快速上手)开始，设计表之前先读[限制](limits.md)。
 
@@ -420,6 +420,16 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 - **对象可能没有重启时它被拒绝**，比如连接中断之后。恢复会保持待执行状态，在对象下次启动时生效，所以请再调用一次。
 - **在已经生效的恢复之后再调用，会再次恢复到 `at`**，丢弃此后的写入。
 - **导出器只在空间的下一次写入时带着 `reset` 重新导出。** 见[重建或恢复之后](../../guides/zh-CN/exports.md#重建或恢复之后)。
+
+### `eraseSpace(namespace, name)`
+
+删除私有空间 `name` 在云端存储的一切：它的行（包括只有云端才有的表）、历史和它安排的任务。用户删除账号时用它。
+
+- **先拒绝这个用户的 token。** 只要 `verify` 还接受某台设备的 token，那台设备上还在等待的写入就会再次上传，把它们的行重新写回来。
+- **token 仍被接受的设备会重新下载全部数据。** 它们的连接会关闭，这次下载会删除设备上的行。
+- **导出目的地保留它们的行**，直到这个空间再次被写入。请自己删除目的地里这个空间的行。
+- **30 天内 `restoreSpace` 能把它恢复回来。** 超过 30 天，数据就没有了。
+- **空间可能没有被删除时它被拒绝**，比如连接中断之后，或 `restoreSpace` 留下的待执行恢复先生效了。再调用它，直到它成功。
 
 ### 共享空间
 

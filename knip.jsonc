@@ -16,6 +16,7 @@
     "probes/cloudflare/push-batch.ts",
     "probes/cloudflare/kill.ts",
     "probes/cloudflare/cascade.ts",
+    "probes/cloudflare/erase.ts",
     "probes/cloudflare/shared-worker.ts",
     "probes/cloudflare/shared-write.ts",
     // Example Worker and app code the guides and the API reference quote, with the Worker's tests and their setup file.

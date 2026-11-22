@@ -109,3 +109,5 @@ D1 把一个 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database
 先删除为这个空间导出过的所有行，再写入快照。在示例中，这个 `clear` 只删除这个空间的行。它的测试重建一个空间，并检查只剩下新的行。
 
 `restoreSpace` 之后，这发生在空间的下一次写入时。
+
+`eraseSpace` 之后，目的地保留这个空间的行，直到这个空间再次被写入。请自己删除它们。

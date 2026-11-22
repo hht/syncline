@@ -107,3 +107,5 @@ A rebuilt space, or one restored with `restoreSpace` to a time before your desti
 Delete every row you exported for this space, then write the snapshot. In the example, that `clear` deletes only this space's rows. Its test rebuilds a space and checks that only the new rows remain.
 
 After `restoreSpace`, this happens on the space's next write.
+
+After `eraseSpace`, your destination keeps the space's rows until the space is written again. Delete them yourself.

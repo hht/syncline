@@ -1,7 +1,7 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { forward, SynclineSpace } from '../../src/cloudflare/index.ts';
+import { eraseSpace, forward, restoreSpace, SynclineSpace } from '../../src/cloudflare/index.ts';
 
-// Ephemeral Worker for probing platform limits (deployed by push-size.ts, kill.ts, and cascade.ts, deleted when finished): a private space.
+// Ephemeral Worker for probing platform limits (deployed by push-size.ts, kill.ts, cascade.ts, and erase.ts, deleted when finished): a private space.
 // Tokens are formatted as '<space>.<SECRET>'; SECRET is generated at deployment time to prevent unauthorized access.
 
 type Env = { SPACE: DurableObjectNamespace<ProbeSpace>; SECRET: string };
@@ -63,12 +63,27 @@ export class ProbeSpace extends SynclineSpace<Env> {
 export default {
   fetch: async (request, env) => {
     const url = new URL(request.url);
+    const get = (name: string) => url.searchParams.get(name) ?? '';
+    const allowed = Boolean(env.SECRET) && get('secret') === env.SECRET;
     // Seeding endpoint: /seed?space=&secret=&child=&from=&count=
     if (url.pathname === '/seed') {
-      const get = (name: string) => url.searchParams.get(name) ?? '';
-      if (!env.SECRET || get('secret') !== env.SECRET) return new Response(null, { status: 401 });
+      if (!allowed) return new Response(null, { status: 401 });
       await env.SPACE.getByName(get('space')).seed(get('child') as Child, Number(get('from')), Number(get('count')));
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, now: Date.now() });
+    }
+    // Erase and restore endpoints for erase.ts: /erase?space=&secret=, /restore?space=&secret=&at=, and /stage?space=&secret=&at=, which
+    // stages a restore without restarting, as a restoreSpace call that failed after its first step leaves it.
+    if (url.pathname === '/erase' || url.pathname === '/restore' || url.pathname === '/stage') {
+      if (!allowed) return new Response(null, { status: 401 });
+      try {
+        if (url.pathname === '/erase') await eraseSpace(env.SPACE, get('space'));
+        else if (url.pathname === '/stage') await env.SPACE.getByName(get('space')).restoreTo(Number(get('at')));
+        else await restoreSpace(env.SPACE, get('space'), Number(get('at')));
+      } catch (error) {
+        // Reports the platform's own error, which is what the probe observes.
+        return Response.json({ error: String(error), now: Date.now() }, { status: 500 });
+      }
+      return Response.json({ ok: true, now: Date.now() });
     }
     return forward(request, env.SPACE, async (token) => {
       const [space, secret] = token.split('.');
