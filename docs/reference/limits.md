@@ -86,7 +86,7 @@ Two optional limits protect a private space from runaway uploads:
 - `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't.
 
-Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set.
+Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 
 ### Connections
 

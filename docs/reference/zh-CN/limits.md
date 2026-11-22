@@ -88,7 +88,7 @@
 - `writeQuota`：每秒补充 `rate` 行，最多累积 `burst` 行。它按每个上传写入改动的行计数，在连续写入合并计费之前统计。
 - `dailyWrites`：限制每个 UTC 日上传产生的计费行写入。索引和变更记录都计入，服务端写入不计入。
 
-超出任一限制时，云端以 1013 关闭连接。设备稍后重试，同时设置 `uploadError`。
+超出任一限制时，云端以 1013 关闭连接。设备稍后重试，同时设置 `uploadError`。[`onEvent`](errors.md#事件) 会收到 `connection.closed`，原因为 `over quota`（`writeQuota`）或 `daily writes`（`dailyWrites`）；对它们告警，可以发现失控的设备。
 
 ### 连接数
 
