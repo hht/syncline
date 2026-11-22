@@ -13,6 +13,7 @@
 | [`syncline/expo/background`](#synclineexpobackground) | 应用，iOS 和 Android | `defineBackgroundSync`、`startBackgroundSync`、`stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | 你的 Metro 配置 | `withSyncline` |
 | [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`、`eraseSpace`，以及[共享空间](#共享空间)的导出 |
+| [`syncline/cloudflare/jwt`](#synclinecloudflarejwt) | 你的 Worker | `jwtVerifier` |
 
 大多数应用只需要应用里的 `openSyncline`、`SynclineProvider`、`useQuery` 和 `useSyncline`，加上云端的 `SynclineSpace` 和 `forward`。从[快速上手](../../../README.zh-CN.md#快速上手)开始，设计表之前先读[限制](limits.md)。
 
@@ -408,7 +409,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 ```
 
 - **`namespace`** 是你的 `SynclineSpace` 类的 Durable Object 命名空间。
-- **`verify(token)`** 对你接受的 token 返回 `{ space, expiresAt }`，`expiresAt` 为 epoch 毫秒；返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。
+- **`verify(token)`** 对你接受的 token 返回 `{ space, expiresAt }`，`expiresAt` 为 epoch 毫秒；返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。JWT 可以用 [`jwtVerifier`](#jwtverifieroptions) 构建它。
 - **拒绝 token 要返回 `undefined`，不要抛错。** 捕获你的 token 库对过期或无效 token 抛出的错误。除非你的 `fetch` 捕获了它，`verify` 抛出的错误得到的是 500 而不是 401 应答：设备的 `downloadError` 显示 500，Web 上只显示网络错误，你的 Worker 每次尝试都会记录一个未捕获的错误。
 - **`expiresAt` 不是有限数时它会抛错**：这是 `verify` 的错误。
 - **任何来源的 Web 应用都能通过它同步。** 它应答浏览器的 CORS 预检请求，并允许任何来源读取它的响应。
@@ -540,3 +541,30 @@ export class SharedEntry extends SynclineSharedEntry<Env> {
 ### 类型
 
 `SynclineEvent`（`onEvent` 收到的事件；见[事件](errors.md#事件)）、`Transaction`（`mutate` 的 `tx`）、`Exporter`（`{ position(): Promise<string | undefined>; write({ from, next, reset, patch }): Promise<void> }`）、`Identity`（`{ space, expiresAt }`）、`SharedIdentity`（`{ buckets, expiresAt }`）、`Bucket`、`BucketRules`、`Change`（一次写入中改动的一行）、`ValidationError`。
+
+## `syncline/cloudflare/jwt`
+
+### `jwtVerifier(options)`
+
+返回一个校验 JWT 的函数，用作 `forward` 和 `forwardShared` 的 `verify`。你的 Worker 需要安装 `jose` 6.2 或更高版本。
+
+```ts
+export async function verifyToken(token: string, secret: string): Promise<User | undefined> {
+  return jwtVerifier<Omit<User, 'expiresAt'>>({ secret })(token);
+}
+```
+
+这个函数解析为 token 的 claims 加上 `expiresAt`（它的 `exp`，epoch 毫秒），或者解析为 `undefined` 以拒绝这个 token。把 claims 映射成 `{ space, expiresAt }` 或 `{ buckets, expiresAt }`。
+
+| 选项 | 类型 | 说明 |
+|---|---|---|
+| `jwks` | `string \| URL` | 你的身份提供方的密钥集（JWKS）的 URL，比如 Auth0、Clerk、Firebase 或 Supabase。 |
+| `secret` | `string` | 你自己的登录接口签发的 HS256 token 的密钥。其他算法的 token 会被拒绝。`jwks` 和 `secret` 二选一。 |
+| `issuer` | `string \| string[]` | token 必须写明的签发方。不填时不检查。 |
+| `audience` | `string \| string[]` | token 必须写明的受众。不填时不检查。 |
+
+- **它拒绝没有 `exp` 的 token**，也拒绝签名不对、已经过期、或写明其他签发方或受众的 token。
+- **拉取不到密钥集时，它返回的 Promise 会 reject。** 这样身份提供方故障时应答 500，在你的 Worker 日志里是一个服务端错误，而不是 401，后者看起来像 token 有问题。两种情况设备都会重试。
+- **使用 `jwks` 时，在 `fetch` 之外只创建一次，**让各个请求共用它缓存的密钥集。密钥集 10 分钟后会重新拉取；遇到用它没有的密钥签名的 token 时，最多每 30 秒重新拉取一次。
+- **没有 `kid` 的 token 会被拒绝**，如果密钥集里有多个密钥与它匹配。
+- **类型参数标注你期望的 claims 类型。** 运行时不检查。

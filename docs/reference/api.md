@@ -11,6 +11,7 @@ Every export, by package entrypoint.
 | [`syncline/expo/background`](#synclineexpobackground) | The app, on iOS and Android | `defineBackgroundSync`, `startBackgroundSync`, `stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | Your Metro configuration | `withSyncline` |
 | [`syncline/cloudflare`](#synclinecloudflare) | Your Worker | `SynclineSpace`, `forward`, `restoreSpace`, `eraseSpace`, and the [shared space](#shared-spaces) exports |
+| [`syncline/cloudflare/jwt`](#synclinecloudflarejwt) | Your Worker | `jwtVerifier` |
 
 Most apps need only `openSyncline`, `SynclineProvider`, `useQuery`, and `useSyncline` in the app, plus `SynclineSpace` and `forward` in the cloud. Start with the [Quick start](../../README.md#quick-start), and read [Limits](limits.md) before you design your tables.
 
@@ -406,7 +407,7 @@ Answers sync requests for private spaces in your Worker's `fetch`. It takes the 
 ```
 
 - **`namespace`** is the Durable Object namespace of your `SynclineSpace` class.
-- **`verify(token)`** returns `{ space, expiresAt }` for a token you accept, with `expiresAt` in epoch milliseconds, or `undefined` to refuse it. A refused token is answered with 401.
+- **`verify(token)`** returns `{ space, expiresAt }` for a token you accept, with `expiresAt` in epoch milliseconds, or `undefined` to refuse it. A refused token is answered with 401. For JWTs, build it with [`jwtVerifier`](#jwtverifieroptions).
 - **Refuse a token by returning `undefined`, not by throwing.** Catch what your token library throws for an expired or invalid token. Unless your `fetch` catches it, an error thrown from `verify` is answered with 500 instead of 401: the device's `downloadError` shows a 500, or on the web only a network error, and your Worker logs an uncaught error on every attempt.
 - **It throws when `expiresAt` is not a finite number**: a mistake in `verify`.
 - **Web apps on any origin can sync through it.** It answers the browser's CORS preflight and lets any origin read its responses.
@@ -538,3 +539,30 @@ Answers sync requests for a shared space in your Worker's `fetch`.
 ### Types
 
 `SynclineEvent` (an event `onEvent` receives; see [Events](errors.md#events)), `Transaction` (the `tx` of `mutate`), `Exporter` (`{ position(): Promise<string | undefined>; write({ from, next, reset, patch }): Promise<void> }`), `Identity` (`{ space, expiresAt }`), `SharedIdentity` (`{ buckets, expiresAt }`), `Bucket`, `BucketRules`, `Change` (one changed row of a write), `ValidationError`.
+
+## `syncline/cloudflare/jwt`
+
+### `jwtVerifier(options)`
+
+Returns a function that checks a JWT, for the `verify` of `forward` and `forwardShared`. It needs `jose` 6.2 or later installed in your Worker.
+
+```ts
+export async function verifyToken(token: string, secret: string): Promise<User | undefined> {
+  return jwtVerifier<Omit<User, 'expiresAt'>>({ secret })(token);
+}
+```
+
+The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch milliseconds, or to `undefined` to refuse the token. Map the claims to `{ space, expiresAt }` or `{ buckets, expiresAt }`.
+
+| Option | Type | Description |
+|---|---|---|
+| `jwks` | `string \| URL` | URL of your identity provider's key set (JWKS), such as Auth0, Clerk, Firebase, or Supabase. |
+| `secret` | `string` | The secret of HS256 tokens your own sign-in endpoint signs. Tokens in other algorithms are refused. Pass either `jwks` or `secret`. |
+| `issuer` | `string \| string[]` | The issuer a token must name. Not checked when left out. |
+| `audience` | `string \| string[]` | The audience a token must name. Not checked when left out. |
+
+- **It refuses a token without `exp`**, as well as one with a bad signature, one that has expired, or one naming another issuer or audience.
+- **It rejects when the key set cannot be fetched.** An outage of your identity provider then answers 500, a server error in your Worker's logs, rather than 401, which reads as a bad token. Devices retry both.
+- **With `jwks`, create it once, outside `fetch`,** so requests share its cached key set. The key set is fetched again after 10 minutes, and at most every 30 seconds for a token signed with a key it does not hold.
+- **A token without `kid` is refused** when several keys of the key set match it.
+- **The type parameter types the claims you expect.** They are not checked at run time.

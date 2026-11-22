@@ -1,0 +1,89 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from 'jose';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { jwtVerifier } from '../../src/features/jwt.ts';
+
+const secret = 'test-secret-at-least-32-bytes-long!!';
+const hour = () => Math.floor(Date.now() / 1000) + 3600;
+
+const hs256 = (claims: Record<string, unknown>, key = secret) =>
+  new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(new TextEncoder().encode(key));
+
+test('a token signed with the secret returns its claims, with expiresAt from exp in milliseconds', async () => {
+  const exp = hour();
+  expect(await jwtVerifier({ secret })(await hs256({ sub: 'u1', exp }))).toEqual({ sub: 'u1', exp, expiresAt: exp * 1000 });
+});
+
+test('a wrong signature, an expired token, a token without exp, and an unsigned token are refused with undefined', async () => {
+  const verify = jwtVerifier({ secret });
+  expect(await verify(await hs256({ sub: 'u1', exp: hour() }, 'another-secret-at-least-32-bytes!!!'))).toBeUndefined();
+  expect(await verify(await hs256({ sub: 'u1', exp: Math.floor(Date.now() / 1000) - 60 }))).toBeUndefined();
+  expect(await verify(await hs256({ sub: 'u1' }))).toBeUndefined();
+  expect(await verify(new UnsecuredJWT({ sub: 'u1', exp: hour() }).encode())).toBeUndefined();
+  const other = new TextEncoder().encode(secret);
+  expect(await verify(await new SignJWT({ sub: 'u1', exp: hour() }).setProtectedHeader({ alg: 'HS384' }).sign(other))).toBeUndefined();
+  // A token in an asymmetric algorithm, as a forger picks to reach a key type error.
+  const { privateKey } = await generateKeyPair('ES256');
+  expect(await verify(await new SignJWT({ sub: 'u1', exp: hour() }).setProtectedHeader({ alg: 'ES256' }).sign(privateKey))).toBeUndefined();
+  expect(await verify('not a token')).toBeUndefined();
+});
+
+test('issuer and audience must match when given', async () => {
+  const verify = jwtVerifier({ secret, issuer: 'https://auth.test', audience: 'app' });
+  const exp = hour();
+  expect(await verify(await hs256({ sub: 'u1', exp, iss: 'https://auth.test', aud: 'app' }))).toMatchObject({ sub: 'u1' });
+  expect(await verify(await hs256({ sub: 'u1', exp, iss: 'https://other.test', aud: 'app' }))).toBeUndefined();
+  expect(await verify(await hs256({ sub: 'u1', exp, iss: 'https://auth.test', aud: 'other' }))).toBeUndefined();
+});
+
+// A key set served over HTTP as Auth0, Clerk, Firebase, and Supabase serve theirs; status and body replace the next responses'.
+const keys = await generateKeyPair('RS256');
+const served: { requests: number; status: number; body?: string | undefined } = { requests: 0, status: 200 };
+let server: Server;
+let jwks: string;
+
+beforeAll(async () => {
+  const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'RS256' };
+  server = createServer((_, response) => {
+    served.requests += 1;
+    response.writeHead(served.status, { 'Content-Type': 'application/json' }).end(served.body ?? JSON.stringify({ keys: [jwk] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  jwks = `http://127.0.0.1:${(server.address() as AddressInfo).port}/.well-known/jwks.json`;
+});
+afterAll(() => new Promise((resolve) => server.close(resolve)));
+
+const rs256 = (claims: Record<string, unknown>, kid = 'k1') =>
+  new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid }).sign(keys.privateKey);
+
+test('a token signed with a key from the key set returns its claims, fetching the key set once', async () => {
+  const verify = jwtVerifier({ jwks });
+  const before = served.requests;
+  const exp = hour();
+  expect(await verify(await rs256({ sub: 'u1', exp }))).toEqual({ sub: 'u1', exp, expiresAt: exp * 1000 });
+  expect(await verify(await rs256({ sub: 'u2', exp }))).toMatchObject({ sub: 'u2' });
+  expect(served.requests - before).toBe(1);
+});
+
+test('a token whose key is not in the key set, or signed with the secret of another mode, is refused with undefined', async () => {
+  const verify = jwtVerifier({ jwks });
+  expect(await verify(await rs256({ sub: 'u1', exp: hour() }, 'unknown'))).toBeUndefined();
+  expect(await verify(await hs256({ sub: 'u1', exp: hour() }))).toBeUndefined();
+});
+
+test('a key set that cannot be fetched or read throws, answering a server error rather than a bad token', async () => {
+  served.status = 503;
+  try {
+    await expect(jwtVerifier({ jwks })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
+  } finally {
+    served.status = 200;
+  }
+  served.body = '{"not":"a key set"}';
+  try {
+    await expect(jwtVerifier({ jwks })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
+  } finally {
+    served.body = undefined;
+  }
+  await expect(jwtVerifier({ jwks: 'http://127.0.0.1:1/jwks.json' })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
+});

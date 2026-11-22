@@ -55,6 +55,7 @@
     "./metro": "./metro.cjs",
     "./react": "./src/react/index.ts",
     "./cloudflare": "./src/cloudflare/index.ts",
+    "./cloudflare/jwt": "./src/features/jwt.ts",
     "./expo/background": "./src/expo/background.ts"
   },
   "devDependencies": {
@@ -73,6 +74,7 @@
     "expo-task-manager": "~58.0.12",
     "fast-check": "4.10.2",
     "happy-dom": "21.0.4",
+    "jose": "6.2.18",
     "jscpd": "5.3.2",
     "knip": "6.38.0",
     "lefthook": "2.1.14",
@@ -89,6 +91,7 @@
     "expo": "~58.0.14",
     "expo-background-task": "~58.0.11",
     "expo-task-manager": "~58.0.12",
+    "jose": "^6.2.0",
     "react": "^19.3.0"
   },
   "peerDependenciesMeta": {
@@ -102,6 +105,9 @@
       "optional": true
     },
     "expo-task-manager": {
+      "optional": true
+    },
+    "jose": {
       "optional": true
     }
   }
