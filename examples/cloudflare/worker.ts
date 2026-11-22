@@ -1,9 +1,16 @@
 import { eq } from 'drizzle-orm';
 import type { Transaction } from 'syncline/cloudflare';
-import { forward, forwardShared, SynclineBroadcast, SynclineSharedEntry, SynclineSharedSpace, SynclineSpace } from 'syncline/cloudflare';
+import {
+  d1Exporter,
+  forward,
+  forwardShared,
+  SynclineBroadcast,
+  SynclineSharedEntry,
+  SynclineSharedSpace,
+  SynclineSpace,
+} from 'syncline/cloudflare';
 import { verifyToken } from './auth.ts';
 import { bucketsOf, cloud, imports, shared } from './definition.ts';
-import { exportNotes } from './notes.ts';
 import { document, note, revision, section } from './tables.ts';
 
 // Example Worker: private spaces at /sync, and one shared space at /shared.
@@ -13,7 +20,8 @@ export class UserSpace extends SynclineSpace<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     // Tests set EXPORT_DELAY to 0 so exports run on the next alarm; deployed Workers keep the default of 60 seconds.
     const exportDelay = env.EXPORT_DELAY === undefined ? {} : { exportDelay: Number(env.EXPORT_DELAY) };
-    super(ctx, env, { note }, { exporters: { d1: exportNotes(env.EXPORTS, ctx.id) }, ...exportDelay });
+    const d1 = d1Exporter(env.EXPORTS, ctx.id, { tables: { note: 'exported_note' } });
+    super(ctx, env, { note }, { exporters: { d1 }, ...exportDelay });
   }
 
   /** Server write: adds a note to this space. */

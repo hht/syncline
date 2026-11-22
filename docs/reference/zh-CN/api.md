@@ -12,7 +12,7 @@
 | [`syncline/react`](#synclinereact) | 应用 | `SynclineProvider`、`useQuery`、`useSyncline`、`useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | 应用，iOS 和 Android | `defineBackgroundSync`、`startBackgroundSync`、`stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | 你的 Metro 配置 | `withSyncline` |
-| [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`、`eraseSpace`，以及[共享空间](#共享空间)的导出 |
+| [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`、`eraseSpace`、`d1Exporter`，以及[共享空间](#共享空间)的导出 |
 | [`syncline/cloudflare/jwt`](#synclinecloudflarejwt) | 你的 Worker | `jwtVerifier` |
 
 大多数应用只需要应用里的 `openSyncline`、`SynclineProvider`、`useQuery` 和 `useSyncline`，加上云端的 `SynclineSpace` 和 `forward`。从[快速上手](../../../README.zh-CN.md#快速上手)开始，设计表之前先读[限制](limits.md)。
@@ -335,7 +335,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 | `writeQuota` | `{ rate, burst }` | 上传的行改动的速率限制：每秒补充 `rate` 行，最多 `burst` 行。不传时不限。见[上传配额](limits.md#上传配额)。 |
 | `dailyWrites` | `number` | 每个 UTC 日上传产生的计费行写入上限。第二天恢复上传。不传时不限。见[上传配额](limits.md#上传配额)。 |
 | `connections` | `number` | 最大并发连接数，正整数，默认 32。用户设备多时调大。见[连接数](limits.md#连接数)。 |
-| `exporters` | `{ name: Exporter }` | 把空间复制到另一个数据库的导出器。见[导出](../../guides/zh-CN/exports.md)。 |
+| `exporters` | `{ name: Exporter }` | 把空间复制到另一个数据库的导出器，比如 [`d1Exporter`](#d1exporterdb-id--tables-)。见[导出](../../guides/zh-CN/exports.md)。 |
 | `exportDelay` | `number` | 一次写入到它被导出之间的毫秒数，默认 60,000。 |
 | `exportBudget` | `number` | 一次 alarm 导出的最长时间，单位毫秒，默认 600,000。超时未应答的导出器这次尝试失败，按退避重试。 |
 
@@ -431,6 +431,14 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 - **导出目的地保留它们的行**，直到这个空间再次被写入。请自己删除目的地里这个空间的行。
 - **30 天内 `restoreSpace` 能把它恢复回来。** 超过 30 天，数据就没有了。
 - **空间可能没有被删除时它被拒绝**，比如连接中断之后，或 `restoreSpace` 留下的待执行恢复先生效了。再调用它，直到它成功。
+
+### `d1Exporter(db, id, { tables })`
+
+返回一个导出器，把 `id` 指向的私有空间复制到 D1 数据库 `db`。`tables` 把每张导出的同步表映射到它的 D1 表：`{ note: 'exported_note' }`。把它传给 `exporters`。
+
+- **D1 表由你自己创建。** 每张表有一个 `space` 列，加上所有同名的同步列，主键是 `space` 加上同步表的主键。同步列不能叫 `space`。`syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT)` 按 `tables` 保存每个空间的位置。修改 `tables` 后，每个空间从头导出。
+- **D1 表缺少某个同步列时，导出失败**，并不断重试，直到你加上这一列。离开同步的列被置为 null。
+- **一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库**，并用 `getByName` 访问空间。见[导出到 D1](../../guides/zh-CN/exports.md#导出到-d1)。
 
 ### 共享空间
 

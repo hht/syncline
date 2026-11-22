@@ -13,10 +13,12 @@
   "include": [
     "vitest.workerd.config.ts",
     "src/cloudflare",
+    "src/features/d1.ts",
     "test/cloudflare",
     "test/worker",
     "test/**/*.workerd.test.ts",
     "probes/cloudflare/worker.ts",
-    "probes/cloudflare/shared-worker.ts"
+    "probes/cloudflare/shared-worker.ts",
+    "probes/cloudflare/d1-worker.ts"
   ]
 }

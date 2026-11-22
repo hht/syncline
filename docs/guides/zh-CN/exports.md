@@ -6,89 +6,38 @@
 
 导出器把私有空间的行复制到别处：用于跨用户查询、分析、搜索的数据库。只有私有空间（`SynclineSpace`）有导出器。
 
-本指南构建一个写入 D1 的导出器。代码在 [`examples/cloudflare/notes.ts`](../../../examples/cloudflare/notes.ts)。
+`d1Exporter` 写入 D1。导出到别处时，[自己写一个](#自己写导出器)。
 
-## 约定
+## 导出到 D1
 
-导出器有两个方法：
-
-- `position()` 返回目的地上次保存的位置；第一次导出之前返回 `undefined`。
-- `write({ from, next, reset, patch })` 写入一块改动，并把 `next` 保存为新位置。
-
-把行和 `next` 一起保存，且只在保存的位置仍等于 `from` 时保存。这样重试或重叠的调用不会改动任何东西。失败时抛错；Syncline 会从同一位置重新投递这一块。
-
-`patch` 包含这些操作：
-
-| `op` | 含义 |
-|---|---|
-| `put` | 当前整行，包含所有同步列 |
-| `del` | 这个主键的行已不存在 |
-| `clear` | 删除为这个空间导出的所有行；随后是一份完整快照 |
-| `drop` | 一张表离开了同步；带 `columns` 时是其中某些列 |
-
-## D1 导出器
-
-目的地的表：
+为每张导出的表建一张 D1 表，再建位置表：
 
 ```sql
 CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (space, id));
-CREATE TABLE export_position (space TEXT PRIMARY KEY, position TEXT NOT NULL);
+CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT);
 ```
 
-每条语句都带同一个条件：保存的位置仍是 `from`。
+- `space` 存空间的名字。
+- 表的每个同步列保持原名。同步列不能叫 `space`：这会让导出失败。
+- 主键必须是 `space` 加上同步表的主键，且没有其他唯一索引。
+
+把它接到空间上，并写明每张表的目的地：
 
 ```ts
-// Runs a statement only while the space's stored position (?1, ?2) is still the chunk's from.
-const current = '(SELECT position FROM export_position WHERE space = ?1) IS ?2';
+    const d1 = d1Exporter(env.EXPORTS, ctx.id, { tables: { note: 'exported_note' } });
+    super(ctx, env, { note }, { exporters: { d1 }, ...exportDelay });
 ```
 
-每个操作对应一条带条件的语句：
-
-```ts
-function statementOf(db: D1Database, at: unknown[], op: Op) {
-  if (op.op === 'clear' || (op.op === 'drop' && op.table === 'note' && !('columns' in op)))
-    return db.prepare(`DELETE FROM exported_note WHERE space = ?1 AND ${current}`).bind(...at);
-  if (op.op === 'put' && op.table === 'note')
-    return db
-      .prepare(
-        `INSERT INTO exported_note (space, id, body) SELECT ?1, ?3, ?4 WHERE ${current} ON CONFLICT DO UPDATE SET body = excluded.body`,
-      )
-      .bind(...at, op.row.id, op.row.body);
-  if (op.op === 'del' && op.table === 'note')
-    return db.prepare(`DELETE FROM exported_note WHERE space = ?1 AND id = ?3 AND ${current}`).bind(...at, op.key.id);
-  return undefined;
-}
-```
-
-批次的最后一条语句在同一条件下保存 `next`：
-
-```ts
-    write: async ({ from, next, patch }) => {
-      const at = [space(), from ?? null];
-      const statements = patch.flatMap((op) => statementOf(db, at, op) ?? []);
-      const save = `INSERT INTO export_position (space, position) SELECT ?1, ?3 WHERE ${current} ON CONFLICT DO UPDATE SET position = excluded.position`;
-      await db.batch([...statements, db.prepare(save).bind(...at, next)]);
-    },
-```
-
-D1 把一个 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch) 作为一个事务执行。即便如此每条语句仍带条件，所以用同一个 `from` 再次调用时，会发现位置已经前进，什么都不写。
-
-把它接到空间上，每个空间在目的地有各自的位置：
-
-```ts
-    super(ctx, env, { note }, { exporters: { d1: exportNotes(env.EXPORTS, ctx.id) }, ...exportDelay });
-```
-
-导出器只在运行时读取空间的名字。对象没有名字时它会抛错，导出随之重试，而不是写到别的键下：
-
-```ts
-  const space = () => {
-    if (id.name === undefined) throw new Error('This space has no name to export under: reach it with getByName');
-    return id.name;
-  };
-```
-
-只有按不超过 1,024 字节的名字访问对象时，Cloudflare 才会给它名字（[`name`](https://developers.cloudflare.com/durable-objects/api/id/#name)）。
+- 每一块是一个 D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)，D1 把它作为一个事务执行。
+- 不在 `tables` 里的表不导出。从中移除或改映射到另一张 D1 表的表，其行留在原来那张 D1 表中。
+- 先给 D1 表加列，再给同步表加列。在那之前，导出失败并发出 `export.failed`，不断重试，什么都不写。
+- 离开同步的列在 D1 中被置为 null，所以之前先让它的 D1 列允许 null。离开同步的表会删除这个空间在其中的行。
+- 保留 D1 表及其列，直到每个空间都导出过把它们移出同步的那次改动。清空 D1 已经没有的列会让导出失败，直到你把它加回来。
+- 修改 `tables` 后，每个空间在下次写入时从头导出。若要在对象下次启动时就导出，同时在 `exporters` 中给导出器改名。
+- 一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库。不支持第二个（导出其他表的，或另一个 Durable Object 类用了同一个空间名的）：它们会轮流接管位置，每次都从头导出，只有同时运行时才以 `export.failed` 失败。
+- 保留 `syncline_export_position` 的行，即使在 `eraseSpace` 之后。每一行都挡住这个空间之前导出的迟到块。
+- 一张表最多导出 98 列。D1 每条语句最多绑定 100 个参数。
+- 用 `getByName` 访问空间。只有按不超过 1,024 字节的名字访问对象时，Cloudflare 才会给它名字（[`name`](https://developers.cloudflare.com/durable-objects/api/id/#name)）。没有名字时，导出抛错并重试，而不会写到别的键下。
 
 ## 时机
 
@@ -106,8 +55,28 @@ D1 把一个 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database
 - `reset` 为 `true`。
 - `patch` 以 `clear` 开头。
 
-先删除为这个空间导出过的所有行，再写入快照。在示例中，这个 `clear` 只删除这个空间的行。它的测试重建一个空间，并检查只剩下新的行。
+先删除为这个空间导出过的所有行，再写入快照。`d1Exporter` 会自己做这件事。
 
 `restoreSpace` 之后，这发生在空间的下一次写入时。
 
 `eraseSpace` 之后，目的地保留这个空间的行，直到这个空间再次被写入。请自己删除它们。
+
+## 自己写导出器
+
+导出器有两个方法：
+
+- `position()` 返回目的地上次保存的位置；第一次导出之前返回 `undefined`。
+- `write({ from, next, reset, patch })` 写入一块改动，并把 `next` 保存为新位置。
+
+把行和 `next` 一起保存，且只在保存的位置仍等于 `from` 时保存。这样重试或重叠的调用不会改动任何东西。也可以像 `d1Exporter` 那样，在 `position()` 中认领目的地，只在这次认领仍是最新时写入。失败时抛错；Syncline 会从同一位置重新投递这一块。
+
+`patch` 包含这些操作：
+
+| `op` | 含义 |
+|---|---|
+| `put` | 当前整行，包含所有同步列 |
+| `del` | 这个主键的行已不存在 |
+| `clear` | 删除为这个空间导出的所有行；随后是一份完整快照 |
+| `drop` | 不带 `columns`：删除这个空间在这张表的行；这张表离开了同步，或者它的行随后重新发来。带 `columns`：这些列离开了同步 |
+
+[`d1Exporter`](../../../src/features/d1.ts) 是一个完整的例子：一块中的每条语句只在它的 `position()` 所做的认领仍是最新时执行，这也挡住了超时运行迟到的块，最后一条保存 `next`。

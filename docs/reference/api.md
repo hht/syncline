@@ -10,7 +10,7 @@ Every export, by package entrypoint.
 | [`syncline/react`](#synclinereact) | The app | `SynclineProvider`, `useQuery`, `useSyncline`, `useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | The app, on iOS and Android | `defineBackgroundSync`, `startBackgroundSync`, `stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | Your Metro configuration | `withSyncline` |
-| [`syncline/cloudflare`](#synclinecloudflare) | Your Worker | `SynclineSpace`, `forward`, `restoreSpace`, `eraseSpace`, and the [shared space](#shared-spaces) exports |
+| [`syncline/cloudflare`](#synclinecloudflare) | Your Worker | `SynclineSpace`, `forward`, `restoreSpace`, `eraseSpace`, `d1Exporter`, and the [shared space](#shared-spaces) exports |
 | [`syncline/cloudflare/jwt`](#synclinecloudflarejwt) | Your Worker | `jwtVerifier` |
 
 Most apps need only `openSyncline`, `SynclineProvider`, `useQuery`, and `useSyncline` in the app, plus `SynclineSpace` and `forward` in the cloud. Start with the [Quick start](../../README.md#quick-start), and read [Limits](limits.md) before you design your tables.
@@ -333,7 +333,7 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 | `writeQuota` | `{ rate, burst }` | Rate limit on uploaded row changes: refills `rate` rows per second, up to `burst` rows. No limit when left out. See [Upload quotas](limits.md#upload-quotas). |
 | `dailyWrites` | `number` | Cap on the billed row writes of uploads per UTC day. Uploads resume the next day. No cap when left out. See [Upload quotas](limits.md#upload-quotas). |
 | `connections` | `number` | Most concurrent connections, a positive integer, default 32. Raise it for users with many devices. See [Connections](limits.md#connections). |
-| `exporters` | `{ name: Exporter }` | Exporters copying the space into another database. See [Exports](../guides/exports.md). |
+| `exporters` | `{ name: Exporter }` | Exporters copying the space into another database, such as [`d1Exporter`](#d1exporterdb-id--tables-). See [Exports](../guides/exports.md). |
 | `exportDelay` | `number` | Milliseconds between a write and its export, default 60,000. |
 | `exportBudget` | `number` | Longest one alarm exports, in milliseconds, default 600,000. An exporter that has not answered within it fails that attempt and is retried with backoff. |
 
@@ -429,6 +429,14 @@ Deletes everything the private space `name` stores in the cloud: its rows (inclu
 - **Exporter destinations keep their rows** until the space is written again. Delete this space's rows there yourself.
 - **`restoreSpace` can bring it back for 30 days.** After that, the data is gone.
 - **It rejects when the space may not be erased**, such as after a lost connection, or when a restore that `restoreSpace` left staged applied instead. Call it again until it resolves.
+
+### `d1Exporter(db, id, { tables })`
+
+Returns an exporter copying the private space `id` names into the D1 database `db`. `tables` maps each exported synced table to its D1 table: `{ note: 'exported_note' }`. Pass it in `exporters`.
+
+- **Create the D1 tables yourself.** Each has a `space` column and every synced column under its name, keyed by `space` and the synced primary key. A synced column cannot be named `space`. `syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT)` holds each space's position for its `tables`. Changing `tables` exports each space from scratch.
+- **A synced column the D1 table lacks fails the export**, which retries until you add the column. A column that leaves sync is set to null.
+- **Export a space into a D1 database with one `d1Exporter`**, and reach spaces with `getByName`. See [Export to D1](../guides/exports.md#export-to-d1).
 
 ### Shared spaces
 

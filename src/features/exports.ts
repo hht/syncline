@@ -52,8 +52,9 @@ export function exportChunk(poll: Space['poll'], from: string | undefined, limit
  * An exporter (cross-DO aggregation, analytics, etc.) acting as a separate consumer:
  * position returns the stored resume position at destination (the next saved alongside previous write, or undefined before first export);
  * write receives a chunk of changes (current row values, full snapshot initial chunk starting with clear, drop operations for tables and columns exiting sync scope).
- * Must write changes and save next in a single destination transaction, only writing if the stored position still matches from
- * (ensuring delayed timed-out calls or overlapping retries do not overwrite newer progress);
+ * Must write changes and save next in a single destination transaction, only writing if the stored position still matches from, or
+ * only while a claim position made is the latest (ensuring delayed timed-out calls or overlapping retries do not overwrite newer
+ * progress);
  * reset chunks (first chunk of a fresh full snapshot) discard previously exported rows for this space before writing.
  * Throws on failure; the next run redelivers a chunk from the same position, read from the space as it is then (identical if it did not
  * change).
