@@ -10,11 +10,14 @@ import { createRemoteJWKSet, errors, type JWTPayload, type JWTVerifyOptions, jwt
  * @see https://github.com/panva/jose/blob/v6.2.18/docs/jwks/remote/functions/createRemoteJWKSet.md
  */
 
-/** Where the verification keys come from, and the issuer and audience a token must name when given. */
-export type JwtOptions = ({ jwks: string | URL; secret?: never } | { secret: string; jwks?: never }) & {
-  issuer?: string | string[];
-  audience?: string | string[];
-};
+/**
+ * Where the verification keys come from, and the issuer and audience a token must name when given. A key set needs the issuer: an
+ * identity provider may sign every customer's tokens with one key set, as Firebase does, and the issuer names yours.
+ */
+export type JwtOptions = (
+  | { jwks: string | URL; issuer: string | string[]; secret?: never }
+  | { secret: string; issuer?: string | string[]; jwks?: never }
+) & { audience?: string | string[] };
 
 /** Errors that mean the token itself is unacceptable; every other error is the key set's or the runtime's. */
 const refusals = [
@@ -39,6 +42,11 @@ const refusals = [
  */
 export function jwtVerifier<Claims extends object = JWTPayload>(options: JwtOptions) {
   const { issuer, audience } = options;
+  // Thrown when the verifier is built, rather than failing or accepting every request: a secret left unset in the environment, or a key
+  // set that would accept tokens it signed for others.
+  if (options.jwks === undefined && !options.secret) throw new Error('jwtVerifier needs a secret or a jwks URL');
+  if (options.jwks !== undefined && (issuer === undefined || issuer.length === 0))
+    throw new Error("jwtVerifier needs the issuer with jwks: an identity provider may sign every customer's tokens with one key set");
   // A secret takes HS256 alone: other algorithms would fail on the key type with an error that is not a refusal.
   const checks: JWTVerifyOptions = {
     requiredClaims: ['exp'],

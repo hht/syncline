@@ -3,7 +3,8 @@ import { jwtVerifier } from 'syncline/cloudflare/jwt';
 import type { User } from './definition.ts';
 
 // Tokens are JWTs your sign-in endpoint signs with HS256 under a secret it shares with the Worker. With an identity provider such as
-// Auth0, Clerk, Firebase, or Supabase, verify against its key set instead: jwtVerifier({ jwks: '<its JWKS URL>' }).
+// Auth0, Clerk, Firebase, or Supabase, verify against its key set and issuer instead:
+// jwtVerifier({ jwks: '<its JWKS URL>', issuer: '<its issuer>' }).
 
 /** Signs a token for user; tests and your sign-in endpoint call it. */
 export function signToken({ expiresAt, ...user }: User, secret: string) {

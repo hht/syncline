@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from 'jose';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { jwtVerifier } from '../../src/features/jwt.ts';
+import { type JwtOptions, jwtVerifier } from '../../src/features/jwt.ts';
 
 const secret = 'test-secret-at-least-32-bytes-long!!';
 const hour = () => Math.floor(Date.now() / 1000) + 3600;
@@ -29,6 +29,11 @@ test('a wrong signature, an expired token, a token without exp, and an unsigned 
   expect(await verify('not a token')).toBeUndefined();
 });
 
+test('an empty or missing secret throws when the verifier is built, rather than answering every request with a server error', () => {
+  for (const options of [{ secret: '' }, {}])
+    expect(() => jwtVerifier(options as JwtOptions)).toThrow('jwtVerifier needs a secret or a jwks URL');
+});
+
 test('issuer and audience must match when given', async () => {
   const verify = jwtVerifier({ secret, issuer: 'https://auth.test', audience: 'app' });
   const exp = hour();
@@ -42,6 +47,8 @@ const keys = await generateKeyPair('RS256');
 const served: { requests: number; status: number; body?: string | undefined } = { requests: 0, status: 200 };
 let server: Server;
 let jwks: string;
+/** The issuer of the key set's tokens: an identity provider such as Firebase signs every project's tokens with one key set. */
+const issuer = 'https://securetoken.google.com/mine';
 
 beforeAll(async () => {
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'RS256' };
@@ -55,19 +62,26 @@ beforeAll(async () => {
 afterAll(() => new Promise((resolve) => server.close(resolve)));
 
 const rs256 = (claims: Record<string, unknown>, kid = 'k1') =>
-  new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid }).sign(keys.privateKey);
+  new SignJWT({ iss: issuer, ...claims }).setProtectedHeader({ alg: 'RS256', kid }).sign(keys.privateKey);
+
+test('a key set needs the issuer, and a token the same key set signed for another issuer is refused', async () => {
+  for (const missing of [undefined, '', []])
+    expect(() => jwtVerifier({ jwks, issuer: missing } as JwtOptions)).toThrow('jwtVerifier needs the issuer with jwks');
+  const verify = jwtVerifier({ jwks, issuer });
+  expect(await verify(await rs256({ sub: 'u1', exp: hour(), iss: 'https://securetoken.google.com/another' }))).toBeUndefined();
+});
 
 test('a token signed with a key from the key set returns its claims, fetching the key set once', async () => {
-  const verify = jwtVerifier({ jwks });
+  const verify = jwtVerifier({ jwks, issuer });
   const before = served.requests;
   const exp = hour();
-  expect(await verify(await rs256({ sub: 'u1', exp }))).toEqual({ sub: 'u1', exp, expiresAt: exp * 1000 });
+  expect(await verify(await rs256({ sub: 'u1', exp }))).toEqual({ iss: issuer, sub: 'u1', exp, expiresAt: exp * 1000 });
   expect(await verify(await rs256({ sub: 'u2', exp }))).toMatchObject({ sub: 'u2' });
   expect(served.requests - before).toBe(1);
 });
 
 test('a token whose key is not in the key set, or signed with the secret of another mode, is refused with undefined', async () => {
-  const verify = jwtVerifier({ jwks });
+  const verify = jwtVerifier({ jwks, issuer });
   expect(await verify(await rs256({ sub: 'u1', exp: hour() }, 'unknown'))).toBeUndefined();
   expect(await verify(await hs256({ sub: 'u1', exp: hour() }))).toBeUndefined();
 });
@@ -75,15 +89,15 @@ test('a token whose key is not in the key set, or signed with the secret of anot
 test('a key set that cannot be fetched or read throws, answering a server error rather than a bad token', async () => {
   served.status = 503;
   try {
-    await expect(jwtVerifier({ jwks })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
+    await expect(jwtVerifier({ jwks, issuer })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
   } finally {
     served.status = 200;
   }
   served.body = '{"not":"a key set"}';
   try {
-    await expect(jwtVerifier({ jwks })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
+    await expect(jwtVerifier({ jwks, issuer })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
   } finally {
     served.body = undefined;
   }
-  await expect(jwtVerifier({ jwks: 'http://127.0.0.1:1/jwks.json' })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
+  await expect(jwtVerifier({ jwks: 'http://127.0.0.1:1/jwks.json', issuer })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
 });

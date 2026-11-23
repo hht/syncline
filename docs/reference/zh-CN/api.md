@@ -569,10 +569,11 @@ export async function verifyToken(token: string, secret: string): Promise<User |
 | 选项 | 类型 | 说明 |
 |---|---|---|
 | `jwks` | `string \| URL` | 你的身份提供方的密钥集（JWKS）的 URL，比如 Auth0、Clerk、Firebase 或 Supabase。 |
-| `secret` | `string` | 你自己的登录接口签发的 HS256 token 的密钥。其他算法的 token 会被拒绝。`jwks` 和 `secret` 二选一。 |
-| `issuer` | `string \| string[]` | token 必须写明的签发方。不填时不检查。 |
-| `audience` | `string \| string[]` | token 必须写明的受众。不填时不检查。 |
+| `secret` | `string` | 你自己的登录接口签发的 HS256 token 的密钥。其他算法的 token 会被拒绝。`jwks` 和非空的 `secret` 二选一。 |
+| `issuer` | `string \| string[]` | token 必须写明的签发方。用 `jwks` 时必填：Firebase 这样的身份提供方用同一个密钥集签发所有项目的 token，签发方才能指明是你的项目，比如 `https://securetoken.google.com/<projectId>`。用 `secret` 时不填就不检查。 |
+| `audience` | `string \| string[]` | token 必须写明的受众。不填时不检查。如果你的身份提供方会为多个 API 签发 token（比如 Auth0），请设置它。 |
 
+- **创建时会抛错**，如果既没有密钥也没有密钥集 URL，或者用了 `jwks` 却没给 `issuer`。
 - **它拒绝没有 `exp` 的 token**，也拒绝签名不对、已经过期、或写明其他签发方或受众的 token。
 - **拉取不到密钥集时，它返回的 Promise 会 reject。** 这样身份提供方故障时应答 500，在你的 Worker 日志里是一个服务端错误，而不是 401，后者看起来像 token 有问题。两种情况设备都会重试。
 - **使用 `jwks` 时，在 `fetch` 之外只创建一次，**让各个请求共用它缓存的密钥集。密钥集 10 分钟后会重新拉取；遇到用它没有的密钥签名的 token 时，最多每 30 秒重新拉取一次。
