@@ -242,15 +242,23 @@ export class Broadcast<S extends Socket> {
 
   /**
    * Queries the shared space for the latest round: reuses the cached result if not older than `atLeast` (same incarnation, version not lower) and within askInterval;
-   * shares an in-flight query among concurrent callers (failing together), retrying if the result is older than `atLeast`: confirms received rounds without pushing stale data.
+   * shares an in-flight query among concurrent callers (failing together). A shared query may have started before the caller learned of
+   * `atLeast`: if its result is older, the caller takes one started since, which is the latest whatever its incarnation (`newer` holds
+   * both ways between incarnations, so comparing again would keep asking): confirms received rounds without pushing stale data.
    */
   async #ask(atLeast?: Point): Promise<Round> {
     const asked = this.#asked;
     if (asked && Date.now() - asked.at < askInterval && !(atLeast && newer(atLeast, pointOf(asked.round)))) return asked.round;
     if (this.#asking) {
       const round = await this.#asking;
-      return atLeast && newer(atLeast, pointOf(round)) ? this.#ask(atLeast) : round;
+      // The awaited query is no longer in flight here: one in flight now started after this call.
+      return atLeast && newer(atLeast, pointOf(round)) ? (this.#asking ?? this.#query()) : round;
     }
+    return this.#query();
+  }
+
+  /** Starts a query of the latest round, shared by callers until it settles, and caches its result. */
+  #query() {
     this.#asking = this.#latest()
       .then((round) => {
         this.#asked = { round, at: Date.now() };
