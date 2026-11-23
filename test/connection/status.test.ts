@@ -245,13 +245,14 @@ test('mutation with malformed changes in upload queue: held by cloud while prece
   connection.stop();
 });
 
-test('space identity change (account switch): stops sync with AccountMismatchError without retrying, preserving data and pending writes', async () => {
+/** A device connected to a cloud that answers for `account.name`, alice until a test changes it. */
+async function signedIn() {
   const space = new Space(cloudStorage(createNote, createDraft), [note, draft]);
   space.mutate((tx) => tx.insert(note, { id: 'n1' }));
-  let identity = 'alice';
+  const account = { name: 'alice' };
   const network: Network = new Network(
     (items) => items[0],
-    () => privateCloud(server, identity),
+    () => privateCloud(server, account.name),
   );
   const server: Server<CloudEnd> = new Server(network.sockets(), space, chunkLimit);
   const device = new Device(deviceStorage(createNote, createDraft), [note, draft]);
@@ -260,13 +261,31 @@ test('space identity change (account switch): stops sync with AccountMismatchErr
   connection.start();
   await drain(network);
   expect(connection.status()).toMatchObject({ connected: true });
-  identity = 'bob';
+  return { network, server, device, connection, reported, account };
+}
+
+const stopped = { connected: false, connecting: false, downloadError: expect.any(AccountMismatchError) };
+
+test('space identity change (account switch): stops sync with AccountMismatchError without retrying, preserving data and pending writes', async () => {
+  const { network, device, connection, reported, account } = await signedIn();
+  account.name = 'bob';
   network.breakOne();
   await drain(network);
-  expect(connection.status()).toMatchObject({ connected: false, connecting: false, downloadError: expect.any(AccountMismatchError) });
+  expect(connection.status()).toMatchObject(stopped);
   expect(network.fire()).toBe(false);
   expect(device.private.cookie()).not.toBeNull();
   expect(reported).toHaveLength(1);
+});
+
+test('a pull while connected that meets another account stops sync with AccountMismatchError and closes the connection', async () => {
+  const { network, server, connection, account } = await signedIn();
+  // Too large to push live: the open connection hints, and the device pulls over HTTP, which answers for another account.
+  account.name = 'bob';
+  writeOversized(server);
+  await drain(network, { advance: false });
+  expect(connection.status()).toMatchObject(stopped);
+  expect(network.accepted.size).toBe(0);
+  expect(network.fire()).toBe(false);
 });
 
 test('connection close carries remote reason (e.g. mobile TLS or handshake refusal): download error message includes reason', () =>
