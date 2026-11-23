@@ -24,8 +24,12 @@ export const defaultExportBudget = 10 * 60_000;
  */
 const leaseMargin = 60_000;
 
-/** Longest export budget: a call starting at its end still has the margin before the lease ends. */
-const maxExportBudget = lease - leaseMargin;
+/**
+ * Longest export budget: a chunk starting at its end still has a margin's time for its calls (a D1 statement takes at most 30
+ * seconds), and the run another margin after that, so the end of the run does not fail a chunk the budget just started.
+ * @see https://developers.cloudflare.com/d1/platform/limits/
+ */
+const maxExportBudget = lease - 2 * leaseMargin;
 
 /** Least backoff after a failed export, so exports running right after writes (exportDelay 0) do not retry a failing destination at once. */
 const minExportRetry = 1000;

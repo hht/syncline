@@ -247,12 +247,12 @@ test('export timing outside its range throws on construction, and a failed expor
     expect(() => new Exports(idle(), { exporters, exportDelay })).toThrow(
       'exportDelay must be a finite number of milliseconds of at least 0',
     );
-  for (const exportBudget of [0, 840_001, Number.NaN])
+  for (const exportBudget of [0, 780_001, Number.NaN])
     expect(() => new Exports(idle(), { exporters, exportBudget })).toThrow(
-      'exportBudget must be more than 0 and at most 840000 milliseconds',
+      'exportBudget must be more than 0 and at most 780000 milliseconds',
     );
   const retry = (exportDelay: number) =>
-    new Exports(idle(), { exporters, exportDelay, exportBudget: 840_000 }).chore('syncline:export:exporter', 0)?.retry;
+    new Exports(idle(), { exporters, exportDelay, exportBudget: 780_000 }).chore('syncline:export:exporter', 0)?.retry;
   expect([retry(0), retry(60_000)]).toEqual([
     { base: 1000, max: 3_600_000 },
     { base: 60_000, max: 3_600_000 },
