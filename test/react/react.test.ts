@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
-import { eq, sql } from 'drizzle-orm';
+import { count, eq, sql } from 'drizzle-orm';
 import { createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
@@ -122,6 +122,11 @@ test('queries with the same SQL but other column names or parameters that JSON c
   expect(await firstResult(client, sync, sync.db.select({ b: workbook.note }).from(workbook))).toEqual([{ b: 'n' }]);
   expect(await firstResult(client, sync, sync.db.select({ c: { a: workbook.note } }).from(workbook))).toEqual([{ c: { a: 'n' } }]);
   expect(await firstResult(client, sync, sync.db.select({ c: { b: workbook.note } }).from(workbook))).toEqual([{ c: { b: 'n' } }]);
+  // SQL without an alias, which Drizzle's selection refuses to hand out when read.
+  expect(await firstResult(client, sync, sync.db.select({ n: count() }).from(workbook))).toEqual([{ n: 1 }]);
+  expect(await firstResult(client, sync, sync.db.select({ m: count() }).from(workbook))).toEqual([{ m: 1 }]);
+  expect(await firstResult(client, sync, sync.db.select({ c: { a: sql`1` } }).from(workbook))).toEqual([{ c: { a: 1 } }]);
+  expect(await firstResult(client, sync, sync.db.select({ c: { b: sql`1` } }).from(workbook))).toEqual([{ c: { b: 1 } }]);
   // JSON writes both infinities as null.
   const beyond = (bound: number) => sync.db.select({ id: workbook.id }).from(workbook).where(sql`${bound} > 0`);
   expect(await firstResult(client, sync, beyond(Number.POSITIVE_INFINITY))).toEqual([{ id: 'w1' }]);

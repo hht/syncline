@@ -69,10 +69,14 @@ function selectionOf(query: object): unknown {
   const { getSelectedFields } = query as { getSelectedFields?: () => Record<string, unknown> };
   if (typeof getSelectedFields !== 'function') return null;
   // Columns and SQL expressions are class instances; a plain object nests a part of the selection, such as a joined table's columns.
+  // The selection is a proxy that throws when SQL without an alias is read, such as count(); reading each field's descriptor bypasses its
+  // only trap, get.
+  // @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/selection-proxy.ts
   const names = (fields: Record<string, unknown>): unknown[] =>
-    Object.entries(fields).map(([name, field]) =>
-      field !== null && Object.getPrototypeOf(field) === Object.prototype ? [name, names(field as Record<string, unknown>)] : name,
-    );
+    Object.keys(fields).map((name) => {
+      const field: unknown = Object.getOwnPropertyDescriptor(fields, name)?.value;
+      return field !== null && Object.getPrototypeOf(field) === Object.prototype ? [name, names(field as Record<string, unknown>)] : name;
+    });
   return names(getSelectedFields.call(query));
 }
 
