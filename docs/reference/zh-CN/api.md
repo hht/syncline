@@ -79,9 +79,9 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
   await syncline.close();
 ```
 
-完整步骤见[怎么让用户退出登录？](faq.md#怎么让用户退出登录)。
+`close()` 本身不上传任何写入；打开后第一次状态到达之前，`status().pending` 读到的是 `0`。完整步骤见[怎么让用户退出登录？](faq.md#怎么让用户退出登录)。
 
-写入永远不会从一个用户转到另一个用户，所以要在用户登录之后再打开数据库。
+只要 `token` 返回的是数据库所属用户的 token，写入就永远不会从一个用户转到另一个用户，所以要在用户登录之后再打开数据库。
 
 每个用户有一个私有空间：你的云端 `verify` 为该用户的 token 返回的 `space`。如果云端报告的空间不是这个数据库第一次同步的那个，同步停止，并出现 [`AccountMismatchError`](errors.md#downloaderror-中出现-accountmismatcherror)。
 
@@ -92,6 +92,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 - **临近过期时返回新的 token。** 设备会在 token 过期前 1 到 4 分钟之间重新连接并再次调用 `token`。返回时剩余 4 分钟以内的 token [不会提前续期](edge-cases.md#快过期的-token-不会提前续期)。
 - **失败会重试。** 如果 `token` 抛错、解析为 `undefined` 或 `null`，或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。
 - **退出登录时调用 `close()`。** 不要从 `token` 抛错：设备会一直重试。
+- **只返回数据库所属 `userID` 的 token。** 首次同步之前，云端对另一个用户 token 的应答会把那个用户的空间记为这个数据库的空间，等待上传的写入也会传到那里。
 
 <details>
 <summary>Firebase Authentication</summary>
@@ -188,7 +189,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 | `options.schema` | `{ tableName: drizzleTable }` | 空间的表。一张表只属于一个空间：私有空间、仅本地表和其他共享空间都不能使用它的名字。 |
 | `options.url` | `string` | 你传给 `forwardShared` 的路由的地址，规则与 `openSyncline` 的 `url` 相同。 |
 | `options.token` | `() => Promise<string>` | 可选；默认使用私有空间的 `token`。云端根据 token 决定设备能看到哪些行。 |
-| `options.userID` | `string` | 可选。已登录的用户。与上次不同时，上一个用户看到的行会在之后的任何查询运行之前被清除。不传时，什么都不清除。 |
+| `options.userID` | `string` | 可选。已登录的用户。与上次不同时，上一个用户看到的行会在之后的任何查询运行之前被清除。不传时，什么都不清除：只有[每个用户得到的桶都相同](../../guides/zh-CN/shared-spaces.md#所有用户都读的数据)时才不传。 |
 
 它返回一个 `SharedSpace`，有自己的 `name`、`waitForReady`、`status`、`onStatus`、`sync`、`resync` 和 `reconnect`，用法与 `Syncline` 上的相同。共享空间没有待上传的写入，所以它的 `resync` 忽略 `discardPending`。
 
@@ -209,8 +210,8 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 | `connecting` | 已启动但尚未连上时为 `true`：正在获取 token、下载或等待重试。因应用更新而暂停，或被 `AccountMismatchError` 停止时为 `false`。 |
 | `downloading` | 下载进行中时为 `true`。 |
 | `downloadProgress` | 从一次下载的第二块开始为 `{ downloaded, total }`；其他时候为 `undefined`。 |
-| `pending` | 云端尚未确认的本地写入数。 |
-| `hasSynced` | 这个空间同步过一次后为 `true`，重启后保持。 |
+| `pending` | 云端尚未确认的本地写入数。打开后第一次状态通过 `onStatus` 到达之前为 `0`。 |
+| `hasSynced` | 这个空间同步过一次后为 `true`，重启后保持。打开后第一次状态通过 `onStatus` 到达之前为 `false`。 |
 | `downloadError` | `Error \| undefined`：获取 token、下载、连接或打开失败的原因。下一块数据下载完成或追上进度后清除。 |
 | `uploadError` | `Error \| undefined`：云端执行失败或拒绝已上传写入的原因。之后的写入得到确认时清除。 |
 | `updateNeeded` | 云端比应用新，或应用使用了云端已退役的表或列时为 `true`。同步暂停，直到应用更新。 |
@@ -341,7 +342,8 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 </details>
 
-- **已退役的表在 30 天后删除**，从这张表首次退役时算起，留出撤销失误的时间。已退役的列留在存储中，不再使用。
+- **已退役的表在 30 天后删除**，从这张表首次退役时算起，留出时间把它的行从存储中复制出来。已退役的列留在存储中，不再使用。
+- **退役不能回滚。** 仍然声明已退役名字的发布（比如上一个发布）会在每个记录了它已退役的空间里抛错：请改为向前发布。见[升级](../../guides/zh-CN/upgrading.md)。
 - **不要覆盖 `alarm()` 或调用 `setAlarm`。** Syncline 管理对象唯一的 alarm，导出和你自己的定时任务共用它。
 - **下面的方法是 protected 的。** 从你自己的方法中调用它们；无法通过 RPC 访问。
 

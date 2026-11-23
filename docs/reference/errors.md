@@ -90,6 +90,8 @@ Ask the previous user to sign in again and sync. To drop their writes instead, o
 
 The cloud reports a different account than the one this database first synced with. Sync stops so nothing uploads to the wrong account. Reopen the database with the current user's `userID`.
 
+If `userID` already is the current user's, the database first synced with another user's token, and reopening does not help: remove it with `delete()` and open it again.
+
 ### `updateNeeded` is true
 
 The cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses. Ship an app update.

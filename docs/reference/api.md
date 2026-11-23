@@ -77,9 +77,9 @@ If the previous user still has writes waiting to upload, opening fails with [`Pe
   await syncline.close();
 ```
 
-See [How do I sign a user out?](faq.md#how-do-i-sign-a-user-out) for every step.
+`close()` uploads nothing itself, and `status().pending` reads `0` until the first status after opening arrives. See [How do I sign a user out?](faq.md#how-do-i-sign-a-user-out) for every step.
 
-Writes never move from one user to another, so open the database after the user has signed in.
+Writes never move from one user to another while `token` returns tokens of the user the database is open for, so open the database after the user has signed in.
 
 Each user has one private space: the `space` your cloud's `verify` returns for that user's token. If the cloud reports another space than the one this database first synced with, sync stops with [`AccountMismatchError`](errors.md#accountmismatcherror-in-downloaderror).
 
@@ -90,6 +90,7 @@ Syncline calls `token` before each connection and, while connected, before each 
 - **Return a fresh token near expiration.** A device reconnects and calls `token` again between 1 and 4 minutes before its token expires. A token returned with 4 minutes or less left is [not renewed early](edge-cases.md#a-token-close-to-expiry-is-not-renewed-early).
 - **A failure is retried.** If `token` throws, resolves to `undefined` or `null`, or takes more than 30 seconds, `downloadError` is set and the device retries with backoff.
 - **On sign-out, call `close()`.** Don't throw from `token`: the device would keep retrying.
+- **Return only tokens of the database's `userID`.** Before a first sync, the cloud's answer to another user's token records that user's space for the database, and the writes waiting upload to it.
 
 <details>
 <summary>Firebase Authentication</summary>
@@ -186,7 +187,7 @@ Opens a shared space in the same database. Devices only read a shared space; que
 | `options.schema` | `{ tableName: drizzleTable }` | The space's tables. A table belongs to one space: the private space, local-only tables, and other shared spaces cannot use its name. |
 | `options.url` | `string` | Address of the route you pass to `forwardShared`, under the rules of `openSyncline`'s `url`. |
 | `options.token` | `() => Promise<string>` | Optional; the private space's `token` by default. The cloud decides from the token which rows the device sees. |
-| `options.userID` | `string` | Optional. The signed-in user. When it differs from last time, the rows the previous user saw are cleared before any later query runs. Without it, nothing is cleared. |
+| `options.userID` | `string` | Optional. The signed-in user. When it differs from last time, the rows the previous user saw are cleared before any later query runs. Without it, nothing is cleared: leave it out only [when every user gets the same buckets](../guides/shared-spaces.md#data-every-user-reads). |
 
 It returns a `SharedSpace` with its own `name`, `waitForReady`, `status`, `onStatus`, `sync`, `resync`, and `reconnect`, which work as on `Syncline`. A shared space has no pending writes, so its `resync` ignores `discardPending`.
 
@@ -207,8 +208,8 @@ What `status()` returns and `onStatus` passes: a new object on each change.
 | `connecting` | `true` when started but not connected yet: getting a token, downloading, or waiting to retry. `false` while paused for an app update or stopped by `AccountMismatchError`. |
 | `downloading` | `true` while a download runs. |
 | `downloadProgress` | `{ downloaded, total }` from the second chunk of a download on; `undefined` otherwise. |
-| `pending` | Number of local writes the cloud has not confirmed yet. |
-| `hasSynced` | `true` once this space has synced, kept across restarts. |
+| `pending` | Number of local writes the cloud has not confirmed yet. `0` until the first status after opening arrives through `onStatus`. |
+| `hasSynced` | `true` once this space has synced, kept across restarts. `false` until the first status after opening arrives through `onStatus`. |
 | `downloadError` | `Error \| undefined`: why getting a token, downloading, connecting, or opening failed. Cleared by the next downloaded chunk or once caught up. |
 | `uploadError` | `Error \| undefined`: why the cloud failed or refused uploaded writes. Cleared when later writes are confirmed. |
 | `updateNeeded` | `true` when the cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses until an app update. |
@@ -339,7 +340,8 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 
 </details>
 
-- **Retired tables are dropped after 30 days**, counted from when the table was first retired, which leaves time to undo a mistake. A retired column stays in storage, unused.
+- **Retired tables are dropped after 30 days**, counted from when the table was first retired, which leaves time to copy their rows out of storage. A retired column stays in storage, unused.
+- **Retiring cannot be rolled back.** A release that still declares a retired name, such as the one before, throws in every space that recorded it as retired: roll forward instead. See [Upgrading](../guides/upgrading.md).
 - **Don't override `alarm()` or call `setAlarm`.** Syncline manages the object's one alarm, which exports and your own schedules share.
 - **The methods below are protected.** Call them from your own methods; they cannot be reached over RPC.
 
