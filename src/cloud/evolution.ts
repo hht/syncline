@@ -136,7 +136,7 @@ export function dropRetired(query: Query, keep: string[], now = Date.now()) {
  * while entered items (including returning items) record their version in the scope table and produce a keyless commit
  * (prompting pulls to rescan the table). All entered tables are batched in a single commit; rollbacks, deployments,
  * and point-in-time recovery follow this path, recording drops before enters so devices clear before repopulating.
- * Newly created spaces without commits record the declaration directly without enters.
+ * Newly created spaces without commits record the declaration directly without enters, except for tables already holding rows.
  * @see https://electric-sql.com/docs/guides/shapes
  */
 function resync(query: Query, tables: SQLiteTable[], fresh: boolean, record: (keys: Keys) => number) {
@@ -145,8 +145,11 @@ function resync(query: Query, tables: SQLiteTable[], fresh: boolean, record: (ke
   const change: SchemaChange = { entered: [], left: [...before].filter((name) => !after.includes(name)) };
   if (change.left.length > 0) record(dropsOf(change.left, tables));
   const whole: string[] = [];
-  for (const table of before.size === 0 && fresh ? [] : tables) {
+  for (const table of tables) {
     const { name, columns } = getTableConfig(table);
+    // A space without commits or a record has nothing a device could have missed, unless the table already holds rows (a cloud-only
+    // table entering sync): a device synced at version 0 holds none of them.
+    if (before.size === 0 && fresh && query(`SELECT 1 FROM ${quote(name)} LIMIT 1`).length === 0) continue;
     const entered = columns.filter((column) => !before.has(`${name}.${column.name}`));
     if (entered.length === 0) continue;
     change.entered.push(...(entered.length === columns.length ? [name] : entered.map((column) => `${name}.${column.name}`)));
