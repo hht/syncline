@@ -149,8 +149,9 @@ VARIABLES
     dWant,        \* Target version to catch up to (wanted): unchainable poke discarded, or hint received; pulls if newer than cookie; reset to 0 on new connection or restart
     dStaged,      \* Device staged pull chunk: resume position (pos), head seen when computed (seen), and accumulated rows (rows); NoStage if none
     dBad,         \* Ghost: local keys corrupted and not yet refetched
-    dRefetch,     \* Flag indicating device needs full refetch (manual resync; persisted in cookie row): pull requests full refetch; cleared when cookie advances (landed);
-                  \* survives restarts. Local schema upgrades and failed reverts also set this flag (keeping connection open); not modeled here
+    dRefetch,     \* Flag indicating device needs full refetch (manual resync; persisted in cookie row): pull requests full refetch; cleared when a full pull lands
+                  \* (another landing may answer a request sent before the flag was set); survives restarts. Local schema upgrades and failed reverts also
+                  \* set this flag (keeping connection open); not modeled here
     net,          \* In-flight messages: subject to drop, duplicate delivery, and reordering
     nextClient, nextConn,
     muts, dels, crashes, deploys, restores, backups, drops, dups, bwrites, errs, returns, hints, chunks, truncs, corrupts, refetches,
@@ -452,9 +453,8 @@ PullReq(d) ==
 RecvPokeOf(d, m) ==
     /\ m.type = "poke" /\ m.to = d /\ m.conn = dConn[d] /\ m.base = dCookie[d] /\ dStaged[d] = NoStage
     /\ ApplyPatch(d, m.cookie, m.lmids, m.patch, FALSE)
-    /\ dRefetch' = [dRefetch EXCEPT ![d] = FALSE]
     /\ Take(m, {})
-    /\ UNCHANGED <<logVars, sConns, dClient, dNextMid, nextClient, dWant, dStaged, dBad, dConn, nextConn, fixed, bSnap, ghostVars>>
+    /\ UNCHANGED <<logVars, sConns, dClient, dNextMid, nextClient, dWant, dStaged, dBad, dRefetch, dConn, nextConn, fixed, bSnap, ghostVars>>
 RecvPoke(d) == \E m \in net : RecvPokeOf(d, m)
 
 \* Landed or staged values: fresh chunk for reset or when no staged chunks exist; accumulated onto staged rows otherwise
@@ -466,7 +466,7 @@ RecvPullOf(d, m) ==
     /\ ApplyPatch(d, m.cookie, m.lmids, Landed(d, m), m.full)
     /\ dStaged' = [dStaged EXCEPT ![d] = NoStage]
     /\ dBad' = [dBad EXCEPT ![d] = @ \ m.heal]
-    /\ dRefetch' = [dRefetch EXCEPT ![d] = FALSE]
+    /\ dRefetch' = [dRefetch EXCEPT ![d] = @ /\ ~m.full]
     /\ Take(m, {})
     /\ UNCHANGED <<logVars, sConns, dClient, dNextMid, nextClient, dWant, dConn, nextConn, fixed, bSnap, ghostVars>>
 RecvPull(d) == \E m \in net : RecvPullOf(d, m)

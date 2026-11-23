@@ -208,9 +208,10 @@ impl Device {
             return Ok(false);
         }
         let staged = last.is_some();
-        // Empty patch without pending write confirmations (empty catch-up or renewal reconnect): advance cookie without rebasing
+        // Empty patch without pending write confirmations (empty catch-up or renewal reconnect): advance cookie without rebasing; with
+        // nothing staged and no Clear, it is not a full landing
         if poke.patch.is_empty() && poke.cursor.is_none() && !UploadQueue::confirms(db, &poke.lmids)? {
-            self.commit(|device| device.advance(poke, pulled, now))?;
+            self.commit(|device| device.advance(poke, false, pulled, now))?;
             return Ok(true);
         }
         // Full pulls (starting with Clear) skip revert: all rows are overwritten by cloud, replaying pending writes directly
@@ -221,7 +222,7 @@ impl Device {
                 freed = device
                     .synced
                     .write_patch(device.db.connection(), &poke.patch, &device.stage, staged, &mut device.effects)?;
-                device.advance(poke, pulled, now)
+                device.advance(poke, full, pulled, now)
             },
             &poke.lmids,
             !full,
@@ -245,12 +246,14 @@ impl Device {
     }
 
     /// Advances cookie to the version in `poke` and updates checksum verifier, clearing the ranges a landing pull redownloaded.
-    fn advance(&mut self, poke: &Poke, pulled: bool, now: f64) -> Result<(), Error> {
+    /// Only a full landing (`full`, starting with Clear) clears a pending refetch: any other may land after the refetch was asked for,
+    /// such as the answer to a pull already out when a failed revert asked for it, and leaves the rows it was asked to replace.
+    fn advance(&mut self, poke: &Poke, full: bool, pulled: bool, now: f64) -> Result<(), Error> {
         let db = self.db.connection();
-        db.execute("DELETE FROM _syncline_cookie WHERE space = ''", [])?;
         db.execute(
-            "INSERT INTO _syncline_cookie (version, nonce, space, sub, landed, incarnation) VALUES (?, ?, '', NULL, NULL, NULL)",
-            params![poke.cookie.version, poke.cookie.nonce],
+            "INSERT INTO _syncline_cookie (version, nonce, space) VALUES (?1, ?2, '')
+             ON CONFLICT (space) DO UPDATE SET version = ?1, nonce = ?2, refetch = refetch AND NOT ?3",
+            params![poke.cookie.version, poke.cookie.nonce, full],
         )?;
         if let Some(verifier) = &mut self.verifier {
             verifier.advanced(db, poke.cookie, poke.checksum.clone(), now)?;
