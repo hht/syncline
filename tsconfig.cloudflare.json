@@ -19,6 +19,7 @@
     "test/**/*.workerd.test.ts",
     "probes/cloudflare/worker.ts",
     "probes/cloudflare/shared-worker.ts",
-    "probes/cloudflare/d1-worker.ts"
+    "probes/cloudflare/d1-worker.ts",
+    "probes/cloudflare/rowid-worker.ts"
   ]
 }

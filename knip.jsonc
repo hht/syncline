@@ -20,6 +20,8 @@
     "probes/cloudflare/shared-worker.ts",
     "probes/cloudflare/shared-write.ts",
     "probes/cloudflare/d1-batch.ts",
+    "probes/cloudflare/rowid.ts",
+    "probes/cloudflare/rowid-worker.ts",
     "probes/cloudflare/d1-worker.ts",
     // Example Worker and app code the guides and the API reference quote, with the Worker's tests and their setup file.
     "examples/cloudflare/worker.ts",

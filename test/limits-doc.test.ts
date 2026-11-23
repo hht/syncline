@@ -169,6 +169,9 @@ const outside = [
   'object storage such as R2',
   'such as `text({ length: 40 })`',
   'a boolean, null, or a `Uint8Array`',
+  // Measured on Durable Objects, comparing tables with and without rowids.
+  'A row of about 1,000 to 1,500 bytes, primary key included, spills into a 4 KB page of its own and takes about 2 to 4.3 times the storage of a plain table (3.3 times for rows of 1,000 characters, measured on Cloudflare), so the space reaches 10 GB sooner. Other rows take at most about 12% more',
+  'so adding a row bills 1 row written.',
   'A site keeps at most 5 databases',
   "While an app's backup data is over 25 MB",
   // What the largest download chunk comes to.
