@@ -44,6 +44,23 @@ test('a pushed row whose integrator validator throws something other than an Err
   expect(space.held()).toEqual([expect.objectContaining({ id: 1, reason: 'validator crashed' })]);
 });
 
+test('a pushed row whose integrator validator throws an Error naming a transient SQLite code, as when echoing input, is held, not retried', () => {
+  const storage = cloudStorage('CREATE TABLE entry (id TEXT PRIMARY KEY, done INTEGER, settings TEXT, kind TEXT)');
+  const echoing = {
+    '~standard': {
+      version: 1 as const,
+      vendor: 'test',
+      validate: (row: unknown) => {
+        throw new Error(`bad input: ${JSON.stringify(row)}`);
+      },
+    },
+  };
+  const space = new Space(storage, [entry], { validation: new Map([[entry, echoing]]) });
+  const poke = space.push([{ client: 'c1', id: 1, changes: [{ op: 'put', table: 'entry', row: { id: 'SQLITE_BUSY' } }] }]);
+  expect(poke?.lmids).toEqual({ c1: 1 });
+  expect(space.held()).toEqual([expect.objectContaining({ id: 1, reason: expect.stringContaining('"id":"SQLITE_BUSY"') })]);
+});
+
 test('a resubmitted patch giving only the primary key writes nothing and makes no version, and the held write is gone', () => {
   const storage = cloudStorage('CREATE TABLE entry (id TEXT PRIMARY KEY, done INTEGER, settings TEXT, kind TEXT)');
   const space = new Space(storage, [entry]);

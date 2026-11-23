@@ -280,13 +280,20 @@ export class Validator {
     const known = this.#tables.get(table);
     if (!known?.schema) return;
     const { fields, schema } = known;
-    const decoded = Object.fromEntries(
-      fields.map(({ field, column }) => {
-        const value = stored[column.name];
-        return [field, value === null ? null : decode(column, value)];
-      }),
-    );
-    const result = schema['~standard'].validate(decoded);
+    let result: ReturnType<StandardSchema['~standard']['validate']>;
+    try {
+      // Decoding runs the integrator's column types too
+      const decoded = Object.fromEntries(
+        fields.map(({ field, column }) => {
+          const value = stored[column.name];
+          return [field, value === null ? null : decode(column, value)];
+        }),
+      );
+      result = schema['~standard'].validate(decoded);
+    } catch (error) {
+      // The integrator's code threw: whatever its message says (it may echo the row), it is no storage error to retry.
+      throw new Reject(error instanceof Error ? error.message : String(error), { cause: error });
+    }
     if (result instanceof Promise)
       throw new Error(`Standard Schema for table ${table} returned a Promise; validation must complete synchronously`);
     if (result.issues)
