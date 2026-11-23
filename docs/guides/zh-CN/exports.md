@@ -48,7 +48,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 
 - 第一次导出在写入后约 60 秒执行（`exportDelay`）。手动验证时，至少等这么久再查询目的地。
 - 导出失败会退避重试，间隔最长 1 小时。
-- 每次闹钟最多导出 10 分钟（`exportBudget`），然后在下一次继续。
+- 每次闹钟最多用 10 分钟开始导出（`exportBudget`），然后在下一次继续。届时仍在进行的写入，只要在 alarm 开始后 14 分钟内结束，就会先做完。
 - 部署新增的导出器，会在该空间的对象下次启动或下次写入时收到完整快照。
 
 测试中把 `exportDelay` 设为 0。见[测试](testing.md)。

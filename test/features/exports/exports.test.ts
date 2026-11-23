@@ -3,6 +3,7 @@ import type { Events, SynclineEvent } from '../../../src/cloud/events.ts';
 import { Space } from '../../../src/cloud/space.ts';
 import { Exports, exportChunk } from '../../../src/features/exports.ts';
 import type { Op } from '../../../src/protocol/messages.ts';
+import { withFakeTimers } from '../../support/test-drive.ts';
 import { captureReported } from '../../support/test-errors.ts';
 import { createWorkbook, tables, workbook } from '../../support/test-schema.ts';
 import { cloudStorage, restoredStorage } from '../../support/test-storage.ts';
@@ -192,6 +193,70 @@ test('an export still catching up when its time budget ends stops there and asks
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('a write still running when the time budget ends finishes, and the run asks to run again instead of failing', () =>
+  withFakeTimers(async () => {
+    let written = 0;
+    // Each write takes 400 ms of a 1,000 ms budget: the third starts at 800 ms and ends at 1,200 ms.
+    const slow = {
+      position: async () => undefined,
+      write: () =>
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            written += 1;
+            resolve();
+          }, 400),
+        ),
+    };
+    const exports = new Exports(
+      idle(() => false),
+      { exporters: { slow }, exportBudget: 1000 },
+    );
+    const run = exports.chore('syncline:export:slow', Date.now())?.run();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect([await run, written]).toEqual([true, 3]);
+  }, ['Date', 'setTimeout', 'clearTimeout']));
+
+test('a call starting at the end of the default time budget fails 14 minutes after the alarm started, before the platform ends the run', () =>
+  withFakeTimers(async () => {
+    const late = {
+      position: () => new Promise<undefined>((resolve) => setTimeout(resolve, 599_999)),
+      write: () => new Promise<void>(() => undefined),
+    };
+    const exports = new Exports(
+      idle(() => false),
+      { exporters: { late } },
+    );
+    let outcome: string | undefined;
+    void exports
+      .chore('syncline:export:late', Date.now())
+      ?.run()
+      .catch((error: Error) => {
+        outcome = error.message;
+      });
+    await vi.advanceTimersByTimeAsync(839_999);
+    expect(outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBe('Export timed out: Destination did not respond in time');
+  }, ['Date', 'setTimeout', 'clearTimeout']));
+
+test('export timing outside its range throws on construction, and a failed export backs off from at least a second', () => {
+  const exporters = { exporter: { position: async () => undefined, write: async () => undefined } };
+  for (const exportDelay of [-1, Number.NaN, Number.POSITIVE_INFINITY])
+    expect(() => new Exports(idle(), { exporters, exportDelay })).toThrow(
+      'exportDelay must be a finite number of milliseconds of at least 0',
+    );
+  for (const exportBudget of [0, 840_001, Number.NaN])
+    expect(() => new Exports(idle(), { exporters, exportBudget })).toThrow(
+      'exportBudget must be more than 0 and at most 840000 milliseconds',
+    );
+  const retry = (exportDelay: number) =>
+    new Exports(idle(), { exporters, exportDelay, exportBudget: 840_000 }).chore('syncline:export:exporter', 0)?.retry;
+  expect([retry(0), retry(60_000)]).toEqual([
+    { base: 1000, max: 3_600_000 },
+    { base: 60_000, max: 3_600_000 },
+  ]);
 });
 
 test('an exporter whose position never answers fails its run at the end of the time budget', async () => {

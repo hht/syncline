@@ -334,8 +334,8 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 | `dailyWrites` | `number` | Cap on the billed row writes of uploads per UTC day. Uploads resume the next day. No cap when left out. See [Upload quotas](limits.md#upload-quotas). |
 | `connections` | `number` | Most concurrent connections, a positive integer, default 32. Raise it for users with many devices. See [Connections](limits.md#connections). |
 | `exporters` | `{ name: Exporter }` | Exporters copying the space into another database, such as [`d1Exporter`](#d1exporterdb-id--tables-). See [Exports](../guides/exports.md). |
-| `exportDelay` | `number` | Milliseconds between a write and its export, default 60,000. |
-| `exportBudget` | `number` | Longest one alarm exports, in milliseconds, default 600,000. An exporter that has not answered within it fails that attempt and is retried with backoff. |
+| `exportDelay` | `number` | Milliseconds between a write and its export, default 60,000. A failed export retries after at least 1 second, doubling up to 1 hour. A finite number of at least 0, or the object throws when it starts. |
+| `exportBudget` | `number` | How long one alarm starts export calls, in milliseconds, default 600,000; a call still running at its end finishes, and the next alarm continues. A call that has not answered within this long, or by 14 minutes after the alarm started, fails that attempt and is retried with backoff. At most 840,000, or the object throws when it starts. |
 
 </details>
 

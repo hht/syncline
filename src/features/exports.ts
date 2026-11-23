@@ -1,4 +1,5 @@
 import type { Events } from '../cloud/events.ts';
+import { lease } from '../cloud/limits.ts';
 import { decodePosition } from '../cloud/position.ts';
 import type { Space } from '../cloud/space.ts';
 import { withTimeout } from '../cloud/timeout.ts';
@@ -11,11 +12,23 @@ const exportChars = 500_000;
 /** Delay before exporting after writes: batches writes before export, reflecting new rows in aggregations within minutes. */
 export const defaultExportDelay = 60_000;
 
-/** Reschedule after export failure: attempt n waits min(maxExportDelay, exportDelay * 2^(n-1)), retrying until success (platform alarms retry thrown errors at most 6 times). */
+/** Reschedule after export failure: attempt n waits min(maxExportDelay, max(exportDelay, minExportRetry) * 2^(n-1)), retrying until success (platform alarms retry thrown errors at most 6 times). */
 export const maxExportDelay = 3_600_000;
 
-/** Default maximum export duration per alarm run; reschedules immediately if unfinished (platform gives alarms 15 minutes of wall-clock time). */
+/** Default time an alarm run starts export calls in; reschedules immediately if unfinished. */
 export const defaultExportBudget = 10 * 60_000;
+
+/**
+ * Time an alarm run keeps after its last export call may end, to record the outcome and arm the next alarm before the platform's
+ * wall-time limit (the schedule's lease) ends the run.
+ */
+const leaseMargin = 60_000;
+
+/** Longest export budget: a call starting at its end still has the margin before the lease ends. */
+const maxExportBudget = lease - leaseMargin;
+
+/** Least backoff after a failed export, so exports running right after writes (exportDelay 0) do not retry a failing destination at once. */
+const minExportRetry = 1000;
 
 /**
  * How continuous export (cross-DO aggregations, analytics, etc.) resumes: an exporter acts as an external consumer.
@@ -66,7 +79,7 @@ export type Exporter = {
 
 /**
  * Export options: exporter map (name -> exporter); schedules alarm export exportDelay ms (default 60s) after writes;
- * each alarm runs up to exportBudget ms (default 10m), failing the run if an exporter does not respond before deadline.
+ * each alarm starts export calls for up to exportBudget ms (default 10m), and a call failing to answer within exportBudget fails the run.
  */
 export type ExportOptions = { exporters?: Record<string, Exporter>; exportDelay?: number; exportBudget?: number };
 
@@ -102,6 +115,11 @@ export class Exports {
     // Each name becomes a schedule entry: SQLite stores a lone surrogate as-is and reads it back replaced, so that entry would never match its row.
     const malformed = Object.keys(exports).find((name) => !name.isWellFormed());
     if (malformed !== undefined) throw new Error(`Exporter name must be well-formed text (no lone surrogates): ${malformed}`);
+    // A delay that is not a finite number stores no time to run at; a budget past the margin lets a call outlive the run.
+    if (!(Number.isFinite(exportDelay) && exportDelay >= 0))
+      throw new Error(`exportDelay must be a finite number of milliseconds of at least 0: ${exportDelay}`);
+    if (!(exportBudget > 0 && exportBudget <= maxExportBudget))
+      throw new Error(`exportBudget must be more than 0 and at most ${maxExportBudget} milliseconds: ${exportBudget}`);
     this.#context = context;
     this.#exports = exports;
     this.#delay = exportDelay;
@@ -136,8 +154,8 @@ export class Exports {
     const exporter = key.startsWith(this.#prefix) ? this.#exports[name] : undefined;
     return (
       exporter && {
-        run: () => this.#exportTo(exporter, started + this.#budget),
-        retry: { base: this.#delay, max: maxExportDelay },
+        run: () => this.#exportTo(exporter, started),
+        retry: { base: Math.max(this.#delay, minExportRetry), max: maxExportDelay },
         failed: (error) =>
           this.#context.events({ type: 'export.failed', name, reason: error instanceof Error ? error.message : String(error) }),
       }
@@ -146,19 +164,21 @@ export class Exports {
 
   /**
    * Drives an exporter until caught up: queries stored position per chunk and delivers the next chunk.
-   * Returns false when caught up (stops scheduling); returns true upon reaching time budget (reschedules immediately);
-   * throws on error (including destination timeouts), reporting export.failed and rescheduling with backoff.
+   * Starts a chunk (its position read and write) only within the budget from `started`, the alarm start: returns true once it ends
+   * (reschedules immediately), so a chunk running past it finishes and counts. Each call may take up to the budget, and none outlives
+   * the alarm run.
+   * Returns false when caught up (stops scheduling); throws on error (including calls not answering in time), reporting export.failed
+   * and rescheduling with backoff.
    */
-  async #exportTo(exporter: Exporter, deadline: number) {
+  async #exportTo(exporter: Exporter, started: number) {
+    const deadline = started + this.#budget;
+    const end = started + lease - leaseMargin;
+    const timed = <T>(call: Promise<T>) => withTimeout(call, Math.min(this.#budget, end - Date.now()), timedOut);
     for (;;) {
       if (Date.now() >= deadline) return true;
-      const chunk = exportChunk(this.#context.poll, await withTimeout(exporter.position(), deadline - Date.now(), timedOut));
+      const chunk = exportChunk(this.#context.poll, await timed(exporter.position()));
       // Deliver empty chunks (already caught up) to exporter so position advances.
-      await withTimeout(
-        exporter.write({ from: chunk.from, next: chunk.next, reset: chunk.reset, patch: chunk.patch }),
-        deadline - Date.now(),
-        timedOut,
-      );
+      await timed(exporter.write({ from: chunk.from, next: chunk.next, reset: chunk.reset, patch: chunk.patch }));
       if (chunk.done) return false;
     }
   }

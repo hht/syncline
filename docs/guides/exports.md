@@ -46,7 +46,7 @@ Then pass it in `exporters`, beside the example's exporter of [requests from dev
 
 - The first export runs about 60 seconds after a write (`exportDelay`). When checking by hand, wait at least that long before querying the destination.
 - A failed export retries with backoff, up to 1 hour apart.
-- One alarm exports for at most 10 minutes (`exportBudget`), then continues in the next.
+- One alarm starts exports for at most 10 minutes (`exportBudget`), then continues in the next. A write still running then finishes first, if it ends within 14 minutes of the alarm's start.
 - An exporter added by a deploy gets the space's full snapshot the next time that space's object starts, or on its next write.
 
 In tests, set `exportDelay` to 0. See [Testing](testing.md).
