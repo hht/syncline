@@ -136,6 +136,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - A table can belong to at most 4,064 rules.
 - New devices start from the nearest saved point, recorded every 1,000 modified rows by default (`chunkRows`).
 - After a deploy changes which rows a rule covers, the cloud recounts the table in steps of up to 20,000 rows.
+- Unlike the private space, a shared space does not check that the app declares its tables as the cloud does. Declare each shared table the same on both sides: where a column's storage type differs, values SQLite can convert are stored converted, and the others stay out of the table and are reported.
 
 ## Timing
 
