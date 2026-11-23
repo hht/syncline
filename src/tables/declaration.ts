@@ -70,7 +70,9 @@ export function refuseRetired(tables: SQLiteTable[], retired: ReadonlySet<string
     return [name, ...columns.map((column) => `${name}.${column.name}`)].filter((path) => folded.has(foldCase(path)));
   });
   if (revived.length > 0)
-    throw new Error(`Synced schema includes retired tables or columns (${revived.join(', ')}); choose a different name`);
+    throw new Error(
+      `Synced schema includes retired tables or columns (${revived.join(', ')}); choose a different name, or, rolling back past the release that retired them, roll forward instead`,
+    );
 }
 
 /**
