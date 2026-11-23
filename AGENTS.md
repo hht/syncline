@@ -88,8 +88,9 @@ The single check entrypoint is `pnpm check` (the local git hook runs it on chang
 
 - Summarize first, then suggest next steps.
 - Every decision left to the user comes with a comparison table of the options (what each changes, its cost and risk, and which of the four properties it affects) and a recommendation with its reason.
-- Back every conclusion with evidence (source `file:line`, official documentation link, or measurement); mark unverified inferences as "inferred / unverified". Point out flawed premises directly.
-- Use `handoff` when switching sessions, writing the handoff to `HANDOFF.md` at the repository root (overwritten each time, never committed); read it first in the new session.
+- Back every conclusion with hard evidence (source `file:line`, commit hash, official documentation link, or measurement). Without it, a claim is an open question: mark it "unknown" with the check that would settle it, never as a conclusion. Point out flawed premises directly.
+- Use `handoff` when switching sessions, writing the handoff to `HANDOFF.md` at the repository root (overwritten each time, never committed); its conclusions carry evidence the same way.
+- A session taking over, new or continuing after compaction, reads `HANDOFF.md` first and treats its conclusions and the compaction summary as hypotheses: re-check each one the next step relies on against the code or data with tools before acting, and correct `HANDOFF.md` on the spot when it is wrong.
 
 ## Agent skills
 
