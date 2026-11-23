@@ -94,16 +94,17 @@ pub fn value_of(json: &Json) -> Result<Value, Error> {
 }
 
 /// # Errors
-/// Returns an error on integers outside JS safe range, numbers not representable in JSON, or invalid UTF-8 text.
+/// Returns an error on integers outside JS safe range or invalid UTF-8 text.
 pub fn json_of(value: ValueRef<'_>) -> Result<Json, Error> {
     Ok(match value {
         ValueRef::Null => Json::Null,
         ValueRef::Integer(integer) if integer.unsigned_abs() <= MAX_SAFE_INTEGER.unsigned_abs() => Json::from(integer),
         ValueRef::Integer(integer) => return Err(Error::Failed(format!("integer outside JS safe integer range: {integer}"))),
-        // SQLite does not store NaN (stored as NULL); infinity cannot be written in JSON.
-        ValueRef::Real(real) => {
-            Json::Number(Number::from_f64(real).ok_or_else(|| Error::Failed(format!("number not representable in JSON: {real}")))?)
-        }
+        // SQLite stores NaN as NULL, so a real JSON cannot write is an infinity, returned as parameters take it.
+        ValueRef::Real(real) => Number::from_f64(real).map_or_else(
+            || serde_json::json!({ "real": if real > 0.0 { "Infinity" } else { "-Infinity" } }),
+            Json::Number,
+        ),
         ValueRef::Text(text) => Json::String(
             std::str::from_utf8(text)
                 .map_err(|error| Error::Failed(error.to_string()))?
@@ -111,4 +112,24 @@ pub fn json_of(value: ValueRef<'_>) -> Result<Json, Error> {
         ),
         ValueRef::Blob(bytes) => Json::from(bytes),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // JS encodes only byte arrays and infinities as arrays and objects; anything else reaching the core is a malformed call.
+    #[test]
+    fn parameters_refuse_arrays_and_objects_that_stand_for_nothing() {
+        let refused = |json: Json| value_of(&json).err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(refused(serde_json::json!([1, 256])).contains("BLOB parameter must be an array of bytes"));
+        for json in [
+            serde_json::json!({ "day": 1 }),
+            serde_json::json!({ "real": "NaN" }),
+            serde_json::json!({ "real": "1.5" }),
+            serde_json::json!({ "real": "Infinity", "day": 1 }),
+        ] {
+            assert!(refused(json).contains("parameters must be number, text, boolean, null, byte array, or infinity"));
+        }
+    }
 }

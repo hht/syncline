@@ -16,7 +16,7 @@ A table or column named like a property every JavaScript object has, such as `co
 
 ### BigInt values throw the engine's own error
 
-BigInt values are refused. A query or write given one throws `DrizzleQueryError` with an error of the engine's own as its `cause`, not `ValidationError`.
+BigInt values are refused. A query or write given one throws `DrizzleQueryError`, not `ValidationError`. Its `cause` is the engine's own error in the cloud, and the error for an unsupported parameter on the device.
 
 ### An integer too large for SQLite can fail a server write with the engine's own error
 

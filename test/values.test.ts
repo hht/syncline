@@ -122,17 +122,18 @@ test('NaN and invalid dates are refused: a device write throws and stores nothin
 
 // SQLite has no boolean type, storing true and false as the integers 1 and 0
 // @see <https://sqlite.org/datatype3.html#boolean_datatype>
-test('query parameters bind booleans as 1 and 0, byte arrays as blobs, and infinities as reals; an array that is not bytes, or an object that is not an infinity (NaN would bind as NULL), is refused', async () => {
+test('query parameters bind booleans as 1 and 0, byte arrays as blobs, and infinities as reals, which read back as infinities; any other value is refused', async () => {
   const { devices } = await synced(1);
   const [phone] = devices;
   if (!phone) throw new Error('one device');
   expect(await phone.device.query('SELECT ?, ?', [true, false])).toEqual([[1, 0]]);
   expect(await phone.device.query('SELECT ? > 1e308, ? < -1e308', [Infinity, -Infinity])).toEqual([[1, 1]]);
+  expect(await phone.device.query('SELECT ?, ?, 1e999', [Infinity, -Infinity])).toEqual([[Infinity, -Infinity, Infinity]]);
   expect(await phone.device.query("SELECT typeof(?1), hex(?1), ?1 = x'00ff'", [Uint8Array.of(0, 255)])).toEqual([['blob', '00FF', 1]]);
-  expect(await failure(() => phone.device.query('SELECT ?', [[1, 256]]))).toMatch('BLOB parameter must be an array of bytes');
-  for (const value of [{ day: 1 }, { real: 'soon' }, { real: 'NaN' }, { real: '1.5' }, { real: 'Infinity', day: 1 }])
+  // A JSON array or object stands for a byte array or an infinity on the way to the core, so a caller's array or object would pass as one.
+  for (const value of [[1, 2], { real: 'Infinity' }, { day: 1 }, 1n, new ArrayBuffer(1), new Date(0)])
     expect(await failure(() => phone.device.query('SELECT ?', [value]))).toMatch(
-      'parameters must be number, text, boolean, null, byte array, or infinity',
+      'Parameter must be a number, text, a boolean, null, or a Uint8Array',
     );
 });
 

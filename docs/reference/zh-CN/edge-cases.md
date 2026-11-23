@@ -18,7 +18,7 @@
 
 ### BigInt 值抛出的是引擎自己的错误
 
-BigInt 值会被拒绝。查询或写入传入 BigInt 时，抛出的是 `DrizzleQueryError`，引擎自己的错误在它的 `cause` 里，而不是 `ValidationError`。
+BigInt 值会被拒绝。查询或写入传入 BigInt 时，抛出的是 `DrizzleQueryError`，而不是 `ValidationError`。它的 `cause` 在云端是引擎自己的错误，在设备上是不支持的参数对应的错误。
 
 ### SQLite 存不下的整数可能让服务端写入抛出引擎自己的错误
 

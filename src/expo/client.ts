@@ -24,23 +24,31 @@ export type Received = Delivered | { type: 'broken'; message: string };
 type Reply = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
 /**
- * Encodes parameters as JSON: Uint8Array to byte array, infinities to explicit objects.
+ * Encodes a parameter as JSON: Uint8Array to a byte array, infinities to explicit objects; undefined binds NULL, as in a JSON array.
  * Throws on NaN, which neither JSON nor SQLite holds (JSON writes it as null, SQLite binds it as NULL): a write would silently store
  * NULL and a read would match NULL. Drizzle maps an invalid Date to NaN.
+ * Throws on other values: a caller's array or object would bind as the byte array or infinity its JSON stands for, a bigint cannot be sent.
  * @see https://github.com/sqlite/sqlite/blob/version-3.54.1/src/vdbemem.c#L1092-L1098
  */
 export function encode(value: unknown) {
-  if (Number.isNaN(value)) throw new Error('Parameter is NaN, which JSON and SQLite store as null (an invalid Date maps to NaN)');
-  return value instanceof Uint8Array
-    ? Array.from(value)
-    : typeof value === 'number' && (value === Infinity || value === -Infinity)
-      ? { real: String(value) }
-      : value;
+  if (value instanceof Uint8Array) return Array.from(value);
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) throw new Error('Parameter is NaN, which JSON and SQLite store as null (an invalid Date maps to NaN)');
+    return Number.isFinite(value) ? value : { real: String(value) };
+  }
+  if (value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean') return value;
+  throw new Error(
+    `Parameter must be a number, text, a boolean, null, or a Uint8Array: got ${Object.prototype.toString.call(value).slice(8, -1)}`,
+  );
 }
 
-/** Reconstructs Uint8Array from byte-array BLOB values in query result rows. */
+/** Decodes result rows: byte arrays to Uint8Array, and infinities from their explicit objects. */
 export const decodeRows = (rows: unknown[][]) =>
-  rows.map((row) => row.map((value) => (Array.isArray(value) ? Uint8Array.from(value) : value)));
+  rows.map((row) =>
+    row.map((value) =>
+      Array.isArray(value) ? Uint8Array.from(value) : value instanceof Object ? Number((value as { real: string }).real) : value,
+    ),
+  );
 
 /** In-memory state tracked per sync channel: status snapshot (initialized to connecting), subscriber callbacks, and token getter. */
 type Space = { status: SyncStatus; listeners: Set<(status: SyncStatus) => void>; token: () => Promise<string> };
