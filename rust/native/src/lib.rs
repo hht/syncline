@@ -13,6 +13,7 @@ mod files;
 mod host;
 mod http;
 mod outbox;
+mod race;
 mod random;
 mod socket;
 
