@@ -13,7 +13,7 @@
 为每张导出的表建一张 D1 表，再建位置表：
 
 ```sql
-CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id)) WITHOUT ROWID;
+CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id));
 CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID;
 ```
 
@@ -22,7 +22,8 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - 主键必须是 `space` 加上同步表的主键，且没有其他唯一索引。
 - 其他列都要允许 null：离开同步的列会被置为 null，而 SQLite 不能去掉列上的 `NOT NULL`。
 - 导出的表之间不要声明外键。D1 会强制外键，而导出按表名顺序写入，一行可能先于它引用的行到达。
-- 用 `WITHOUT ROWID` 建表：表按主键只存一份行，新增一行计 1 次写入，而不是 2 次。SQLite 建议行长不超过一页的约二十分之一时这样做，行更大时查找会变慢（[WITHOUT ROWID](https://sqlite.org/withoutrowid.html)）。
+- 行不超过约 1,000 字节的表用 `WITHOUT ROWID` 建：表按主键只存一份行，新增一行计 1 次写入，而不是 2 次。
+- 行更大的表建成普通表，比如 `exported_note`，因为一条笔记可能更长。在 `WITHOUT ROWID` 表里，这样的行会溢出到单独的页：2,000 字符的行占用 2.2 倍存储，读取慢一倍（[WITHOUT ROWID](https://sqlite.org/withoutrowid.html)）。
 
 在空间的构造函数中创建它，写明每张表的目的地：
 

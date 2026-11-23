@@ -14,7 +14,8 @@ const exporterOf = (space: string, mapped: Record<string, string> = tables) =>
 
 beforeAll(() =>
   db.batch([
-    db.prepare('CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, text TEXT, PRIMARY KEY (space, id)) WITHOUT ROWID'),
+    // A plain table and a WITHOUT ROWID one, as the exports guide advises by row size.
+    db.prepare('CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, text TEXT, PRIMARY KEY (space, id))'),
     db.prepare(
       'CREATE TABLE exported_pair (space TEXT NOT NULL, a TEXT NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (space, a, b)) WITHOUT ROWID',
     ),

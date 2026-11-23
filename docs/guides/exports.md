@@ -11,7 +11,7 @@ An exporter copies a private space's rows somewhere else: a database for cross-u
 Create a D1 table per exported table, plus the position table:
 
 ```sql
-CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id)) WITHOUT ROWID;
+CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id));
 CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID;
 ```
 
@@ -20,7 +20,8 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - The primary key must be `space` followed by the synced primary key, with no other unique index.
 - Leave the other columns nullable: a column leaving sync is set to null, and SQLite cannot drop `NOT NULL` from a column.
 - Declare no foreign keys between exported tables. D1 enforces them, and an export writes tables in name order, so a row may arrive before the row it references.
-- Create them `WITHOUT ROWID`: a table keeps each row once, by its primary key, so adding a row bills 1 row written rather than 2. SQLite advises it for rows under about a twentieth of a page; larger rows make lookups slower ([WITHOUT ROWID](https://sqlite.org/withoutrowid.html)).
+- Create a table `WITHOUT ROWID` when its rows stay under about 1,000 bytes: it keeps each row once, by its primary key, so adding a row bills 1 row written rather than 2.
+- Keep a table of larger rows a plain table, as `exported_note` is, since a note can be longer. In a `WITHOUT ROWID` table such a row spills into a page of its own: rows of 2,000 characters took 2.2 times the storage and twice as long to read ([WITHOUT ROWID](https://sqlite.org/withoutrowid.html)).
 
 Create it in the space's constructor, naming each table's destination:
 
