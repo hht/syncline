@@ -3,7 +3,7 @@ import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm
 import { literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
 import { keyColumns } from './keys.ts';
-import { affinityOf, checkDeclared, storageTypeOf } from './validation.ts';
+import { affinityOf, checkDeclared, dateRangeOf, storageTypeOf } from './validation.ts';
 
 /**
  * SQLite table and index creation matching Drizzle schema definitions.
@@ -235,6 +235,7 @@ export type TableDefinition = {
     notNull: boolean;
     default: string | undefined;
     boolean: boolean;
+    dateRange: number | undefined;
     values: string[] | undefined;
     length: number | undefined;
     json: boolean;
@@ -258,6 +259,7 @@ export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boo
         notNull: column.notNull,
         default: defaultOf(column),
         boolean: column.columnType === 'SQLiteBoolean',
+        dateRange: dateRangeOf(column),
         values: column.enumValues,
         length: 'length' in column && typeof column.length === 'number' ? column.length : undefined,
         json: column.columnType === 'SQLiteTextJson',

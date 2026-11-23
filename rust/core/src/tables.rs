@@ -38,6 +38,8 @@ pub struct Column {
     pub default: Option<String>,
     /// Boolean column: must be 0 or 1.
     pub boolean: bool,
+    /// Timestamp column: largest magnitude it holds, the range of a JS Date in the column's unit.
+    pub date_range: Option<f64>,
     /// Enum: text must be one of these values.
     pub values: Option<Vec<String>>,
     /// Maximum text length (JS UTF-16 code units).

@@ -8,7 +8,7 @@ import { keyBytesOf, keyColumns, keyOf, primaryKey } from './keys.ts';
 
 /**
  * Schema constraint validation and Standard Schema evaluation for synced rows.
- * Validates SQLite column primitives (affinity types, NOT NULL, booleans, enums, length, JSON)
+ * Validates SQLite column primitives (affinity types, NOT NULL, booleans, timestamps, enums, length, JSON)
  * and decodes rows to evaluate developer-provided Standard Schema validators synchronously.
  * Row validation evaluates the entire row after writes commit.
  * Only TEXT, INTEGER, and REAL affinities are supported; BLOB and 64-bit bigints are rejected.
@@ -172,12 +172,29 @@ function checkColumnName(table: string, column: string) {
     throw new Error(`Column name ${table}._extra: column name is reserved for storing unrecognized cloud columns on devices`);
 }
 
+/**
+ * Largest magnitude a timestamp column holds, which Drizzle reads as a Date: a Date holds times within 8.64e15 ms of 1970, and a number
+ * past that reads as an invalid Date. Undefined for other columns.
+ * @see https://tc39.es/ecma262/#sec-time-values-and-time-range
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/columns/integer.ts
+ */
+export function dateRangeOf(column: SQLiteColumn) {
+  if (column.columnType !== 'SQLiteTimestamp') return undefined;
+  return (column as unknown as { mode: 'timestamp' | 'timestamp_ms' }).mode === 'timestamp' ? 8.64e12 : 8.64e15;
+}
+
 function checkOf(table: string, column: SQLiteColumn): Check {
   const affinity = storageTypeOf(table, column);
-  if (affinity === 'integer')
-    return column.columnType === 'SQLiteBoolean'
-      ? (value) => (value === 0 || value === 1 ? undefined : 'must be 0 or 1')
-      : (value) => (Number.isSafeInteger(value) ? undefined : 'must be an integer');
+  if (affinity === 'integer') {
+    if (column.columnType === 'SQLiteBoolean') return (value) => (value === 0 || value === 1 ? undefined : 'must be 0 or 1');
+    const range = dateRangeOf(column) ?? Number.MAX_SAFE_INTEGER;
+    return (value) =>
+      !Number.isSafeInteger(value)
+        ? 'must be an integer'
+        : Math.abs(value as number) > range
+          ? 'must be within the range of a Date'
+          : undefined;
+  }
   // SQLite stores infinity, but JSON serializes it as null: reject non-finite numbers to prevent silent corruption.
   if (affinity === 'real') return (value) => (Number.isFinite(value) ? undefined : 'must be a finite number');
   const { enumValues } = column;

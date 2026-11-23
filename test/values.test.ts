@@ -120,6 +120,33 @@ test('NaN and invalid dates are refused: a device write throws and stores nothin
   expect(phone.device.private.pending()).toEqual([]);
 });
 
+// Drizzle reads a timestamp column as a Date, which holds times within 8.64e15 ms of 1970; a stored number past that reads as an invalid Date.
+// @see https://tc39.es/ecma262/#sec-time-values-and-time-range
+test('timestamp columns refuse numbers past the range of a Date: a device write throws, a server write throws', async () => {
+  const { cloud, space, devices } = await synced(1);
+  const [phone] = devices;
+  if (!phone) throw new Error('one device');
+  const edge = { id: 'edge', at: new Date(-8.64e15), atMs: new Date(8.64e15) };
+  await phone.device.write(async (execute) => execute('INSERT INTO item (id, at, atMs) VALUES (?, ?, ?)', ['edge', -8.64e12, 8.64e15]));
+  await mutate(space, (tx) => tx.insert(item, { ...edge, id: 'edge2' }), [phone.device]);
+  for (const [column, value] of [
+    ['at', 8.64e12 + 1],
+    ['atMs', -8.64e15 - 1],
+  ] as const) {
+    expect(
+      await failure(() => phone.device.write(async (execute) => execute(`INSERT INTO item (id, ${column}) VALUES ('far', ?)`, [value]))),
+    ).toMatch('must be within the range of a Date');
+    expect(await failure(() => space.mutate((tx) => tx.insert(item, asInsert({ id: 'far', [column]: value }))))).toMatch(
+      'must be within the range of a Date',
+    );
+  }
+  expect(await phone.device.query('SELECT id, at, atMs FROM item ORDER BY id', [])).toEqual([
+    ['edge', -8.64e12, 8.64e15],
+    ['edge2', -8.64e12, 8.64e15],
+  ]);
+  expect(cloud.sql.exec("SELECT id FROM item WHERE id = 'far'").toArray()).toEqual([]);
+});
+
 // SQLite has no boolean type, storing true and false as the integers 1 and 0
 // @see <https://sqlite.org/datatype3.html#boolean_datatype>
 test('query parameters bind booleans as 1 and 0, byte arrays as blobs, and infinities as reals, which read back as infinities; any other value is refused', async () => {

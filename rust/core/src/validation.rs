@@ -1,5 +1,5 @@
 //! Validates modified rows against table declarations (beyond integrator's Standard Schema): checks values stored in SQLite against declarations—storage class, non-null,
-//! boolean restricted to 0 or 1, enums, length, JSON; synced table primary key serialized to JSON must not exceed limit. Validates the entire row after write, even if only a single column was modified.
+//! boolean restricted to 0 or 1, timestamps within the range of a Date, enums, length, JSON; synced table primary key serialized to JSON must not exceed limit. Validates the entire row after write, even if only a single column was modified.
 //! Standard Schema decodes values according to Drizzle columns, checked by JS on the read row.
 //! What it should not know: who wrote the row, what to do on mismatch.
 //! @see <https://sqlite.org/json1.html#jvalid>
@@ -82,7 +82,10 @@ fn problem(column: &Column, value: &Value, valid_json: bool) -> Option<String> {
         }
         Storage::Integer => match number {
             #[expect(clippy::cast_precision_loss, reason = "2^53 - 1 is exactly representable in f64")]
-            Some(number) if number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER as f64 => None,
+            Some(number) if number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER as f64 => column
+                .date_range
+                .is_some_and(|range| number.abs() > range)
+                .then(|| "must be within the range of a Date".to_owned()),
             _ => fails("must be an integer"),
         },
         // SQLite stores infinity, but JSON serializes it as null: becomes NULL on cloud after upload causing mismatch, so only finite numbers accepted.
