@@ -68,12 +68,28 @@ test.for([
   },
 );
 
-test('resync({ discardPending: true }) reverts the discarded writes but keeps synced rows visible until the full snapshot lands', async () => {
-  const { network, device, connection, run, notes } = setup();
-  connection.start();
+/** A connected device whose connection then breaks, holding the write of n9 pending. */
+async function pendingN9() {
+  const connected = setup();
+  connected.connection.start();
+  await connected.run();
+  connected.network.breakOne();
+  await write(connected.device, (tx) => tx.insert(note).values({ id: 'n9' }));
+  return connected;
+}
+
+test('an already aborted signal rejects resync({ discardPending: true }) without starting it: the pending write uploads', async () => {
+  const { connection, run, notes, cloud } = await pendingN9();
+  const signal = AbortSignal.abort(new Error('left the screen'));
+  await expect(connection.resync({ discardPending: true, signal })).rejects.toThrow('left the screen');
   await run();
-  network.breakOne();
-  await write(device, (tx) => tx.insert(note).values({ id: 'n9' }));
+  expect(notes()).toContainEqual({ id: 'n9' });
+  expect(cloud.sql.exec('SELECT id FROM note WHERE id = ?', 'n9').toArray()).toEqual([{ id: 'n9' }]);
+  connection.stop();
+});
+
+test('resync({ discardPending: true }) reverts the discarded writes but keeps synced rows visible until the full snapshot lands', async () => {
+  const { connection, run, notes } = await pendingN9();
   const resynced = connection.resync({ discardPending: true });
   await flush();
   expect(notes()).toEqual(ids.map((id) => ({ id })));

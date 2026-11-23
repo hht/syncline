@@ -65,12 +65,16 @@ const subscribe =
     };
   };
 
-/** Awaits reply promise with optional abort signal cancellation, rejecting immediately on abort without waiting for engine response. */
-export function abortable(reply: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+/**
+ * Starts a call and awaits its reply, unless `signal` has already aborted: then, as with `fetch`, the call never starts. Aborting later
+ * rejects at once without waiting for the engine, which still completes the call.
+ */
+export function abortable(start: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const reply = start();
   if (!signal) return reply.then(() => undefined);
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
-    if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
     reply.then(() => resolve(), reject).finally(() => signal.removeEventListener('abort', abort));
   });
@@ -294,9 +298,9 @@ export class Client {
       waitForReady: () => connected,
       status: () => space.status,
       onStatus: subscribe(space.listeners),
-      sync: (options) => abortable(after({ type: 'sync', channel: name }), options?.signal),
+      sync: (options) => abortable(() => after({ type: 'sync', channel: name }), options?.signal),
       resync: (options) =>
-        abortable(after({ type: 'resync', channel: name, discardPending: options?.discardPending ?? false }), options?.signal),
+        abortable(() => after({ type: 'resync', channel: name, discardPending: options?.discardPending ?? false }), options?.signal),
       // No-op on closed database or engine crash; failure state is reflected in sync status.
       reconnect: () => void after({ type: 'reconnect', channel: name }).catch(() => undefined),
     };

@@ -45,11 +45,11 @@ export class Connection {
   }
 
   sync({ signal }: { signal?: AbortSignal } = {}): Promise<void> {
-    return abortable(this.#calls.call({ type: 'sync', channel: this.#channel }), signal);
+    return abortable(() => this.#calls.call({ type: 'sync', channel: this.#channel }), signal);
   }
 
   resync({ signal, discardPending = false }: { signal?: AbortSignal; discardPending?: boolean } = {}): Promise<void> {
-    return abortable(this.#calls.call({ type: 'resync', channel: this.#channel, discardPending }), signal);
+    return abortable(() => this.#calls.call({ type: 'resync', channel: this.#channel, discardPending }), signal);
   }
 
   /** When space sync is closed (database closed), Rust returns an error; ignored to match client behavior. */
