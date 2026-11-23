@@ -194,29 +194,33 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   }
 
   /**
-   * Step 1 of point-in-time recovery: stages restoration to a historical bookmark within the last 30 days.
-   * Must be followed by restart() to apply.
+   * Point-in-time recovery: stages a restore to a bookmark within the last 30 days and aborts the object in the same call, so the
+   * restart applies it and closes every connection, which keeps in-flight mutations out of the restored history. Staging and the abort
+   * share one call: a restore staged by a call that never restarted the object would apply at whatever restarts it next, discarding the
+   * writes accepted meanwhile, and Cloudflare refuses to stage another over it ("already been scheduled"). A refused restore restarts the
+   * object anyway, applying the staged one, with another reason, so restoreSpace rejects and the next call restores to `at`.
    * @see https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ for PITR API
+   * @see https://developers.cloudflare.com/durable-objects/api/state/ for abort
    */
-  async restoreTo(at: number) {
-    await this.ctx.storage.onNextSessionRestoreBookmark(await this.ctx.storage.getBookmarkForTime(at));
-  }
-
-  /**
-   * Step 2 of point-in-time recovery: aborts the actor to restart storage and terminate connections.
-   * Terminating all connections ensures old in-flight mutations cannot enter the new history.
-   * @see https://developers.cloudflare.com/durable-objects/api/state/
-   */
-  restart() {
-    this.ctx.abort('Point-in-time recovery');
+  async restore(at: number) {
+    const bookmark = await this.ctx.storage.getBookmarkForTime(at);
+    try {
+      await this.ctx.storage.onNextSessionRestoreBookmark(bookmark);
+    } catch (error) {
+      // abort never returns.
+      // @see https://github.com/cloudflare/workerd/blob/v1.20260930.2/src/workerd/io/actor-cache.h#L298
+      if (error instanceof Error && error.message.includes('already been scheduled')) this.ctx.abort(stagedInstead);
+      throw error;
+    }
+    this.ctx.abort(restored);
   }
 
   /**
    * Deletes all of the object's storage (rows, history, write IDs, background tasks, and the subclass's own tables and key-value data),
    * then aborts the actor: the running space and its connections still refer to the deleted tables, so the restart rebuilds an empty
    * space. On Cloudflare, aborting before the deletion is flushed discards it and leaves every row in place, while the local runtime
-   * keeps it either way. A restore left staged by a restoreSpace call that failed after its first step applies at the restart and
-   * brings the rows back: the abort then gives a different reason, which eraseSpace rejects with.
+   * keeps it either way. A restore staged and not yet applied, such as by a restoreSpace call running at the same time, applies at the
+   * restart and brings the rows back: the abort then gives a different reason, which eraseSpace rejects with.
    * @see https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ for deleteAll, sync, and bookmarks
    * @see https://developers.cloudflare.com/durable-objects/api/state/ for abort
    */
@@ -256,14 +260,14 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
 
 /**
  * Restores a private space to a point in time within the last 30 days:
- * stages the bookmark and restarts the Durable Object actor.
+ * stages the bookmark and restarts the Durable Object actor in one call.
  * Disconnected devices reconnect, full-pull (refetch), and push preserved pending writes across the version jump.
- * Rejects when the restart may not have reached the object: the restore stays staged until the object next starts, so callers retry.
+ * Rejects when the restore may not have applied, such as when the call may not have reached the object or a restore an earlier call
+ * staged applied instead; calling again restores to `at`.
  */
 export async function restoreSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string, at: number) {
-  await namespace.getByName(name).restoreTo(at);
-  // A rejection other than the reset means the object may not have restarted, leaving the restore staged for whenever it next starts.
-  await untilReset(namespace.getByName(name).restart());
+  // Only the restore's own reset: another one, such as a deploy, may have come before the restore was staged.
+  await untilReset(namespace.getByName(name).restore(at), restored);
 }
 
 /**
@@ -271,24 +275,26 @@ export async function restoreSpace<T extends SpaceObject>(namespace: DurableObje
  * Devices that reconnect download everything again, now empty. Writes still pending on a device upload again while its token is
  * accepted, so refuse the user's tokens first. Exporter destinations keep their rows until the space is written again.
  * {@link restoreSpace} can bring the space back for 30 days. Rejects when the space may not be erased, such as when the call may not
- * have reached the object or a restore staged by an earlier restoreSpace call applied instead; calling again is safe.
+ * have reached the object or a restore staged by a restoreSpace call at the same time applied instead; calling again is safe.
  */
 export async function eraseSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string) {
   // Only the erase's own reset: another one, such as a deploy, may have discarded the deletion before it was flushed.
   await untilReset(namespace.getByName(name).erase(), erased);
 }
 
-/** Abort reasons of {@link SpaceObject.erase}, which the reset error carries as its message. */
+/** Abort reasons of {@link SpaceObject.erase} and {@link SpaceObject.restore}, which the reset error carries as its message. */
 const erased = 'Space erased';
+const restored = 'Point-in-time recovery';
+const stagedInstead = 'Space not restored to the time asked: a restore staged earlier applied instead. Call restoreSpace again.';
 const restoredInstead = 'Space not erased: a restore staged by restoreSpace applied instead. Call eraseSpace again.';
 
 /**
- * Awaits a call that ends by resetting the object: the reset rejects it, so only other rejections reach the caller, along with resets
- * whose message is not `reason` when one is given.
+ * Awaits a call that ends by resetting the object with `reason`: that reset rejects it, so only other rejections reach the caller,
+ * including resets with another reason.
  * @see https://developers.cloudflare.com/durable-objects/best-practices/error-handling/
  */
-const untilReset = (call: Promise<void>, reason?: string) =>
+const untilReset = (call: Promise<void>, reason: string) =>
   call.catch((error: unknown) => {
     const reset = error instanceof Error && (error as { durableObjectReset?: boolean }).durableObjectReset === true;
-    if (!reset || (reason !== undefined && error.message !== reason)) throw error;
+    if (!reset || error.message !== reason) throw error;
   });

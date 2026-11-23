@@ -34,7 +34,7 @@ async function restore(url: string, secret: string, space: string, at: number) {
 
 await withWorker('wrangler.jsonc', async ({ secret, url }) => {
   // The control space is seeded and restored the same way but never erased, telling a restore the erase prevents from one a young space cannot do.
-  // The staged space has a restore staged, as a failed restoreSpace call leaves it, when it is erased: rows after the erase mean the
+  // The staged space has a restore staged and not yet applied when it is erased: rows after the erase mean the
   // erase's restart applied that restore.
   const [space, control, staged] = [randomUUID(), randomUUID(), randomUUID()];
   const seed = (name: string) => call(url, '/seed', { space: name, secret, child: 'narrow', from: '0', count: '3' });

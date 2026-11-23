@@ -416,7 +416,7 @@ Answers sync requests for private spaces in your Worker's `fetch`. It takes the 
 
 Restores the private space `name` to the time `at`, in epoch milliseconds, within the last 30 days. Shared spaces cannot be restored.
 
-- **It rejects when the object may not have restarted**, such as after a lost connection. The restore then stays staged and applies whenever the object next starts, so call it again.
+- **It rejects when the restore may not have applied**, such as after a lost connection, or when a restore staged by another call at the same time applied instead. Call it again until it resolves.
 - **A call after a restore that did apply restores to `at` once more**, discarding the writes made since.
 - **Exporters export again, with `reset`, only on the space's next write.** See [After a rebuild or restore](../guides/exports.md#after-a-rebuild-or-restore).
 
@@ -428,7 +428,7 @@ Deletes everything the private space `name` stores in the cloud: its rows (inclu
 - **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
 - **Exporter destinations keep their rows** until the space is written again. Delete this space's rows there yourself.
 - **`restoreSpace` can bring it back for 30 days.** After that, the data is gone.
-- **It rejects when the space may not be erased**, such as after a lost connection, or when a restore that `restoreSpace` left staged applied instead. Call it again until it resolves.
+- **It rejects when the space may not be erased**, such as after a lost connection, or when a restore staged by a `restoreSpace` call at the same time applied instead. Call it again until it resolves.
 
 ### `d1Exporter(db, id, { tables })`
 

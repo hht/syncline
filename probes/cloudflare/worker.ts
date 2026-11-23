@@ -51,6 +51,11 @@ export class ProbeSpace extends SynclineSpace<Env> {
     super(ctx, env, schema, { validation: new Map([[t, spinning]]) });
   }
 
+  /** Stages a restore to `at` without restarting, leaving it staged and not yet applied, for erase.ts. */
+  async stage(at: number) {
+    await this.ctx.storage.onNextSessionRestoreBookmark(await this.ctx.storage.getBookmarkForTime(at));
+  }
+
   /** Seeds parent row 'p' and child rows from index from up to from + count - 1 in batches for cascade.ts. */
   seed(child: Child, from: number, count: number) {
     this.mutate((tx) => {
@@ -72,12 +77,12 @@ export default {
       return Response.json({ ok: true, now: Date.now() });
     }
     // Erase and restore endpoints for erase.ts: /erase?space=&secret=, /restore?space=&secret=&at=, and /stage?space=&secret=&at=, which
-    // stages a restore without restarting, as a restoreSpace call that failed after its first step leaves it.
+    // stages a restore without restarting it.
     if (url.pathname === '/erase' || url.pathname === '/restore' || url.pathname === '/stage') {
       if (!allowed) return new Response(null, { status: 401 });
       try {
         if (url.pathname === '/erase') await eraseSpace(env.SPACE, get('space'));
-        else if (url.pathname === '/stage') await env.SPACE.getByName(get('space')).restoreTo(Number(get('at')));
+        else if (url.pathname === '/stage') await env.SPACE.getByName(get('space')).stage(Number(get('at')));
         else await restoreSpace(env.SPACE, get('space'), Number(get('at')));
       } catch (error) {
         // Reports the platform's own error, which is what the probe observes.
