@@ -426,7 +426,7 @@ Restores the private space `name` to the time `at`, in epoch milliseconds, withi
 
 Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account.
 
-- **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows.
+- **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows. A JWT stays valid until it expires, so have `verify` refuse the user from a list of erased users, such as a D1 table, for as long as their tokens last.
 - **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
 - **Exporter destinations keep their rows** until the space is written again. Delete this space's rows there yourself, for D1 [fencing off late chunks](../guides/exports.md#after-a-rebuild-or-restore).
 - **`restoreSpace` can bring it back for 30 days.** After that, the data is gone.
@@ -577,3 +577,4 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 - **With `jwks`, create it once, outside `fetch`,** so requests share its cached key set. The key set is fetched again after 10 minutes, and at most every 30 seconds for a token signed with a key it does not hold.
 - **A token without `kid` is refused** when several keys of the key set match it.
 - **The type parameter types the claims you expect.** They are not checked at run time.
+- **It cannot revoke a token before it expires.** To refuse a user early, such as before [`eraseSpace`](#erasespacenamespace-name), check a list of refused users in `verify` after it.

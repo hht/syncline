@@ -90,7 +90,7 @@ Ask the previous user to sign in again and sync. To drop their writes instead, o
 
 The cloud reports a different account than the one this database first synced with. Sync stops so nothing uploads to the wrong account. Reopen the database with the current user's `userID`.
 
-If `userID` already is the current user's, the database first synced with another user's token, and reopening does not help: remove it with `delete()` and open it again.
+If `userID` already is the current user's, the database first synced with another user's token, and reopening does not help: remove it with `delete()` and open it again. `delete()` also drops the writes it has not uploaded yet. Writes it already uploaded are in the other user's space: remove them there on your server.
 
 ### `updateNeeded` is true
 
