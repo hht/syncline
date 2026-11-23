@@ -73,6 +73,8 @@ export class Schedule {
     this.#check(name);
     // SQLite stores a lone surrogate as-is and reads it back replaced, so the entry would never match its own row again.
     if (!name.isWellFormed()) throw new Error(`Schedule name must be well-formed text (no lone surrogates): ${name}`);
+    // Cloudflare refuses an alarm at 0 or before: stored, the time would fail arming the alarm on every start of the object.
+    if (!(Number.isFinite(at) && at > 0)) throw new Error(`Schedule time must be a positive finite number of epoch milliseconds: ${at}`);
     this.by(name, at);
     void this.arm();
   }

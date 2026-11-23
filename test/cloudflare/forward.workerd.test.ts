@@ -133,16 +133,17 @@ test('returns 413 without pulling when POST body exceeds pullBytes in UTF-8 byte
   expect((await pull(padded('é'.repeat(pullBytes / 2)))).status).toBe(413);
 });
 
-test('throws when verify returns a non-finite expiresAt (integrator error) instead of forwarding an unreadable expiry', async () => {
+test('throws when verify returns an expiresAt that is not a positive finite number (integrator error) instead of forwarding it', async () => {
   const { target } = recording();
-  for (const expiresAt of [Number.POSITIVE_INFINITY, Number.NaN])
+  // Cloudflare refuses an alarm at 0 or before, which a shared space would set to close the connection.
+  for (const expiresAt of [Number.POSITIVE_INFINITY, Number.NaN, 0, -1])
     await expect(
       forward(
         new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer secret' } }),
         { getByName: () => target } as never,
         async () => ({ space: 's1', expiresAt }),
       ),
-    ).rejects.toThrow('expiresAt must be a finite number');
+    ).rejects.toThrow('expiresAt must be a positive finite number');
 });
 
 test('decodes a percent-encoded token from the WebSocket subprotocol and forwards none of it', async () => {
