@@ -155,21 +155,42 @@ function checkTypes(table: SQLiteTable, info: Record<string, unknown>[], synced:
   }
 }
 
-// Adds missing columns to an existing table; non-null additions require a static default.
+// Adds missing columns to an existing table; non-null additions require a static default. A column is non-null when the table or the
+// synced table it stores (`declared`) says so: a cloud table may leave NOT NULL out, which storage does not hold, but the stored rows
+// must still get a value for the schema's column.
 // @see https://sqlite.org/lang_altertable.html#altertabaddcol
-function addColumns(query: (sql: string) => unknown, table: SQLiteTable, existing: Set<string>, synced: Synced) {
+function addColumns(
+  query: (sql: string) => unknown,
+  table: SQLiteTable,
+  declared: SQLiteTable | undefined,
+  existing: Set<string>,
+  synced: Synced,
+) {
   const { name, columns } = getTableConfig(table);
+  const nonNull = new Set(
+    declared
+      ? getTableConfig(declared)
+          .columns.filter((column) => column.notNull)
+          .map((column) => column.name)
+      : [],
+  );
   for (const column of columns.filter(({ name: column }) => !existing.has(column))) {
-    if (column.notNull && (column.default === undefined || column.mapToDriverValue(column.default) === null))
+    if ((column.notNull || nonNull.has(column.name)) && (column.default === undefined || column.mapToDriverValue(column.default) === null))
       throw new Error(
-        `Column ${name}.${column.name} is NOT NULL without a static default value; existing tables cannot add non-null columns without defaults, make it nullable or provide a static default`,
+        `Column ${name}.${column.name} is NOT NULL without a static default value; existing tables cannot add non-null columns without defaults, make it nullable in the schema or provide a static default`,
       );
     query(`ALTER TABLE ${quote(name)} ADD COLUMN ${columnOf(name, column, synced)}`);
   }
 }
 
-// Defines a table in SQLite, creating it if missing or adding new columns if existing; returns true if created.
-function defineTable(query: (sql: string) => Record<string, unknown>[], table: SQLiteTable, synced: Synced) {
+// Defines a table in SQLite, creating it if missing or adding new columns if existing; returns true if created. `declared` is the synced
+// table it stores, if any.
+function defineTable(
+  query: (sql: string) => Record<string, unknown>[],
+  table: SQLiteTable,
+  declared: SQLiteTable | undefined,
+  synced: Synced,
+) {
   const info = tableColumns(query, getTableConfig(table).name);
   const existing = new Set(info.map((column) => String(column.name)));
   if (existing.size === 0) {
@@ -179,7 +200,7 @@ function defineTable(query: (sql: string) => Record<string, unknown>[], table: S
   checkCase(query, getTableConfig(table).name);
   checkKey(table, info);
   checkTypes(table, info, synced);
-  addColumns(query, table, existing, synced);
+  addColumns(query, table, declared, existing, synced);
   return false;
 }
 
@@ -262,8 +283,9 @@ export function defineTables(
   const deferred: string[] = [];
   storage.transactionSync(() => {
     for (const table of tables) {
-      const created = defineTable(query, table, synced);
-      const missing = cloudIndexesOf(table, schema.get(getTableConfig(table).name), indexes, bucketIndexes);
+      const declared = schema.get(getTableConfig(table).name);
+      const created = defineTable(query, table, declared, synced);
+      const missing = cloudIndexesOf(table, declared, indexes, bucketIndexes);
       if (created) for (const sql of missing) query(sql);
       else deferred.push(...missing);
     }

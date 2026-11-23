@@ -55,6 +55,18 @@ test('rejects a cloud table that stores a synced table differently from the sche
   expect(stored()).toEqual([{ name: 'note' }, { name: 'tag' }]);
 });
 
+// A cloud table may leave out NOT NULL, which storage does not hold, but the column added to stored rows is the schema's.
+test('a non-null synced column without a default cannot be added to a stored table, even through a cloud table declaring it nullable', () => {
+  const before = sqliteTable('note', { id: text().primaryKey() });
+  const after = sqliteTable('note', { id: text().primaryKey(), rank: integer().notNull() });
+  const storage = cloudStorage();
+  defineTables(storage, cloudTables({ note: before }), [before]);
+  const nullable = sqliteTable('note', { id: text().primaryKey(), rank: integer(), secret: text() });
+  expect(() => defineTables(storage, cloudTables({ note: after }, { note: nullable }), [after])).toThrow(
+    'Column note.rank is NOT NULL without a static default value',
+  );
+});
+
 test('indexes the foreign keys of the schema and of the cloud table, whichever declares them', () => {
   const parent = sqliteTable('parent', { id: text().primaryKey() });
   const child = sqliteTable('child', {
