@@ -22,7 +22,7 @@ export type Transaction = {
   upsert<T extends SQLiteTable>(table: T, row: InferInsertModel<T>): void;
   /** Does nothing if the row does not exist; leaves undefined fields unchanged and sets null fields to null. */
   update<T extends SQLiteTable>(table: T, row: Partial<InferInsertModel<T>>): void;
-  /** Does nothing if the row does not exist. */
+  /** Does nothing if the row does not exist; throws ValidationError, as the writes do, for a key no row can hold. */
   delete<T extends SQLiteTable>(table: T, key: Partial<InferSelectModel<T>>): void;
 };
 
@@ -171,12 +171,12 @@ export function transaction(
         changed(located.name, written);
     },
     delete: (table: SQLiteTable, key: Record<string, unknown>) => {
-      // Enforces complete primary keys immediately on call (locate throws if incomplete) and copies the key fields so later mutations of the caller object do not affect queued deletions.
+      // Enforces complete primary keys immediately on call (locate throws if incomplete), refuses a key no row can hold as writes do rather than deleting nothing, and copies the key fields so later mutations of the caller object do not affect queued deletions.
       locate(table, key);
       const fields = Object.fromEntries(primaryKey(table).map(([field]) => [field, key[field]]));
-      const queued = pending.get(table);
-      if (queued) queued.push(fields);
-      else pending.set(table, [fields]);
+      wellFormed(table, fields);
+      if (!pending.has(table)) pending.set(table, []);
+      pending.get(table)?.push(fields);
     },
   } as Transaction;
   return { ...closable(tx), flush };

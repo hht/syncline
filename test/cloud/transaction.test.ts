@@ -105,15 +105,15 @@ const text16 = fc.string({
   maxLength: 6,
 });
 
-test('server writes store any text exactly, or throw ValidationError exactly when it holds a lone surrogate', () => {
-  const write = fc.constantFrom('insert', 'upsert', 'update');
+test('server writes store or delete by any text exactly, or throw ValidationError exactly when it holds a lone surrogate', () => {
+  const write = fc.constantFrom('insert', 'upsert', 'update', 'delete');
   fc.assert(
     fc.property(write, text16, text16, (kind, id, body) => {
       const storage = cloudStorage('CREATE TABLE note (id TEXT PRIMARY KEY, body TEXT)');
       const space = new Space(storage, [note]);
       space.mutate((tx) => tx.insert(note, { id: 'base', body: 'x' }));
-      const row = kind === 'update' ? { id: 'base', body } : { id, body };
-      const malformed = !row.id.isWellFormed() || !row.body.isWellFormed();
+      const row: { id: string; body?: string } = kind === 'update' ? { id: 'base', body } : kind === 'delete' ? { id } : { id, body };
+      const malformed = !row.id.isWellFormed() || !(row.body ?? '').isWellFormed();
       try {
         space.mutate((tx) => tx[kind](note, row));
       } catch (error) {
@@ -122,7 +122,7 @@ test('server writes store any text exactly, or throw ValidationError exactly whe
         return;
       }
       expect(malformed).toBe(false);
-      expect(storage.sql.exec('SELECT id, body FROM note WHERE id = ?', row.id).toArray()).toEqual([row]);
+      expect(storage.sql.exec('SELECT id, body FROM note WHERE id = ?', row.id).toArray()).toEqual(kind === 'delete' ? [] : [row]);
     }),
   );
 });
