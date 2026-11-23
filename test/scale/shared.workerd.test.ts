@@ -61,18 +61,25 @@ test('first chunk of a full pull subscribed to 150 buckets over 20 tables: the l
     expectBounded(reads.total, `${scale} rows in one bucket, 3,000 lookups for the total`);
   }));
 
-const member = sqliteTable('member', { org_id: text().notNull(), id: text().notNull() }, (table) => [
-  primaryKey({ columns: [table.org_id, table.id] }),
+const member = sqliteTable('member', { org_id: text().notNull(), team_id: text().notNull(), id: text().notNull() }, (table) => [
+  primaryKey({ columns: [table.org_id, table.team_id, table.id] }),
 ]);
 
-/** A shared space whose bucket column leads the member table's primary key, with the table and its indexes created. */
-function memberSpace(storage: CloudStorage) {
-  const buckets = { org: { member: { by: ['org_id'] } } } satisfies BucketRules;
-  storage.sql.exec('CREATE TABLE member (org_id TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org_id, id)) STRICT, WITHOUT ROWID');
+/** A shared space bucketing the member table by `buckets`, with the table and its indexes created. */
+function memberSpace(storage: CloudStorage, buckets: BucketRules) {
+  storage.sql.exec(
+    'CREATE TABLE member (org_id TEXT NOT NULL, team_id TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org_id, team_id, id)) STRICT, WITHOUT ROWID',
+  );
   const rules = new Buckets([member], buckets);
   for (const sql of defineTables(storage, [member], [member], (table) => rules.indexes(table))) storage.sql.exec(sql);
   return new Space(storage, [member], { shared: { buckets } });
 }
+
+/** Bucket rules whose column leads the member table's primary key. */
+const byOrg = { org: { member: { by: ['org_id'] } } } satisfies BucketRules;
+
+/** Bucket rules whose column follows one that every row of a bucket holds at one value: each team belongs to one org. */
+const byTeam = { team: { member: { by: ['team_id'] } } } satisfies BucketRules;
 
 /** Rows each statement matching `statement` writes during `write`: the index rows it rewrites are billed with it. */
 function rowsWritten(storage: CloudStorage, statement: RegExp, write: () => void) {
@@ -87,11 +94,14 @@ function rowsWritten(storage: CloudStorage, statement: RegExp, write: () => void
   return writes.map((cursor) => cursor.rowsWritten);
 }
 
-test('bucket column leading a composite primary key: chunk rowsRead stays bounded deep into the bucket', () =>
+test.for([
+  { place: 'leading', buckets: byOrg, bucket: '["org","o1"]' },
+  { place: 'after a column the bucket holds at one value in', buckets: byTeam, bucket: '["team","t1"]' },
+])('bucket column $place a composite primary key: chunk rowsRead stays bounded deep into the bucket', ({ buckets, bucket }) =>
   measured(env.SPACE.getByName(crypto.randomUUID()), ({ raw, storage, reads }) => {
-    const space = memberSpace(storage);
-    fillRows(raw, 'member', scale, "'o1', printf('m%06d', i)");
-    const subscribed = { subscription: ['["org","o1"]'], sub: 'o1' };
+    const space = memberSpace(storage, buckets);
+    fillRows(raw, 'member', scale, "'o1', 't1', printf('m%06d', i)");
+    const subscribed = { subscription: [bucket], sub: 'o1' };
     // Later chunks start deeper into the bucket: each must read about one chunk of rows, not every row before it.
     for (let cursor: string | undefined, step = 0; step < 3; step += 1) {
       reads.reset();
@@ -100,12 +110,13 @@ test('bucket column leading a composite primary key: chunk rowsRead stays bounde
       if (!('next' in chunk) || 'cookie' in chunk) throw new Error('expected a chunk with more to follow');
       cursor = chunk.next;
     }
-  }));
+  }),
+);
 
 test('an insert into a table whose bucket columns lead its primary key writes one row (no bucket index)', () =>
   measured(env.SPACE.getByName(crypto.randomUUID()), ({ storage }) => {
-    const space = memberSpace(storage);
-    const insert = () => space.mutate((tx) => tx.insert(member, { org_id: 'o1', id: 'm1' }), 0);
+    const space = memberSpace(storage, byOrg);
+    const insert = () => space.mutate((tx) => tx.insert(member, { org_id: 'o1', team_id: 't1', id: 'm1' }), 0);
     expect(rowsWritten(storage, /^insert into "member"/, insert)).toEqual([1]);
   }));
 

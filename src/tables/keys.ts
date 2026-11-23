@@ -37,9 +37,9 @@ export const canonicalKey = (key: Record<string, unknown>) =>
 
 /**
  * Builds a SQL WHERE predicate and parameter bindings matching primary keys within a range using SQLite row values.
- * `fixed` gives key columns every matching row holds at one value (a bucket's equality columns): a bound holding those values in its
- * leading columns compares only the columns after them, as SQLite uses a row value as an index range only when it starts at the first
- * index column without an equality constraint; any other bound compares the whole key.
+ * `fixed` gives key columns every matching row holds at one value (a bucket's equality columns): a bound holding that value in such a
+ * column, wherever it sits in the key, compares only the other columns, as they order the matching rows alike, and SQLite uses a row
+ * value as an index range only when it starts at the first index column without an equality constraint.
  * @see https://sqlite.org/rowvalue.html
  * @see https://github.com/sqlite/sqlite/blob/version-3.50.4/src/where.c (whereRangeVectorLen: a row value's first element ranges over index column nEq)
  */
@@ -59,21 +59,14 @@ export function inRange(
     [until, '<='],
   ] as const) {
     if (!bound) continue;
-    let start = 0;
-    while (start < key.length && fixed?.has(key[start] as string) && fixed.get(key[start] as string) === bound[key[start] as string])
-      start += 1;
+    const compared = key.flatMap((column, index) => (fixed?.has(column) && fixed.get(column) === bound[column] ? [] : [index]));
     // Every key column is fixed at the bound's value: the one row the range can hold equals the bound.
-    if (start === key.length) {
+    if (compared.length === 0) {
       if (operator === '>') where.push('0');
       continue;
     }
-    where.push(
-      `(${columns.slice(start).join(', ')}) ${operator} (${key
-        .slice(start)
-        .map(() => '?')
-        .join(', ')})`,
-    );
-    bindings.push(...key.slice(start).map((column) => bound[column]));
+    where.push(`(${compared.map((index) => columns[index]).join(', ')}) ${operator} (${compared.map(() => '?').join(', ')})`);
+    bindings.push(...compared.map((index) => bound[key[index] as string]));
   }
   return { where: where.length === 0 ? '1' : where.join(' AND '), bindings };
 }
