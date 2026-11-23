@@ -10,7 +10,7 @@ const FALLBACK_DELAY: Duration = Duration::from_millis(300);
 /// Minimum timeout per address when trying an address family serially
 const SANE_MINIMUM: Duration = Duration::from_secs(2);
 
-/// Races both address families (Happy Eyeballs): tries the first address's family serially, and if it has not connected after `FALLBACK_DELAY` (or fails earlier), starts trying the other family serially in parallel, using whichever connects first and dropping (closing) any later connection from the other side. Without racing, on networks where one family silently drops packets, a leading address of that family waits out most of the timeout. If both families fail, returns the error from the primary family's first address, or none when no address was tried. Follows Go's `net.Dialer` design.
+/// Races both address families (Happy Eyeballs): tries the first address's family serially, and if it has not connected after `FALLBACK_DELAY` (or fails earlier), starts trying the other family serially in parallel, using whichever connects first and dropping (closing) any later connection from the other side. Without racing, on networks where one family silently drops packets, a leading address of that family waits out most of the timeout. If both families fail, returns the error from the primary family's first address (the fallback's when the primary reported none), or none when no address was tried. Follows Go's `net.Dialer` design.
 /// @see <https://github.com/golang/go/blob/go1.25.0/src/net/dial.go> (`dialParallel`, `dialSerial`, `partialDeadline`)
 /// @see <https://github.com/golang/go/blob/go1.25.0/src/net/ipsock.go> (`partition`)
 /// @see <https://www.rfc-editor.org/rfc/rfc8305>
@@ -26,33 +26,33 @@ where
         return serial(&primaries, deadline, &connect);
     }
     let (sender, results) = mpsc::channel();
-    let start = |addresses: Vec<SocketAddr>, primary: bool| {
+    let start = |sender: &mpsc::Sender<_>, addresses: Vec<SocketAddr>, primary: bool| {
         let (sender, connect) = (sender.clone(), connect.clone());
-        // If the main thread has already returned, sending fails and any late connection is dropped and closed. Unlike Go, the losing side is not cancelled because std's blocking connect cannot be cancelled and runs at most until deadline
-        std::thread::spawn(move || drop(sender.send((primary, serial(&addresses, deadline, &connect)))));
+        // If the main thread has already returned, sending fails and any late connection is dropped and closed. Unlike Go, the losing side is not cancelled because std's blocking connect cannot be cancelled and runs at most until deadline.
+        // A side whose thread panics, or that the system refuses a thread, drops its sender without reporting: it counts as failed.
+        let _ = std::thread::Builder::new().spawn(move || drop(sender.send((primary, serial(&addresses, deadline, &connect)))));
     };
-    start(primaries, true);
-    let mut fallbacks = Some(fallbacks);
-    let (mut primary_error, mut fallback_failed) = (None, false);
+    start(&sender, primaries, true);
+    // Until the fallback family starts, this function holds a sender, so the channel stays connected
+    let mut waiting = Some((sender, fallbacks));
+    let (mut primary_error, mut fallback_error) = (None, None);
     loop {
-        // Both sides report back (this function also holds sender, so Disconnected is unreachable while fallbacks is Some)
-        let received = match fallbacks {
+        let received = match waiting {
             Some(_) => results.recv_timeout(FALLBACK_DELAY),
             None => results.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
-        let late = received.is_err();
+        let late = matches!(received, Err(RecvTimeoutError::Timeout));
         match received {
             Ok((_, Ok(connected))) => return Ok(connected),
-            Ok((true, Err(error))) => primary_error = Some(error),
-            Ok((false, Err(_))) => fallback_failed = true,
-            Err(_) => {}
-        }
-        if let Some(error) = primary_error.take_if(|_| fallback_failed) {
-            return Err(error);
+            Ok((true, Err(error))) => primary_error = error,
+            Ok((false, Err(error))) => fallback_error = error,
+            Err(RecvTimeoutError::Timeout) => {}
+            // Both sides have ended without connecting
+            Err(RecvTimeoutError::Disconnected) => return Err(primary_error.or(fallback_error)),
         }
         // Fallback delay elapsed or the primary family failed first
-        if let Some(addresses) = fallbacks.take_if(|_| late || primary_error.is_some()) {
-            start(addresses, false);
+        if let Some((sender, fallbacks)) = waiting.take_if(|_| late || primary_error.is_some()) {
+            start(&sender, fallbacks, false);
         }
     }
 }
@@ -118,6 +118,19 @@ mod tests {
         );
         assert!(started.elapsed() < FALLBACK_DELAY);
         assert_eq!(race(Vec::new(), started + TIMEOUT, refused), Err(None));
+    }
+
+    #[test]
+    fn a_side_whose_thread_ends_without_reporting_counts_as_failed() {
+        let (ipv6, ipv4): (SocketAddr, SocketAddr) = ("[2001:db8::1]:443".parse().unwrap(), "192.0.2.1:443".parse().unwrap());
+        let refused = |address: SocketAddr, _| -> Result<(), String> {
+            assert!(address.is_ipv4(), "an attempt on IPv6 panics its thread");
+            Err(format!("refused {address}"))
+        };
+        assert_eq!(
+            race(vec![ipv6, ipv4], Instant::now() + TIMEOUT, refused),
+            Err(Some("refused 192.0.2.1:443".to_owned()))
+        );
     }
 
     #[test]
