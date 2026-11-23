@@ -19,7 +19,7 @@ ureq = { version = "3.5.0", default-features = false, features = ["rustls", "gzi
 # Explicitly use ring for TLS (rustls panics at handshake if both crypto providers are compiled in); random bytes also come from ring
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17.14"
-# Wait on sockets and wake pipes (poll)
+# Wait on sockets and wake pipes (poll); tests also shorten a listener's queue
 libc = "0.2.191"
 
 # Construct gzipped bodies in tests (already pulled in by ureq's gzip feature)

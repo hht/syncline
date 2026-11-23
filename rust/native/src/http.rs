@@ -9,11 +9,17 @@
 //! @see <https://docs.rs/ureq/3.5.0/ureq/config/struct.ConfigBuilder.html#method.timeout_resolve>
 
 use crate::host::Event;
+use crate::race::race;
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
+use std::time::Instant;
 use syncline::client::Input;
+use ureq::unversioned::resolver::{DefaultResolver, Resolver};
+use ureq::unversioned::transport::{
+    ConnectProxyConnector, ConnectionDetails, Connector, Either, NextTimeout, RustlsConnector, TcpConnector, Transport,
+};
 
 /// Maximum response body size in bytes (ureq default is 10 MiB): pull chunks accumulate up to 1,000,000 characters before stopping (~3 MB UTF-8),
 /// plus the final row crossing the threshold: Durable Object max row size is 2 MB, which worst-case escapes up to 6x (~12 MB), totaling ~15 MB.
@@ -31,25 +37,88 @@ pub struct Request {
 
 pub fn agent() -> ureq::Agent {
     // Failure deadline when no data arrives, matching message receive and token request timeouts.
-    failing_after(Duration::from_secs_f64(syncline::limits::RECEIVE_TIMEOUT / 1000.0))
+    failing_after(
+        Duration::from_secs_f64(syncline::limits::RECEIVE_TIMEOUT / 1000.0),
+        DefaultResolver::default(),
+    )
 }
 
 /// An agent whose requests fail once resolving, connecting, or a single read or write takes longer than `stall`.
-fn failing_after(stall: Duration) -> ureq::Agent {
+fn failing_after(stall: Duration, resolver: impl Resolver) -> ureq::Agent {
     let stall = Some(stall);
     #[cfg(target_vendor = "apple")]
     let roots = ureq::tls::RootCerts::PlatformVerifier;
     #[cfg(not(target_vendor = "apple"))]
     let roots = ureq::tls::RootCerts::WebPki;
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(roots).build())
         .http_status_as_error(false)
         .timeout_resolve(stall)
         .timeout_connect(stall)
         .timeout_per_read(stall)
         .timeout_per_write(stall)
-        .build()
-        .into()
+        .build();
+    let connector = ConnectProxyConnector::default().chain(Racing).chain(RustlsConnector::default());
+    ureq::Agent::with_parts(config, connector, resolver)
+}
+
+/// Connects to a host's addresses as WebSocket connections do, racing the address families ([`race`]): ureq tries them one after
+/// another, so a network that silently drops the first address's family holds each new pull through most of the connect timeout.
+/// Each attempt is ureq's own TCP connection to one address; a CONNECT proxy, which ureq connects before, is kept as is.
+/// @see <https://github.com/algesten/ureq/blob/3.5.1/src/unversioned/transport/mod.rs> (`DefaultConnector`, which this replaces the
+/// `TcpConnector` of)
+#[derive(Debug)]
+struct Racing;
+
+impl<In: Transport> Connector<In> for Racing {
+    type Out = Either<In, <TcpConnector as Connector>::Out>;
+
+    fn connect(&self, details: &ConnectionDetails, chained: Option<In>) -> Result<Option<Self::Out>, ureq::Error> {
+        if let Some(proxied) = chained {
+            return Ok(Some(Either::A(proxied)));
+        }
+        // The connect timeout runs from `details.now`, as ureq's own connector counts it; the agent always sets one (`failing_after`),
+        // so the deadline is exact.
+        let deadline = match details.now + details.timeout.after {
+            ureq::unversioned::transport::time::Instant::Exact(at) => at,
+            _ => Instant::now(),
+        };
+        let reason = details.timeout.reason;
+        let (uri, config, request_level) = (details.uri.clone(), details.config.clone(), details.request_level);
+        let (current_time, run_connector, register_shutdown) = (
+            details.current_time.clone(),
+            details.run_connector.clone(),
+            details.register_shutdown.clone(),
+        );
+        let connect = move |address, share: Duration| {
+            let resolver = DefaultResolver::default();
+            let mut addrs = resolver.empty();
+            addrs.push(address);
+            let one = ConnectionDetails {
+                uri: &uri,
+                addrs,
+                config: &config,
+                request_level,
+                resolver: &resolver,
+                now: current_time(),
+                timeout: NextTimeout {
+                    after: share.into(),
+                    reason,
+                    per_read: None,
+                    per_write: None,
+                },
+                current_time: current_time.clone(),
+                run_connector: run_connector.clone(),
+                register_shutdown: register_shutdown.clone(),
+            };
+            TcpConnector::default().connect(&one, None::<()>)
+        };
+        // With no address tried, ureq reports what its own connector does.
+        let connected = race(details.addrs.to_vec(), deadline, connect).map_err(|error| {
+            error.unwrap_or_else(|| ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "Connection refused")))
+        })?;
+        Ok(connected.map(Either::B))
+    }
 }
 
 pub fn fetch(agent: &ureq::Agent, request: Request, events: Sender<Event>) {
@@ -111,16 +180,27 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// Starts an ephemeral local HTTP server: receives one request and lets `respond` answer it; returns `agent`'s GET result and
-    /// the request's lowercase headers.
+    /// Starts an ephemeral local HTTP server at `bind`: receives one request and lets `respond` answer it; returns the GET result of
+    /// the agent `agent` builds for the server's address, and the request's lowercase headers.
     fn served(
-        agent: &ureq::Agent,
+        agent: impl FnOnce(std::net::SocketAddr) -> ureq::Agent,
+        bind: &str,
         respond: impl FnOnce(&mut std::net::TcpStream) + Send + 'static,
     ) -> (Result<(u16, String), ureq::Error>, String) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = std::net::TcpListener::bind(bind).unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            // Fails the test, instead of waiting for ever, when the device never connects.
+            listener.set_nonblocking(true).unwrap();
+            let started = std::time::Instant::now();
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(_) if started.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(error) => panic!("the device never connected: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
             let mut request = [0; 1024];
             let read = stream.read(&mut request).unwrap();
             respond(&mut stream);
@@ -133,32 +213,92 @@ mod tests {
             headers: HashMap::new(),
             body: None,
         };
-        let result = send(agent, request);
+        let result = send(&agent(address), request);
         (result, server.join().unwrap())
     }
 
     /// The device's GET result for a server replying with `response`, and the request's lowercase headers.
     fn fetched(response: Vec<u8>) -> (Result<(u16, String), ureq::Error>, String) {
-        served(&agent(), move |stream| stream.write_all(&response).unwrap())
+        served(|_| agent(), "127.0.0.1:0", move |stream| stream.write_all(&response).unwrap())
+    }
+
+    /// An address whose connects never complete while the returned listener and connections live: a listener that never accepts,
+    /// its queue of connections cut to one and filled, so the system drops further connection requests.
+    fn unanswered() -> (std::net::SocketAddr, std::net::TcpListener, Vec<std::net::TcpStream>) {
+        use std::os::fd::AsRawFd;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        // Listening again sets the queue's length, which std leaves at its default.
+        #[expect(unsafe_code, reason = "listen on a socket the listener keeps open for the call")]
+        let listening = unsafe { libc::listen(listener.as_raw_fd(), 1) };
+        assert_eq!(listening, 0);
+        let mut queued = Vec::new();
+        for _ in 0..16 {
+            match std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+                Ok(stream) => queued.push(stream),
+                Err(_) => return (address, listener, queued),
+            }
+        }
+        panic!("the listener's queue never filled");
+    }
+
+    /// Resolves every host to `addresses`, in order.
+    #[derive(Debug)]
+    struct Resolved(Vec<std::net::SocketAddr>);
+
+    impl Resolver for Resolved {
+        fn resolve(
+            &self,
+            _: &ureq::http::Uri,
+            _: &ureq::config::Config,
+            _: NextTimeout,
+        ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+            let mut resolved = self.empty();
+            for address in &self.0 {
+                resolved.push(*address);
+            }
+            Ok(resolved)
+        }
     }
 
     #[test]
-    fn address_resolution_fails_after_the_receive_timeout() {
-        assert_eq!(agent().config().timeouts().resolve, Some(Duration::from_secs(30)));
+    fn a_pull_whose_first_address_never_answers_connects_to_the_other_family_after_the_fallback_delay() {
+        let (unanswered, _listener, _queued) = unanswered();
+        let started = std::time::Instant::now();
+        let (result, _) = served(
+            |live| failing_after(Duration::from_secs(30), Resolved(vec![unanswered, live])),
+            "[::1]:0",
+            |stream| stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
+        );
+        assert_eq!(result.unwrap(), (200, "ok".to_owned()));
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn resolving_and_connecting_fail_after_the_receive_timeout() {
+        let timeouts = agent().config().timeouts();
+        assert_eq!(
+            (timeouts.resolve, timeouts.connect),
+            (Some(Duration::from_secs(30)), Some(Duration::from_secs(30)))
+        );
     }
 
     #[test]
     fn a_response_that_stops_arriving_mid_body_fails_once_a_read_waits_longer_than_the_stall_time() {
         let stall = Duration::from_millis(300);
         let started = std::time::Instant::now();
-        let (result, _) = served(&failing_after(stall), |stream| {
-            // Under load the device may have given up before this is written.
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf");
-            // Keeps the connection open, sending nothing more, until the device gives up and closes it; closing it after 5 s
-            // fails a device still waiting instead of hanging the test.
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let _ = stream.read(&mut [0; 64]);
-        });
+        let (result, _) = served(
+            |_| failing_after(stall, DefaultResolver::default()),
+            "127.0.0.1:0",
+            |stream| {
+                // Under load the device may have given up before this is written.
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf");
+                // Keeps the connection open, sending nothing more, until the device gives up and closes it; closing it after 5 s
+                // fails a device still waiting instead of hanging the test.
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let _ = stream.read(&mut [0; 64]);
+            },
+        );
         assert!(matches!(result, Err(ureq::Error::Timeout(ureq::Timeout::PerRead))), "{result:?}");
         let elapsed = started.elapsed();
         assert!(elapsed >= stall && elapsed < Duration::from_secs(10), "{elapsed:?}");

@@ -16,7 +16,7 @@ self_cell = "1"
 wasm-bindgen = "=0.2.130"
 
 [workspace.lints.rust]
-# Used only in native C interfaces, JNI, and poll: write expect with a reason at those sites
+# Used only in native C interfaces, JNI, poll, and a test listener's queue length: write expect with a reason at those sites
 unsafe_code = "deny"
 # Unused declared dependencies (built into rustc, off by default)
 unused_crate_dependencies = "warn"
