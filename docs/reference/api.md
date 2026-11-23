@@ -258,7 +258,7 @@ function useNotes() {
 }
 ```
 
-The query runs again only when a table it reads changes. A changed SQL text or parameter, such as a captured variable, makes it a new query.
+The query runs again only when a table it reads changes. A changed SQL text, parameter, or result field name, such as a captured variable, makes it a new query. Queries alike in all three share one cached result, so two that decode a column differently, as with `mapWith`, need different field names.
 
 ### `useSyncline()`
 

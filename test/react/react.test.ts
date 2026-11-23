@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
@@ -96,6 +96,36 @@ test('generates distinct query keys for databases reopened under the same name a
   const keyOf = (sync: ReturnType<typeof open>) => queryOptions(sync, sync.db.select().from(workbook)).queryKey;
   expect(keyOf(first)).not.toEqual(keyOf(second));
   expect(keyOf(first)).toEqual(keyOf(first));
+});
+
+/** Subscribes an observer to the query, as useQuery does, and resolves to its first data, which a cached query has at once. */
+const firstResult = (client: QueryClient, sync: ReturnType<typeof open>, query: Parameters<typeof queryOptions>[1]) =>
+  new Promise((resolve) => {
+    const observer = new QueryObserver(client, queryOptions(sync, query));
+    const unsubscribe = observer.subscribe(({ data }) => {
+      if (data === undefined) return;
+      unsubscribe();
+      resolve(data);
+    });
+    const { data } = observer.getCurrentResult();
+    if (data === undefined) return;
+    unsubscribe();
+    resolve(data);
+  });
+
+test('queries with the same SQL but other column names or parameters that JSON cannot tell apart each get their own rows', async () => {
+  const sync = open();
+  await sync.write((tx) => tx.insert(workbook).values({ id: 'w1', note: 'n' }));
+  const client = new QueryClient();
+  // Both select the note column, so their SQL is the same; only the names their rows hold differ.
+  expect(await firstResult(client, sync, sync.db.select({ a: workbook.note }).from(workbook))).toEqual([{ a: 'n' }]);
+  expect(await firstResult(client, sync, sync.db.select({ b: workbook.note }).from(workbook))).toEqual([{ b: 'n' }]);
+  expect(await firstResult(client, sync, sync.db.select({ c: { a: workbook.note } }).from(workbook))).toEqual([{ c: { a: 'n' } }]);
+  expect(await firstResult(client, sync, sync.db.select({ c: { b: workbook.note } }).from(workbook))).toEqual([{ c: { b: 'n' } }]);
+  // JSON writes both infinities as null.
+  const beyond = (bound: number) => sync.db.select({ id: workbook.id }).from(workbook).where(sql`${bound} > 0`);
+  expect(await firstResult(client, sync, beyond(Number.POSITIVE_INFINITY))).toEqual([{ id: 'w1' }]);
+  expect(await firstResult(client, sync, beyond(Number.NEGATIVE_INFINITY))).toEqual([]);
 });
 
 /** Renders children under a query client and a provider of database (none if undefined), collecting errors React could not render past; show renders again with another database or children. */

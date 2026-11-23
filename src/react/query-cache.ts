@@ -56,11 +56,31 @@ export function invalidateOnChange(client: QueryClient, sync: Syncline) {
   });
 }
 
+/** A parameter as the cache key holds it: TanStack hashes keys as JSON, which writes both infinities as null. */
+const keyed = (value: unknown) => (typeof value === 'number' && !Number.isFinite(value) ? { real: String(value) } : value);
+
+/**
+ * The names a select query's result rows hold, nested as its selection nests them, or null for other queries: two selects with the same
+ * SQL may name the same columns differently. `getSelectedFields` is internal to Drizzle (its set operators compare selections with it),
+ * so check it whenever the pinned Drizzle version changes.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/query-builders/select.ts
+ */
+function selectionOf(query: object): unknown {
+  const { getSelectedFields } = query as { getSelectedFields?: () => Record<string, unknown> };
+  if (typeof getSelectedFields !== 'function') return null;
+  // Columns and SQL expressions are class instances; a plain object nests a part of the selection, such as a joined table's columns.
+  const names = (fields: Record<string, unknown>): unknown[] =>
+    Object.entries(fields).map(([name, field]) =>
+      field !== null && Object.getPrototypeOf(field) === Object.prototype ? [name, names(field as Record<string, unknown>)] : name,
+    );
+  return names(getSelectedFields.call(query));
+}
+
 /** Builds TanStack query options (cache key, fetcher, networkMode) for a local database query. */
 export function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & { toSQL(): { sql: string; params: unknown[] } }) {
   const { sql, params } = query.toSQL();
   return {
-    queryKey: [scope, idOf(sync), sql, params],
+    queryKey: [scope, idOf(sync), sql, params.map(keyed), selectionOf(query)],
     queryFn: async () => {
       if (!known(sync).has(sql)) known(sync).set(sql, new Set(await sync.tablesOf(sql)));
       return await query;
