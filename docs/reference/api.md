@@ -573,6 +573,7 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 
 - **It throws when built** without a secret or a key set URL, or with `jwks` but no `issuer`.
 - **It refuses a token without `exp`**, as well as one with a bad signature, one that has expired, or one naming another issuer or audience.
+- **It allows no clock difference.** By the Worker's clock, a token is refused from its `exp` on, and before its `nbf` when it has one. A Worker clock behind the signer's therefore refuses a token with `nbf` for a moment, and the device retries. Leave `nbf` out of the tokens your own endpoint signs.
 - **It rejects when the key set cannot be fetched.** An outage of your identity provider then answers 500, a server error in your Worker's logs, rather than 401, which reads as a bad token. Devices retry both.
 - **With `jwks`, create it once, outside `fetch`,** so requests share its cached key set. The key set is fetched again after 10 minutes, and at most every 30 seconds for a token signed with a key it does not hold.
 - **A token without `kid` is refused** when several keys of the key set match it.

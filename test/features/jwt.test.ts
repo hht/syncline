@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from 'jose';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type JwtOptions, jwtVerifier } from '../../src/features/jwt.ts';
 
 const secret = 'test-secret-at-least-32-bytes-long!!';
@@ -27,6 +27,20 @@ test('a wrong signature, an expired token, a token without exp, and an unsigned 
   const { privateKey } = await generateKeyPair('ES256');
   expect(await verify(await new SignJWT({ sub: 'u1', exp: hour() }).setProtectedHeader({ alg: 'ES256' }).sign(privateKey))).toBeUndefined();
   expect(await verify('not a token')).toBeUndefined();
+});
+
+test('no clock difference is allowed: a token is refused from its exp on, and before its nbf', async () => {
+  const now = 1_800_000_000;
+  vi.useFakeTimers({ now: now * 1000 });
+  try {
+    const verify = jwtVerifier({ secret });
+    expect(await verify(await hs256({ sub: 'u1', exp: now }))).toBeUndefined();
+    expect(await verify(await hs256({ sub: 'u1', exp: now + 1 }))).toMatchObject({ sub: 'u1' });
+    expect(await verify(await hs256({ sub: 'u1', exp: hour(), nbf: now + 1 }))).toBeUndefined();
+    expect(await verify(await hs256({ sub: 'u1', exp: hour(), nbf: now }))).toMatchObject({ sub: 'u1' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('an empty or missing secret throws when the verifier is built, rather than answering every request with a server error', () => {
