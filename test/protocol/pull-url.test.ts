@@ -51,4 +51,7 @@ test('accepts only recognized shared space and connection query parameters, reje
   expect([...new URL(pullURL('https://sync.test/space')).searchParams.keys()]).toEqual(['v']);
   for (const name of ['client', 'range', 'refetch'])
     expect(() => parsePullRequest(new URL(`${pullURL('https://sync.test/space')}&${name}=1`))).toThrow('Malformed');
+  // A count past the integers a number holds exactly would reach the space as some other number.
+  for (const name of ['atLeast', 'incarnation'])
+    expect(() => parsePullRequest(new URL(`${pullURL('https://sync.test/space')}&${name}=9007199254740993`))).toThrow('Malformed');
 });
