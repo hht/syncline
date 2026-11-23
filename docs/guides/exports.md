@@ -11,8 +11,8 @@ An exporter copies a private space's rows somewhere else: a database for cross-u
 Create a D1 table per exported table, plus the position table:
 
 ```sql
-CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id));
-CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT);
+CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id)) WITHOUT ROWID;
+CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID;
 ```
 
 - `space` holds the space's name.
@@ -20,6 +20,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - The primary key must be `space` followed by the synced primary key, with no other unique index.
 - Leave the other columns nullable: a column leaving sync is set to null, and SQLite cannot drop `NOT NULL` from a column.
 - Declare no foreign keys between exported tables. D1 enforces them, and an export writes tables in name order, so a row may arrive before the row it references.
+- Create them `WITHOUT ROWID`: a table keeps each row once, by its primary key, so adding a row bills 1 row written rather than 2. SQLite advises it for rows under about a twentieth of a page; larger rows make lookups slower ([WITHOUT ROWID](https://sqlite.org/withoutrowid.html)).
 
 Create it in the space's constructor, naming each table's destination:
 
@@ -40,7 +41,7 @@ Then pass it in `exporters`, beside the example's exporter of [requests from dev
 - Keep a D1 table and its columns until every space has exported past the change that took them out of sync. Clearing a column D1 no longer has fails the export until you add it back.
 - Changing `tables` exports each space from scratch at its next write. To export each space when its object next starts instead, also rename the exporter in `exporters`.
 - Export a space into a D1 database with one `d1Exporter`. A second one, of other tables or from another Durable Object class reusing the space's name, is not supported: they take the position over in turn and export from scratch each time, failing with `export.failed` only when they run at once.
-- Keep the rows of `syncline_export_position`, even after `eraseSpace`. Each one fences off late chunks of the space's earlier exports.
+- Keep the rows of `syncline_export_position`, even after `eraseSpace`. Each holds only the space's name, its epoch, and its position, and fences off late chunks of the space's earlier exports.
 - A table exports at most 98 columns. D1 binds at most 100 parameters to a statement.
 - Reach the space with `getByName`. Cloudflare gives an object its name only when it is reached by a name of at most 1,024 bytes ([`name`](https://developers.cloudflare.com/durable-objects/api/id/#name)). Without one, the export throws and retries instead of writing under another key.
 

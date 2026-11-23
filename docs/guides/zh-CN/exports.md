@@ -13,8 +13,8 @@
 为每张导出的表建一张 D1 表，再建位置表：
 
 ```sql
-CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id));
-CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT);
+CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id)) WITHOUT ROWID;
+CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID;
 ```
 
 - `space` 存空间的名字。
@@ -22,6 +22,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - 主键必须是 `space` 加上同步表的主键，且没有其他唯一索引。
 - 其他列都要允许 null：离开同步的列会被置为 null，而 SQLite 不能去掉列上的 `NOT NULL`。
 - 导出的表之间不要声明外键。D1 会强制外键，而导出按表名顺序写入，一行可能先于它引用的行到达。
+- 用 `WITHOUT ROWID` 建表：表按主键只存一份行，新增一行计 1 次写入，而不是 2 次。SQLite 建议行长不超过一页的约二十分之一时这样做，行更大时查找会变慢（[WITHOUT ROWID](https://sqlite.org/withoutrowid.html)）。
 
 在空间的构造函数中创建它，写明每张表的目的地：
 
@@ -42,7 +43,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - 保留 D1 表及其列，直到每个空间都导出过把它们移出同步的那次改动。清空 D1 已经没有的列会让导出失败，直到你把它加回来。
 - 修改 `tables` 后，每个空间在下次写入时从头导出。若要在对象下次启动时就导出，同时在 `exporters` 中给导出器改名。
 - 一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库。不支持第二个（导出其他表的，或另一个 Durable Object 类用了同一个空间名的）：它们会轮流接管位置，每次都从头导出，只有同时运行时才以 `export.failed` 失败。
-- 保留 `syncline_export_position` 的行，即使在 `eraseSpace` 之后。每一行都挡住这个空间之前导出的迟到块。
+- 保留 `syncline_export_position` 的行，即使在 `eraseSpace` 之后。每一行只存空间的名字、它的 epoch 和位置，挡住这个空间之前导出的迟到块。
 - 一张表最多导出 98 列。D1 每条语句最多绑定 100 个参数。
 - 用 `getByName` 访问空间。只有按不超过 1,024 字节的名字访问对象时，Cloudflare 才会给它名字（[`name`](https://developers.cloudflare.com/durable-objects/api/id/#name)）。没有名字时，导出抛错并重试，而不会写到别的键下。
 

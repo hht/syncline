@@ -438,7 +438,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 返回一个导出器，把 `id` 指向的私有空间复制到 D1 数据库 `db`。`tables` 把每张导出的同步表映射到它的 D1 表：`{ note: 'exported_note' }`。把它传给 `exporters`。
 
-- **D1 表由你自己创建。** 每张表有一个 `space` 列，加上所有同名的同步列，主键是 `space` 加上同步表的主键。同步列不能叫 `space`。`syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT)` 按 `tables` 保存每个空间的位置。修改 `tables` 后，每个空间从头导出。
+- **D1 表由你自己创建。** 每张表有一个 `space` 列，加上所有同名的同步列，主键是 `space` 加上同步表的主键。同步列不能叫 `space`。`syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` 按 `tables` 保存每个空间的位置。修改 `tables` 后，每个空间从头导出。
 - **D1 表缺少某个同步列时，导出失败**，并不断重试，直到你加上这一列。离开同步的列被置为 null。
 - **一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库**，并用 `getByName` 访问空间。见[导出到 D1](../../guides/zh-CN/exports.md#导出到-d1)。
 

@@ -14,9 +14,13 @@ const exporterOf = (space: string, mapped: Record<string, string> = tables) =>
 
 beforeAll(() =>
   db.batch([
-    db.prepare('CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, text TEXT, PRIMARY KEY (space, id))'),
-    db.prepare('CREATE TABLE exported_pair (space TEXT NOT NULL, a TEXT NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (space, a, b))'),
-    db.prepare('CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT)'),
+    db.prepare('CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, text TEXT, PRIMARY KEY (space, id)) WITHOUT ROWID'),
+    db.prepare(
+      'CREATE TABLE exported_pair (space TEXT NOT NULL, a TEXT NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (space, a, b)) WITHOUT ROWID',
+    ),
+    db.prepare(
+      'CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID',
+    ),
   ]),
 );
 

@@ -436,7 +436,7 @@ Deletes everything the private space `name` stores in the cloud: its rows (inclu
 
 Returns an exporter copying the private space `id` names into the D1 database `db`. `tables` maps each exported synced table to its D1 table: `{ note: 'exported_note' }`. Pass it in `exporters`.
 
-- **Create the D1 tables yourself.** Each has a `space` column and every synced column under its name, keyed by `space` and the synced primary key. A synced column cannot be named `space`. `syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT)` holds each space's position for its `tables`. Changing `tables` exports each space from scratch.
+- **Create the D1 tables yourself.** Each has a `space` column and every synced column under its name, keyed by `space` and the synced primary key. A synced column cannot be named `space`. `syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` holds each space's position for its `tables`. Changing `tables` exports each space from scratch.
 - **A synced column the D1 table lacks fails the export**, which retries until you add the column. A column that leaves sync is set to null.
 - **Export a space into a D1 database with one `d1Exporter`**, and reach spaces with `getByName`. See [Export to D1](../guides/exports.md#export-to-d1).
 
