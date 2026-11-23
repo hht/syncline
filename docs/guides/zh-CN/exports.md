@@ -38,6 +38,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 ```
 
 - 每一块是一个 D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)，D1 把它作为一个事务执行。
+- 每一块为位置计 2 行写入，一行用于认领这个空间，一行用于保存位置。它新增的每一行，在 `WITHOUT ROWID` 表中再计 1 行，在普通表中计 2 行；更新或删除的每一行计 1 行。
 - 不在 `tables` 里的表不导出。从中移除或改映射到另一张 D1 表的表，其行留在原来那张 D1 表中。
 - 先给 D1 表加列，再给同步表加列。在那之前，导出失败并发出 `export.failed`，不断重试，什么都不写。
 - 离开同步的列在 D1 中被置为 null。离开同步的表会删除这个空间在其中的行。

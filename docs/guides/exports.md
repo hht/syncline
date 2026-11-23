@@ -36,6 +36,7 @@ Then pass it in `exporters`, beside the example's exporter of [requests from dev
 ```
 
 - Each chunk is one D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch), which D1 runs as one transaction.
+- A chunk bills 2 rows written for its position, one to claim the space and one to save the position. Each row it adds bills 1 more in a `WITHOUT ROWID` table and 2 in a plain one; each row it updates or deletes bills 1.
 - Tables missing from `tables` are not exported. A table removed from it, or moved to another D1 table, keeps its rows in the D1 table it left.
 - Add a column to the D1 table before adding it to the synced table. Until then, exports fail with `export.failed` and retry, writing nothing.
 - A column that leaves sync is set to null in D1. A table that leaves sync loses this space's rows.
