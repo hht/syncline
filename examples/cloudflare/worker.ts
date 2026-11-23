@@ -186,7 +186,10 @@ export class SharedEntry extends SynclineSharedEntry<Env> {
   }
 }
 
-/** Erases a user's private space and the rows it exported to D1, once `verify` refuses the user's tokens. */
+/**
+ * Erases a user's private space and the rows it exported to D1. Call it only once `verify` refuses the user's tokens, which
+ * `verifyToken` here does not: check a list of erased users in it first.
+ */
 export async function eraseAccount(env: Env, space: string) {
   await eraseSpace(env.USER_SPACE, space);
   // One batch, one transaction: raising the epoch fences off a chunk the space's last export may still have on its way to D1.

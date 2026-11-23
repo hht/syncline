@@ -570,7 +570,7 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 | `jwks` | `string \| URL` | URL of your identity provider's key set (JWKS), such as Auth0, Clerk, Firebase, or Supabase. |
 | `secret` | `string` | The secret of HS256 tokens your own sign-in endpoint signs. Tokens in other algorithms are refused. Pass either `jwks` or a non-empty `secret`. |
 | `issuer` | `string \| string[]` | The issuer a token must name. Required with `jwks`: a provider such as Firebase signs every project's tokens with one key set, and the issuer names yours, such as `https://securetoken.google.com/<projectId>`. With `secret`, not checked when left out. |
-| `audience` | `string \| string[]` | The audience a token must name. Not checked when left out. Set it when your provider issues tokens for several APIs, as Auth0 does. |
+| `audience` | `string \| string[]` | The audience a token must name. Not checked when left out. Set it when your provider signs tokens for several APIs or apps under one issuer, as Auth0 and Google sign-in do: without it, a token issued to another of them is accepted. |
 
 - **It throws when built** without a secret or a key set URL, with both, or with `jwks` but no `issuer`.
 - **It refuses a token without `exp`**, as well as one with a bad signature, one that has expired, or one naming another issuer or audience.

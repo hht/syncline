@@ -25,8 +25,9 @@ export const defaultExportBudget = 10 * 60_000;
 const leaseMargin = 60_000;
 
 /**
- * Longest export budget: a chunk starting at its end still has a margin's time for its calls (a D1 statement takes at most 30
- * seconds), and the run another margin after that, so the end of the run does not fail a chunk the budget just started.
+ * Longest export budget: a chunk starting at its end still has a margin's time for its calls together, position() and write() (a
+ * D1 statement takes at most 30 seconds), and the run another margin after that, so the end of the run does not fail a chunk the
+ * budget just started.
  * @see https://developers.cloudflare.com/d1/platform/limits/
  */
 const maxExportBudget = lease - 2 * leaseMargin;
