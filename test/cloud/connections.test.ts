@@ -27,3 +27,11 @@ test('connection limit configured to 2: third connection closes oldest accepted 
   }
   expect(ends.map(({ closed }) => closed)).toEqual([[1008], [], []]);
 });
+
+test('a connection limit that is not a positive integer throws on construction: a fraction or NaN would close no connection', () => {
+  const space = new Space(cloudStorage('CREATE TABLE note (id TEXT PRIMARY KEY)'), [note]);
+  for (const connections of [0, 1.5, Number.NaN])
+    expect(
+      () => new Server({ acceptWebSocket: () => undefined, getWebSockets: () => [] }, space, undefined, undefined, { connections }),
+    ).toThrow('connections must be a positive integer');
+});

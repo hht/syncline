@@ -109,6 +109,8 @@ export class Server<S extends Socket> {
       connections = defaultConnections,
     }: { quota?: Quota | undefined; dailyWrites?: number | undefined; connections?: number | undefined } = {},
   ) {
+    // A fraction or NaN would close no connection past the limit.
+    if (!(Number.isSafeInteger(connections) && connections > 0)) throw new Error(`connections must be a positive integer: ${connections}`);
     this.#sockets = sockets;
     this.#space = space;
     this.#limit = limit;
