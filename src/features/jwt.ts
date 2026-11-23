@@ -45,7 +45,9 @@ export function jwtVerifier<Claims extends object = JWTPayload>(options: JwtOpti
   // Thrown when the verifier is built, rather than failing or accepting every request: a secret left unset in the environment, or a key
   // set that would accept tokens it signed for others.
   if (options.jwks === undefined && !options.secret) throw new Error('jwtVerifier needs a secret or a jwks URL');
-  if (options.jwks !== undefined && (issuer === undefined || issuer.length === 0))
+  // Both, as from a caller without type checking, would take HS256 alone with the key set and refuse every token.
+  if (options.jwks !== undefined && options.secret !== undefined) throw new Error('jwtVerifier takes a secret or a jwks URL, not both');
+  if (options.jwks !== undefined && [issuer ?? []].flat().filter(Boolean).length === 0)
     throw new Error("jwtVerifier needs the issuer with jwks: an identity provider may sign every customer's tokens with one key set");
   // A secret takes HS256 alone: other algorithms would fail on the key type with an error that is not a refusal.
   const checks: JWTVerifyOptions = {

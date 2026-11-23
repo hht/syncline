@@ -46,6 +46,8 @@ test('no clock difference is allowed: a token is refused from its exp on, and be
 test('an empty or missing secret throws when the verifier is built, rather than answering every request with a server error', () => {
   for (const options of [{ secret: '' }, {}])
     expect(() => jwtVerifier(options as JwtOptions)).toThrow('jwtVerifier needs a secret or a jwks URL');
+  // Both would take HS256 alone with the key set, refusing every token.
+  expect(() => jwtVerifier({ jwks: 'https://sync.test/jwks.json', issuer: 'i', secret } as unknown as JwtOptions)).toThrow('not both');
 });
 
 test('issuer and audience must match when given', async () => {
@@ -79,7 +81,7 @@ const rs256 = (claims: Record<string, unknown>, kid = 'k1') =>
   new SignJWT({ iss: issuer, ...claims }).setProtectedHeader({ alg: 'RS256', kid }).sign(keys.privateKey);
 
 test('a key set needs the issuer, and a token the same key set signed for another issuer is refused', async () => {
-  for (const missing of [undefined, '', []])
+  for (const missing of [undefined, '', [], ['']])
     expect(() => jwtVerifier({ jwks, issuer: missing } as JwtOptions)).toThrow('jwtVerifier needs the issuer with jwks');
   const verify = jwtVerifier({ jwks, issuer });
   expect(await verify(await rs256({ sub: 'u1', exp: hour(), iss: 'https://securetoken.google.com/another' }))).toBeUndefined();

@@ -571,7 +571,7 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 | `issuer` | `string \| string[]` | The issuer a token must name. Required with `jwks`: a provider such as Firebase signs every project's tokens with one key set, and the issuer names yours, such as `https://securetoken.google.com/<projectId>`. With `secret`, not checked when left out. |
 | `audience` | `string \| string[]` | The audience a token must name. Not checked when left out. Set it when your provider issues tokens for several APIs, as Auth0 does. |
 
-- **It throws when built** without a secret or a key set URL, or with `jwks` but no `issuer`.
+- **It throws when built** without a secret or a key set URL, with both, or with `jwks` but no `issuer`.
 - **It refuses a token without `exp`**, as well as one with a bad signature, one that has expired, or one naming another issuer or audience.
 - **It allows no clock difference.** By the Worker's clock, a token is refused from its `exp` on, and before its `nbf` when it has one. A Worker clock behind the signer's therefore refuses a token with `nbf` for a moment, and the device retries. Leave `nbf` out of the tokens your own endpoint signs.
 - **It rejects when the key set cannot be fetched.** An outage of your identity provider then answers 500, a server error in your Worker's logs, rather than 401, which reads as a bad token. Devices retry both.
