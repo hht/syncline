@@ -1,4 +1,4 @@
-import { real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Buckets } from '../../src/cloud/buckets.ts';
 
@@ -36,6 +36,23 @@ test('a rule gets an index only when it has a filter or bucket columns: its buck
   const indexed = (table: string) => buckets.indexes(table).map(({ columns, where }) => [columns, where]);
   expect(indexed('project')).toEqual([[['id'], "status = 'published'"]]);
   expect(indexed('doc')).toEqual([[['project_id', 'id'], undefined]]);
+});
+
+// The primary key already orders a bucket's rows when the bucket columns lead it; another index would only bill a row per insert.
+test('a rule whose bucket columns lead the primary key gets an index only when it has a filter', () => {
+  const member = sqliteTable('member', { org: text(), team: text(), id: text() }, (table) => [
+    primaryKey({ columns: [table.org, table.team, table.id] }),
+  ]);
+  const buckets = new Buckets([member], {
+    org: { member: { by: ['org'] } },
+    team: { member: { by: ['org', 'team'] } },
+    open: { member: { by: ['org'], where: "id <> ''" } },
+    other: { member: { by: ['team'] } },
+  });
+  expect(buckets.indexes('member').map(({ columns, where }) => [columns, where])).toEqual([
+    [['org', 'team', 'id'], "id <> ''"],
+    [['team', 'org', 'id'], undefined],
+  ]);
 });
 
 test('rejects subscriptions violating rules (a bucket that is not [rule, ...params], unknown rule, mismatched parameter count/type, a bucket or the JSON exceeding its size limit); sorts and deduplicates valid buckets', () => {

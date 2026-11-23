@@ -243,6 +243,8 @@ export class Buckets {
 
   /**
    * Defines cloud SQLite indexes for table bucket rules: one index per rule with filters or bucket columns, indexed by bucket columns then primary key columns, partial on rule filter.
+   * A rule without a filter whose bucket columns lead the primary key gets none: the primary key already orders its rows that way, and
+   * each index costs a billed row write per insert.
    * Index name embeds a fingerprint of the definition; rule changes generate new index names while stale indexes are purged in upkeep.
    * @see https://sqlite.org/partialindex.html
    */
@@ -250,7 +252,7 @@ export class Buckets {
     // Always found: the space asks only for the tables these rules were built from
     const key = this.#keys.get(table) ?? [];
     return this.#on(table).flatMap(([name, member]) => {
-      if (member.where === undefined && member.by.length === 0) return [];
+      if (member.where === undefined && member.by.every((column, position) => key[position] === column)) return [];
       const definition = JSON.stringify([member.where ?? null, member.by]);
       return [
         {

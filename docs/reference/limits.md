@@ -130,7 +130,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
 - Live connections are spread over 16 broadcast shards by default (`shards`). Every server write sends one billed request to each shard and waits for all of them.
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
-- Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses.
+- Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key adds none.
 - A table can belong to at most 4,064 rules.
 - New devices start from the nearest saved point, recorded every 1,000 modified rows by default (`chunkRows`).
 - After a deploy changes which rows a rule covers, the cloud recounts the table in steps of up to 20,000 rows.

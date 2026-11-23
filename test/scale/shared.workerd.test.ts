@@ -74,6 +74,19 @@ function memberSpace(storage: CloudStorage) {
   return new Space(storage, [member], { shared: { buckets } });
 }
 
+/** Rows each statement matching `statement` writes during `write`: the index rows it rewrites are billed with it. */
+function rowsWritten(storage: CloudStorage, statement: RegExp, write: () => void) {
+  const exec = storage.sql.exec;
+  const writes: Cursor[] = [];
+  storage.sql.exec = (sql, ...bindings) => {
+    const cursor = exec(sql, ...bindings);
+    if (statement.test(sql)) writes.push(cursor);
+    return cursor;
+  };
+  write();
+  return writes.map((cursor) => cursor.rowsWritten);
+}
+
 test('bucket column leading a composite primary key: chunk rowsRead stays bounded deep into the bucket', () =>
   measured(env.SPACE.getByName(crypto.randomUUID()), ({ raw, storage, reads }) => {
     const space = memberSpace(storage);
@@ -87,6 +100,13 @@ test('bucket column leading a composite primary key: chunk rowsRead stays bounde
       if (!('next' in chunk) || 'cookie' in chunk) throw new Error('expected a chunk with more to follow');
       cursor = chunk.next;
     }
+  }));
+
+test('an insert into a table whose bucket columns lead its primary key writes one row (no bucket index)', () =>
+  measured(env.SPACE.getByName(crypto.randomUUID()), ({ storage }) => {
+    const space = memberSpace(storage);
+    const insert = () => space.mutate((tx) => tx.insert(member, { org_id: 'o1', id: 'm1' }), 0);
+    expect(rowsWritten(storage, /^insert into "member"/, insert)).toEqual([1]);
   }));
 
 /** count rules where rule i matches rows where status equals rule name. */
@@ -139,15 +159,7 @@ test.for(['update', 'upsert'] as const)(
       for (const sql of defineTables(storage, [task], [task], (table) => rules.indexes(table))) storage.sql.exec(sql);
       const space = new Space(storage, [task], { shared: { buckets } });
       space.mutate((tx) => tx.insert(task, { id: 'a', team: 'red', title: 'old' }), 0);
-      // Only the statement writing the task row: the index rows it rewrites are billed with it.
-      const exec = storage.sql.exec;
-      const writes: Cursor[] = [];
-      storage.sql.exec = (sql, ...bindings) => {
-        const cursor = exec(sql, ...bindings);
-        if (/^(update|insert into) "task"/.test(sql)) writes.push(cursor);
-        return cursor;
-      };
-      space.mutate((tx) => tx[write](task, { id: 'a', title: 'new' }), 0);
-      expect(writes.map((cursor) => cursor.rowsWritten)).toEqual([1]);
+      const change = () => space.mutate((tx) => tx[write](task, { id: 'a', title: 'new' }), 0);
+      expect(rowsWritten(storage, /^(update|insert into) "task"/, change)).toEqual([1]);
     }),
 );

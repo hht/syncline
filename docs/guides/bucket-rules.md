@@ -102,7 +102,7 @@ Changing a rule moves existing rows into new buckets, with the costs below.
 
 ## Write cost
 
-Each rule with a `where` or `by` on a table adds one billed row write per insert into that table. It adds one more per update that changes a column the rule uses. A rule with neither, like `admin`, adds nothing.
+Each rule with a `where` or `by` on a table adds one billed row write per insert into that table. It adds one more per update that changes a column the rule uses. A rule with neither, like `admin`, adds nothing, and neither does a rule whose only condition is bucket columns leading the primary key, like `by: ['org_id']` on a primary key `(org_id, id)`.
 
 ## Changing rules after launch
 
