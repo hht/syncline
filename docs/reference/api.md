@@ -348,7 +348,7 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 #### Cloud tables
 
 - A cloud-side definition declares every column of the synced table with the same storage type and default, and the same primary key. Otherwise the object throws when it starts.
-- Key columns take the order the table declares its columns in, so declare them in the schema's order.
+- Key columns take the order `primaryKey()` lists them in, so list them as the schema does.
 - Devices never receive cloud-only columns. A server write that changes only cloud-only columns still sends the row to devices again, so keep values that change often in a table only the cloud has.
 - Give cloud-only columns the types `text()`, `integer()`, `real()`, or `blob()`. [Other declarations fail on existing tables](edge-cases.md#a-cloud-only-column-of-an-unusual-type-fails-on-existing-tables).
 

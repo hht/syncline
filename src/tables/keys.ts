@@ -11,13 +11,20 @@ import { utf8Bytes } from '../protocol/size.ts';
 /** Primary key mapping column names to values. */
 export type Key = Record<string, unknown>;
 
-/** Extracts primary key columns from a Drizzle table definition: `[field, column]`. */
+/**
+ * Extracts primary key columns from a Drizzle table definition, `[field, column]`, in the order `primaryKey()` lists them, which Drizzle
+ * keeps: a key ordered otherwise would leave the integrator's chosen leading column out of the key index.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/primary-keys.ts
+ */
 export function primaryKey(table: SQLiteTable): [string, SQLiteColumn][] {
+  const fields = Object.entries(getColumns(table));
   const composite = getTableConfig(table).primaryKeys[0]?.columns;
-  return Object.entries(getColumns(table)).filter(([, column]) => (composite ? composite.includes(column) : column.primary));
+  if (!composite) return fields.filter(([, column]) => column.primary);
+  // Always found: primaryKey() takes columns of its own table
+  return composite.map((column) => fields.find(([, own]) => own === column) as [string, SQLiteColumn]);
 }
 
-/** Returns primary key SQL column names in definition order. */
+/** Returns primary key SQL column names in key order. */
 export const keyColumns = (table: SQLiteTable) => primaryKey(table).map(([, column]) => column.name);
 
 /** Extracts primary key columns from a row object. */

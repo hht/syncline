@@ -43,7 +43,7 @@ function checkStoredAlike(name: string, table: SQLiteTable, declared: SQLiteTabl
   const declaredKey = keyColumns(declared).join(', ');
   if (key !== declaredKey)
     throw new Error(
-      `Cloud table ${name} has primary key (${key}), but the schema declares (${declaredKey}); a cloud table must keep the primary key of the synced table it replaces, and key columns take the order the table declares its columns in`,
+      `Cloud table ${name} has primary key (${key}), but the schema declares (${declaredKey}); a cloud table must keep the primary key of the synced table it replaces, and key columns take the order primaryKey() lists them in`,
     );
 }
 

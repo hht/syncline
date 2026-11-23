@@ -3,7 +3,7 @@ import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm
 import { literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
 import { keyColumns } from './keys.ts';
-import { affinityOf, checkDeclared, dateRangeOf, storageTypeOf } from './validation.ts';
+import { affinityOf, checkDeclared, checkPrimaryKey, dateRangeOf, storageTypeOf } from './validation.ts';
 
 /**
  * SQLite table and index creation matching Drizzle schema definitions.
@@ -146,7 +146,7 @@ function checkKey(table: SQLiteTable, info: Record<string, unknown>[]) {
   const declared = keyColumns(table);
   if (key.join() !== declared.join())
     throw new Error(
-      `Primary key changed on table ${getTableConfig(table).name} (database has ${key.join(', ')}, schema declares ${declared.join(', ')}); primary keys cannot be modified, define a new table instead`,
+      `Primary key changed on table ${getTableConfig(table).name} (database has ${key.join(', ')}, schema declares ${declared.join(', ')}); primary keys cannot be modified: when the columns are the same, list them in primaryKey() in the stored order, otherwise define a new table`,
     );
 }
 
@@ -282,10 +282,7 @@ export function defineTables(
   bucketIndexes?: (table: string) => Index[],
 ) {
   checkDeclared(syncedTables);
-  // Cloud tables are WITHOUT ROWID and require an explicit primary key.
-  const keyless = tables.find((table) => keyColumns(table).length === 0);
-  if (keyless)
-    throw new Error(`Table ${getTableConfig(keyless).name} has no primary key; cloud tables are WITHOUT ROWID and require a primary key`);
+  for (const table of tables) checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
   const synced: Synced = new Map(
     syncedTables.map((table) => [getTableConfig(table).name, new Set(getTableConfig(table).columns.map(({ name }) => name))]),
   );

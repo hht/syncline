@@ -41,8 +41,9 @@ test('a rule gets an index only when it has a filter or bucket columns: its buck
 });
 
 // The primary key already orders a bucket's rows when the bucket columns lead it; another index would only bill a row per insert.
+// Key columns take the order primaryKey() lists them in, as the SQL it maps to does, whatever order the table declares its columns in.
 test('a rule whose bucket columns lead the primary key gets an index only when it has a filter', () => {
-  const member = sqliteTable('member', { org: text(), team: text(), id: text() }, (table) => [
+  const member = sqliteTable('member', { id: text(), team: text(), org: text() }, (table) => [
     primaryKey({ columns: [table.org, table.team, table.id] }),
   ]);
   const buckets = new Buckets([member], {

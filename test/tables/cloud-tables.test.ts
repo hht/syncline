@@ -38,9 +38,9 @@ test('rejects a cloud table that stores a synced table differently from the sche
     primaryKey({ columns: [table.id, table.body] }),
   ]);
   expect(() => withNote(wider)).toThrow('Cloud table note has primary key (id, body), but the schema declares (id)');
-  // Key columns are ordered as the table declares them, and the cloud reads rows in the schema's key order.
-  const reversed = sqliteTable('link', { target: text(), source: text() }, (table) => [
-    primaryKey({ columns: [table.source, table.target] }),
+  // Key columns take the order primaryKey() lists them in, and the cloud reads rows in the schema's key order.
+  const reversed = sqliteTable('link', { source: text(), target: text() }, (table) => [
+    primaryKey({ columns: [table.target, table.source] }),
   ]);
   expect(() => define({ link }, { link: reversed })).toThrow(
     'Cloud table link has primary key (target, source), but the schema declares (source, target)',

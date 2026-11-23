@@ -4,7 +4,7 @@ import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm
 import { keyBytes, tableNameChars } from '../protocol/limits.ts';
 import { foldCase, quote, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
-import { keyBytesOf, keyColumns, keyOf, primaryKey } from './keys.ts';
+import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
 
 /**
  * Schema constraint validation and Standard Schema evaluation for synced rows.
@@ -149,8 +149,7 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     seen.set(foldCase(name), name);
     if (name.startsWith('_syncline_'))
       throw new Error(`Table name ${name}: names starting with _syncline_ are reserved for internal tables`);
-    if (primaryKey(table).length === 0)
-      throw new Error(`Table ${name} has no primary key; synced and local-only tables must declare a primary key`);
+    checkPrimaryKey(table, 'synced and local-only tables must declare a primary key');
     for (const column of columns) {
       checkColumnName(name, column.name);
       storageTypeOf(name, column);
@@ -158,6 +157,19 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     }
     checkReferences(table);
   }
+}
+
+/**
+ * Throws unless a table declares a primary key listing each column once: SQLite keeps a column listed twice once, so the stored key
+ * would never match the declared one again. `rule` says why a key is required.
+ */
+export function checkPrimaryKey(table: SQLiteTable, rule: string) {
+  const { name } = getTableConfig(table);
+  const key = keyColumns(table);
+  if (key.length === 0) throw new Error(`Table ${name} has no primary key; ${rule}`);
+  const repeated = key.find((column, index) => key.indexOf(column) !== index);
+  if (repeated !== undefined)
+    throw new Error(`Table ${name} lists primary key column ${repeated} more than once; list each key column once`);
 }
 
 // Validates that an identifier contains only ASCII alphanumeric characters and underscores and is not an Object prototype property.
