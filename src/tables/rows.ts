@@ -76,15 +76,12 @@ export class Rows {
   // Incoming foreign key references from child tables to table.
   readonly #children = new Map<string, Reference[]>();
 
-  /**
-   * Initializes row handler with table definitions and optional existing SQLite column resolver.
-   * Existing columns ensure columns retained in SQLite across app rollbacks are preserved.
-   */
-  constructor(tables: SQLiteTable[], existing: (table: string) => string[] = () => []) {
+  /** Initializes row handler with table definitions. */
+  constructor(tables: SQLiteTable[]) {
     this.#tables = new Map(
       tables.map((table) => {
         const { name } = getTableConfig(table);
-        const columns = new Set([...Object.values(getColumns(table)).map((column) => column.name), ...existing(name)]);
+        const columns = new Set(Object.values(getColumns(table)).map((column) => column.name));
         return [name, { columns, key: keyColumns(table) }];
       }),
     );
