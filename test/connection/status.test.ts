@@ -1,18 +1,12 @@
 import { expect, test } from 'vitest';
-import { Server } from '../../src/cloud/server.ts';
-import { Space } from '../../src/cloud/space.ts';
 import { AccountMismatchError } from '../../src/expo/errors.ts';
 import { type Mutation, pullNeeded } from '../../src/protocol/messages.ts';
-import { Device } from '../support/test-device.ts';
+import { protocolVersion } from '../../src/protocol/version.ts';
 import { drain, flush, withFakeTimers } from '../support/test-drive.ts';
-import { privateCloud } from '../support/test-entry.ts';
 import { captureReported } from '../support/test-errors.ts';
-import { type CloudEnd, Network } from '../support/test-network.ts';
 import { write } from '../support/test-schema.ts';
-import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
-import { Connection } from '../support/test-sync.ts';
 import { heartbeat } from './test-connection.ts';
-import { chunkLimit, createDraft, createNote, draft, expectConnected, idle, note, setup, url, writeOversized } from './test-status.ts';
+import { draft, expectConnected, idle, note, type SignedIn, setup, signedIn, writeOversized } from './test-status.ts';
 
 // Sync status: tracks connection, download, and upload state, delivering updates to subscribers.
 
@@ -245,25 +239,6 @@ test('mutation with malformed changes in upload queue: held by cloud while prece
   connection.stop();
 });
 
-/** A device connected to a cloud that answers for `account.name`, alice until a test changes it. */
-async function signedIn() {
-  const space = new Space(cloudStorage(createNote, createDraft), [note, draft]);
-  space.mutate((tx) => tx.insert(note, { id: 'n1' }));
-  const account = { name: 'alice' };
-  const network: Network = new Network(
-    (items) => items[0],
-    () => privateCloud(server, account.name),
-  );
-  const server: Server<CloudEnd> = new Server(network.sockets(), space, chunkLimit);
-  const device = new Device(deviceStorage(createNote, createDraft), [note, draft]);
-  const connection = new Connection(device.private, { url, ...network.options(0) });
-  const reported = captureReported();
-  connection.start();
-  await drain(network);
-  expect(connection.status()).toMatchObject({ connected: true });
-  return { network, server, device, connection, reported, account };
-}
-
 const stopped = { connected: false, connecting: false, downloadError: expect.any(AccountMismatchError) };
 
 test('space identity change (account switch): stops sync with AccountMismatchError without retrying, preserving data and pending writes', async () => {
@@ -277,13 +252,25 @@ test('space identity change (account switch): stops sync with AccountMismatchErr
   expect(reported).toHaveLength(1);
 });
 
-test('a pull while connected that meets another account stops sync with AccountMismatchError and closes the connection', async () => {
-  const { network, server, connection, account } = await signedIn();
-  // Too large to push live: the open connection hints, and the device pulls over HTTP, which answers for another account.
-  account.name = 'bob';
+test.for([
+  {
+    meets: 'another account',
+    stops: stopped,
+    change: ({ account }: SignedIn): unknown => Object.assign(account, { name: 'bob' }),
+  },
+  {
+    meets: 'a newer cloud (409)',
+    stops: { connected: false, connecting: false, updateNeeded: true },
+    change: ({ network }: SignedIn): unknown => Object.assign(network, { cloudVersion: protocolVersion + 1 }),
+  },
+])('a pull while connected that meets $meets stops sync and closes the connection', async ({ stops, change }) => {
+  const signed = await signedIn();
+  const { network, server, connection } = signed;
+  // Too large to push live: the open connection hints, and the device pulls over HTTP, which the changed cloud refuses.
+  change(signed);
   writeOversized(server);
   await drain(network, { advance: false });
-  expect(connection.status()).toMatchObject(stopped);
+  expect(connection.status()).toMatchObject(stops);
   expect(network.accepted.size).toBe(0);
   expect(network.fire()).toBe(false);
 });
