@@ -153,7 +153,7 @@ test('sync({ signal }): aborts with reason when caller cancels; background sync 
   connection.stop();
 });
 
-test('during resync(): waiting sync() calls await completion without premature failure; rejects on resync error and reconnects', async () => {
+test('during resync(): waiting sync() calls await completion without premature failure; rejects on resync error, and reconnect() then connects without waiting out the backoff', async () => {
   const { storage, connection, run, notes } = setup();
   connection.start();
   await run();
@@ -166,9 +166,39 @@ test('during resync(): waiting sync() calls await completion without premature f
 
   // Initial statement marking refetch in cookie fails.
   failOnce(storage, 'UPDATE _syncline_cookie SET refetch = 1');
-  await expect(Promise.all([connection.resync(), run()])).rejects.toThrow(injectedError);
-  await retried(connection, run);
+  await expect(Promise.all([connection.resync(), run(false)])).rejects.toThrow(injectedError);
+  expect(connection.status()).toMatchObject({ connected: false });
+  connection.reconnect();
+  await run(false);
   expect(connection.status()).toMatchObject({ connected: true });
+  connection.stop();
+});
+
+test('after one of two resyncs has run, reconnect() still waits for the other', async () => {
+  const { network, device, connection, run, notes } = setup();
+  connection.start();
+  await run();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  // Resyncs run behind open writes: the second write opens between them, holding back the second resync.
+  const held = write(device, () => first.promise);
+  const earlier = connection.resync();
+  const between = write(device, () => second.promise);
+  const later = connection.resync();
+  first.resolve();
+  await held;
+  await flush();
+  // Only the closing of the connection both resyncs dropped is under way: reconnect() opens none.
+  const closing = network.ready();
+  connection.reconnect();
+  await flush();
+  expect(network.ready()).toEqual(closing);
+  second.resolve();
+  await between;
+  await run();
+  await Promise.all([earlier, later]);
+  expect(notes()).toEqual(ids.map((id) => ({ id })));
+  expectConnected(connection, { pending: 0 });
   connection.stop();
 });
 

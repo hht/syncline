@@ -211,7 +211,7 @@ impl Connection {
             });
             return;
         }
-        self.status.update(ctx.out, true, SyncStatus::offline);
+        self.status.update(ctx.out, true, SyncStatus::restarting);
         self.status.wait(ctx.out, id);
         // Pushes resume once the resync lands, and the write that opened the window may be discarded
         self.window.close(ctx.out);
@@ -224,8 +224,9 @@ impl Connection {
         });
     }
 
-    /// Called when queued resync completes
+    /// Called when queued resync completes, either way: a failed resync retries with backoff, which `reconnect()` may cut short
     pub fn resynced(&mut self, ctx: &mut Context, attempt: u64, result: Result<(), Failure>) {
+        self.clearing = self.clearing.filter(|&clearing| clearing != attempt);
         match result {
             Ok(()) => {
                 self.pushes.resume();
