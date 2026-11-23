@@ -1,0 +1,42 @@
+import { expect, test } from 'vitest';
+import { quote } from '../../src/sqlite/sql.ts';
+import { inRange, type Key } from '../../src/tables/keys.ts';
+import { cloudStorage } from '../support/test-storage.ts';
+
+// Key ranges within a lane that fixes leading key columns (a bucket's equality columns): narrowing a bound to the columns after them
+// must select exactly the rows the whole-key comparison selects, whatever the bound holds in the fixed columns.
+
+const key = ['org', 'team', 'id'];
+const storage = cloudStorage('CREATE TABLE member (org TEXT, team INTEGER, id TEXT, PRIMARY KEY (org, team, id))');
+for (const org of ['a', 'b', 'c'])
+  for (const team of [1, 2, 10]) for (const id of ['x', 'y']) storage.sql.exec('INSERT INTO member VALUES (?, ?, ?)', org, team, id);
+
+const ids = (where: string, bindings: unknown[]) =>
+  storage.sql
+    .exec(`SELECT org, team, id FROM member WHERE ${where} ORDER BY org, team, id`, ...bindings)
+    .toArray()
+    .map(({ org, team, id }) => `${org}${team}${id}`);
+
+const bounds: (Key | undefined)[] = [
+  undefined,
+  ...['a', 'b', 'c'].flatMap((org) => [1, 2, 10].flatMap((team) => ['x', 'y', 'z'].map((id) => ({ org, team, id })))),
+  { org: 'b', team: '2', id: 'x' },
+];
+
+test.for([
+  { lane: { org: 'b' }, where: 'org = ?' },
+  { lane: { org: 'b', team: 2 }, where: 'org = ? AND team = ?' },
+  { lane: { org: 'b', team: 2, id: 'x' }, where: 'org = ? AND team = ? AND id = ?' },
+  { lane: { team: 2 }, where: 'team = ?' },
+])('a lane fixing $lane selects what the whole key selects, for every bound', ({ lane, where }) => {
+  const fixed = new Map(Object.entries(lane));
+  const columns = key.map(quote);
+  for (const after of bounds)
+    for (const until of bounds) {
+      const narrowed = inRange(columns, { key, after, until, fixed });
+      const whole = inRange(columns, { key, after, until });
+      expect(ids(`${where} AND ${narrowed.where}`, [...fixed.values(), ...narrowed.bindings]), JSON.stringify({ after, until })).toEqual(
+        ids(`${where} AND ${whole.where}`, [...fixed.values(), ...whole.bindings]),
+      );
+    }
+});

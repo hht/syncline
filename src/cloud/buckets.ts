@@ -68,8 +68,12 @@ const maxArgs = 127;
 /** Maximum number of bucket rules one table can belong to. */
 export const rulesPerTable = groupArgs * maxArgs;
 
-/** Query lane for scanning a table: `where` and `bindings` filter rows along this lane (using only this table's columns); shared spaces scan one lane per bucket with `bucket` set to canonical ID; private spaces scan whole table without `bucket`. */
-export type Lane = { bucket?: string; where: string; bindings: readonly unknown[] };
+/**
+ * Query lane for scanning a table: `where` and `bindings` filter rows along this lane (using only this table's columns); shared spaces
+ * scan one lane per bucket with `bucket` set to canonical ID and `fixed` giving each bucket column's value, which every row of the lane
+ * holds; private spaces scan whole table without `bucket`.
+ */
+export type Lane = { bucket?: string; where: string; bindings: readonly unknown[]; fixed?: ReadonlyMap<string, unknown> };
 
 /** Builds the SQL condition for a table within a rule: evaluates static filter, and adds `extra` constraints (bucket columns non-null or equal to parameters). */
 const memberWhere = ({ where }: Member, extra: string[]) => [...(where === undefined ? [] : [`(${where})`]), ...extra].join(' AND ') || '1';
@@ -201,6 +205,7 @@ export class Buckets {
             member.by.map((column) => `${quote(column)} = ?`),
           ),
           bindings: params,
+          fixed: new Map(member.by.map((column, index) => [column, params[index]])),
         },
       ];
     });

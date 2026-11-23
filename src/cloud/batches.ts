@@ -45,6 +45,7 @@ type Range = {
   params: readonly unknown[];
   after?: Record<string, unknown> | undefined;
   until?: Record<string, unknown> | undefined;
+  fixed?: ReadonlyMap<string, unknown> | undefined;
 };
 
 /**
@@ -52,12 +53,12 @@ type Range = {
  * (measuring byte sizes before fetching full row bodies; see {@link within}), continuing after the last primary key
  * of the previous batch so only one batch remains in memory at a time. All pull scans go through this.
  */
-function* rowBatches(query: Query, { table, key, select, sized, where, params, after, until }: Range, size: number, bytes: number) {
+function* rowBatches(query: Query, { table, key, select, sized, where, params, after, until, fixed }: Range, size: number, bytes: number) {
   // Qualifies key columns with the table name; otherwise ORDER BY sorts by the alias when a key column shares the alias name `bytes`.
   // @see https://sqlite.org/lang_select.html#the_order_by_clause
   const ordered = key.map((column) => `${quote(table)}.${quote(column)}`).join(', ');
   for (let from = after; ; ) {
-    const bounds = inRange(key.map(quote), { key, after: from, until });
+    const bounds = inRange(key.map(quote), { key, after: from, until, fixed });
     const range = `FROM ${quote(table)} WHERE (${where}) AND ${bounds.where} ORDER BY ${ordered} LIMIT ?`;
     const bindings = [...params, ...bounds.bindings];
     const sizes = query(`SELECT ${sized} AS bytes ${range}`, ...bindings, size);
@@ -106,9 +107,9 @@ export class TableReads {
   }
 
   /** Reads rows of a synced table after primary key `after` (up to `until`) along a lane in batches by primary key; reports rows read per batch (once for measuring byte size, once for fetching bodies). */
-  *rows(table: string, after: Key | undefined, until?: Key, { where, bindings } = wholeTable) {
+  *rows(table: string, after: Key | undefined, until?: Key, { where, bindings, fixed }: Lane = wholeTable) {
     const { columns, bytes, key } = this.#tables.get(table) as TableRead;
-    const range = { table, key, select: columns, sized: bytes, where, params: bindings, after, until };
+    const range = { table, key, select: columns, sized: bytes, where, params: bindings, after, until, fixed };
     for (const rows of rowBatches(this.#query, range, batchRows, readBytes))
       yield { rows: rows.map((row) => ({ key: keyOf(key, row) as Key, row })), read: rows.length * 2 };
   }

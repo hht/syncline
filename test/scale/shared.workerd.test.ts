@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers';
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { type BucketRules, Buckets } from '../../src/cloud/buckets.ts';
 import { Space } from '../../src/cloud/space.ts';
-import type { Cursor } from '../../src/sqlite/storage.ts';
+import type { CloudStorage, Cursor } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { expectBounded, fillRows, measured, scale } from '../worker/test-reads.ts';
 
@@ -59,6 +59,34 @@ test('first chunk of a full pull subscribed to 150 buckets over 20 tables: the l
     const chunk = space.pullShared({ cookie: null }, { subscription, sub: 'many' });
     expect(chunk).toMatchObject({ next: expect.any(String), progress: { total: scale + 1 } });
     expectBounded(reads.total, `${scale} rows in one bucket, 3,000 lookups for the total`);
+  }));
+
+const member = sqliteTable('member', { org_id: text().notNull(), id: text().notNull() }, (table) => [
+  primaryKey({ columns: [table.org_id, table.id] }),
+]);
+
+/** A shared space whose bucket column leads the member table's primary key, with the table and its indexes created. */
+function memberSpace(storage: CloudStorage) {
+  const buckets = { org: { member: { by: ['org_id'] } } } satisfies BucketRules;
+  storage.sql.exec('CREATE TABLE member (org_id TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org_id, id)) STRICT, WITHOUT ROWID');
+  const rules = new Buckets([member], buckets);
+  for (const sql of defineTables(storage, [member], [member], (table) => rules.indexes(table))) storage.sql.exec(sql);
+  return new Space(storage, [member], { shared: { buckets } });
+}
+
+test('bucket column leading a composite primary key: chunk rowsRead stays bounded deep into the bucket', () =>
+  measured(env.SPACE.getByName(crypto.randomUUID()), ({ raw, storage, reads }) => {
+    const space = memberSpace(storage);
+    fillRows(raw, 'member', scale, "'o1', printf('m%06d', i)");
+    const subscribed = { subscription: ['["org","o1"]'], sub: 'o1' };
+    // Later chunks start deeper into the bucket: each must read about one chunk of rows, not every row before it.
+    for (let cursor: string | undefined, step = 0; step < 3; step += 1) {
+      reads.reset();
+      const chunk = space.pullShared({ cookie: null, ...(cursor === undefined ? {} : { cursor }) }, subscribed);
+      expectBounded(reads.total, `bucket has ${scale} rows, request ${step + 1}`);
+      if (!('next' in chunk) || 'cookie' in chunk) throw new Error('expected a chunk with more to follow');
+      cursor = chunk.next;
+    }
   }));
 
 /** count rules where rule i matches rows where status equals rule name. */
