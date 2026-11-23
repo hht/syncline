@@ -40,7 +40,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 
 | Option | Type | Description |
 |---|---|---|
-| `name` | `string` | Database name. The file is `<name>.db`. Use one database per app. |
+| `name` | `string` | Database name, without `/`, `\`, or NUL. The file is `<name>.db`. Use one database per app. |
 | `userID` | `string` | ID of the signed-in user, a non-empty string. An app with one user passes a constant. See [Switching users](#switching-users). |
 | `schema` | `{ tableName: drizzleTable }` | Synced tables. Opening creates them and adds new columns. [Schema](limits.md#schema) lists what a table can declare. A table that already holds rows when first declared, such as one moved from `localOnly`, is wiped and downloaded: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). |
 | `url` | `string` | Address of the private space's sync route: `https://`, without query parameters or `#`. The device connects to it and downloads from it. |
@@ -62,7 +62,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 
 </details>
 
-- **Two ways to fail.** `openSyncline` throws for what it can see in the options alone: an empty `userID`, or a table declaration breaking a rule such as an unsupported column type. What only shows once the database opens, such as a column whose type changed, rejects `waitForReady()` instead. [Schema](limits.md#schema) says which rule fails how, and [`waitForReady()` rejects](errors.md#waitforready-rejects) lists the other causes.
+- **Two ways to fail.** `openSyncline` throws for what it can see in the options alone: an option of another type or outside its range, an empty `userID`, or a table declaration breaking a rule such as an unsupported column type. What only shows once the database opens, such as a column whose type changed, rejects `waitForReady()` instead. [Schema](limits.md#schema) says which rule fails how, and [`waitForReady()` rejects](errors.md#waitforready-rejects) lists the other causes.
 - **iOS and Android: one open instance per name.** Opening a name that is already open in the foreground throws. Call `close()` first.
 - **Web: one database per tab, one tab per site.** Opening a database closes the one this tab has open, whatever its name; calls on the closed one fail with `Local database is closed`. A second tab [cannot open the database](errors.md#the-web-app-works-in-one-tab-only).
 
@@ -192,7 +192,7 @@ Opens a shared space in the same database. Devices only read a shared space; que
 It returns a `SharedSpace` with its own `name`, `waitForReady`, `status`, `onStatus`, `sync`, `resync`, and `reconnect`, which work as on `Syncline`. A shared space has no pending writes, so its `resync` ignores `discardPending`.
 
 - **Calling it again returns the open space** when `name`, `url`, and `userID` are the same; another `token` or `schema` is ignored. A different `url` or `userID` throws.
-- **It throws** for an empty `name` and for the declarations `openSyncline` throws for.
+- **It throws** for a `name` that is empty or holds a lone surrogate, for an argument of another type, and for the declarations `openSyncline` throws for.
 - **Its `waitForReady()` rejects** when the declaration is refused (a table name another space uses, or a retired name), the database failed to open, or the `url` is invalid.
 - **Its tables are created in the background.** If that fails, such as after a changed column type, `waitForReady()` still resolves. The failure shows in the space's `downloadError` while it retries.
 - **Each space reconnects on its own.** `syncline.reconnect()` reconnects only the private space. See [When permissions change](../guides/shared-spaces.md#when-permissions-change).
@@ -316,7 +316,7 @@ When Metro first starts, it downloads the web WebAssembly binary of the installe
 
 ### `SynclineSpace`
 
-The Durable Object class of private spaces: one object per user. Extend it and call `super(ctx, env, schema, options?)` with the schema your app uses. A starting object creates the schema's tables and adds new columns. The [Quick start](../../README.md#3-set-up-the-cloud) shows a complete class.
+The Durable Object class of private spaces: one object per user. Extend it and call `super(ctx, env, schema, options?)` with the schema your app uses. A starting object creates the schema's tables and adds new columns. An option of another type, or outside the range given below, throws when the object starts. The [Quick start](../../README.md#3-set-up-the-cloud) shows a complete class.
 
 | Option | Type | Description |
 |---|---|---|
@@ -335,7 +335,7 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 | `dailyWrites` | `number` | Cap on the billed row writes of uploads per UTC day, a positive finite number; another value throws when the object starts. Uploads resume the next day. No cap when left out. See [Upload quotas](limits.md#upload-quotas). |
 | `connections` | `number` | Most concurrent connections, a positive integer, default 32; another value throws when the object starts. Raise it for users with many devices. See [Connections](limits.md#connections). |
 | `exporters` | `{ name: Exporter }` | Exporters copying the space into another database, such as [`d1Exporter`](#d1exporterdb-id--tables-). See [Exports](../guides/exports.md). |
-| `exportDelay` | `number` | Milliseconds between a write and its export, default 60,000. A failed export retries after at least 1 second, doubling up to 1 hour. A finite number of at least 0, or the object throws when it starts. |
+| `exportDelay` | `number` | Milliseconds between a write and its export, default 60,000. A failed export retries after at least 1 second, doubling up to 1 hour. At least 0, and small enough that the time it runs at falls before 2262, or the object throws when it starts. |
 | `exportBudget` | `number` | How long one alarm starts export calls, in milliseconds, default 600,000; a call still running at its end finishes, and the next alarm continues. A call that has not answered within this long, or by 14 minutes after the alarm started, fails that attempt and is retried with backoff. At most 780,000, so a chunk starting at its end still has a minute for its calls, or the object throws when it starts. |
 
 </details>
@@ -391,7 +391,7 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 Timers of your own. `schedule(name, at)` makes the object call `scheduled(name)` no later than `at`, in epoch milliseconds, and `unschedule(name)` cancels it. Handle the calls by overriding `scheduled`: `protected override scheduled = (name) => …`.
 
 - **Names** must not start with `syncline:` and must be well-formed text, without lone surrogates.
-- **`at`** must be a positive finite number, or `schedule` throws. To run as soon as possible, pass `Date.now()`.
+- **`at`** must be a number of at least 1 and at most 9,223,372,036,854 (in 2262, the latest alarm Cloudflare takes), or `schedule` throws. To run as soon as possible, pass `Date.now()`.
 - **`scheduled(name)` can run more than once** for one `schedule`: if the object is reset during a run, it runs again. Make it safe to repeat.
 - **An error it throws is reported, not retried.** See [Errors in your cloud code](errors.md#errors-in-your-cloud-code).
 - **Give its requests to other services a timeout.** Timed work that falls due while it runs waits until it returns, such as exports, background steps, and retried live updates of a shared space.
@@ -412,12 +412,12 @@ Answers sync requests for private spaces in your Worker's `fetch`. It takes the 
 - **`namespace`** is the Durable Object namespace of your `SynclineSpace` class.
 - **`verify(token)`** returns `{ space, expiresAt }` for a token you accept, with `expiresAt` in epoch milliseconds, or `undefined` to refuse it. A refused token is answered with 401. For JWTs, build it with [`jwtVerifier`](#jwtverifieroptions).
 - **Refuse a token by returning `undefined`, not by throwing.** Catch what your token library throws for an expired or invalid token. Unless your `fetch` catches it, an error thrown from `verify` is answered with 500 instead of 401: the device's `downloadError` shows a 500, or on the web only a network error, and your Worker logs an uncaught error on every attempt.
-- **It throws when `expiresAt` is not a positive finite number**: a mistake in `verify`.
+- **It throws when `verify` returns a `space` or `expiresAt` it cannot carry**: a mistake in `verify`. `space` must be non-empty text without NUL, line breaks, a lone surrogate, or leading or trailing spaces and tabs, which the request header carrying it to the object cannot hold. `expiresAt` must be a positive finite number.
 - **Web apps on any origin can sync through it.** It answers the browser's CORS preflight and lets any origin read its responses.
 
 ### `restoreSpace(namespace, name, at)`
 
-Restores the private space `name` to the time `at`, in epoch milliseconds, within the last 30 days. Shared spaces cannot be restored.
+Restores the private space `name` to the time `at`, in epoch milliseconds, within the last 30 days. Shared spaces cannot be restored. An empty `name`, or an `at` that is not a positive finite number, throws.
 
 - **It rejects when the restore may not have applied**, such as after a lost connection, or when a restore staged by another call at the same time applied instead. Call it again until it resolves.
 - **A call after a restore that did apply restores to `at` once more**, discarding the writes made since.
@@ -425,7 +425,7 @@ Restores the private space `name` to the time `at`, in epoch milliseconds, withi
 
 ### `eraseSpace(namespace, name)`
 
-Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account.
+Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account. An empty `name` throws.
 
 - **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows. A JWT stays valid until it expires, so have `verify` refuse the user from a list of erased users, such as a D1 table, for as long as their tokens last.
 - **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
@@ -468,9 +468,9 @@ export const shared = {
 | Field | Description |
 |---|---|
 | `schema` | The space's tables. |
-| `rules` | Bucket rules: rule name → table name → `{ where?, by? }`. See [Bucket rules](../guides/bucket-rules.md). |
-| `shards` | Number of broadcast shards, default 16: a positive integer, or `forwardShared` and the space throw. See [Shared spaces](limits.md#shared-spaces) before changing it. |
-| `chunkRows` | Modified rows between the saved points new devices start from, default 1,000. |
+| `rules` | Bucket rules: rule name → table name → `{ where?, by? }`; another key throws. See [Bucket rules](../guides/bucket-rules.md). |
+| `shards` | Number of broadcast shards, default 16: a positive integer of at most 10,000, or `forwardShared` and the space throw. See [Shared spaces](limits.md#shared-spaces) before changing it. |
+| `chunkRows` | Modified rows between the saved points new devices start from, a positive integer, default 1,000; another value throws when the object starts. |
 
 - **`where`** is a static SQL predicate that reads columns of that table only.
 - **`by`** lists the bucket columns: synced columns of integer or text type.
@@ -479,7 +479,7 @@ export const shared = {
 
 #### `SynclineSharedSpace`
 
-The Durable Object class of a shared space. Extend it and call `super(ctx, env, { ...definition, broadcast, cloud?, validation?, onEvent?, retired? })`.
+The Durable Object class of a shared space. Extend it and call `super(ctx, env, { ...definition, broadcast, cloud?, validation?, onEvent?, retired? })`. An option of another type, or outside its range, throws when the object starts.
 
 ```ts
 export class SharedSpace extends SynclineSharedSpace<Env> {
@@ -496,7 +496,7 @@ export class SharedSpace extends SynclineSharedSpace<Env> {
 
 #### `SynclineBroadcast`
 
-The Durable Object class of the broadcast shards, which hold the devices' live connections. Extend it and call `super(ctx, env, sharedNamespace, onEvent?)`.
+The Durable Object class of the broadcast shards, which hold the devices' live connections. Extend it and call `super(ctx, env, sharedNamespace, onEvent?)`. Without a namespace, or with an `onEvent` that is not a function, it throws when the object starts.
 
 ```ts
 export class SharedBroadcast extends SynclineBroadcast<Env> {
@@ -572,7 +572,7 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 | `issuer` | `string \| string[]` | The issuer a token must name. Required with `jwks`: a provider such as Firebase signs every project's tokens with one key set, and the issuer names yours, such as `https://securetoken.google.com/<projectId>`. With `secret`, not checked when left out. |
 | `audience` | `string \| string[]` | The audience a token must name. Not checked when left out. Set it when your provider signs tokens for several APIs or apps under one issuer, as Auth0 and Google sign-in do: without it, a token issued to another of them is accepted. |
 
-- **It throws when built** without a secret or a key set URL, with both, or with `jwks` but no `issuer`.
+- **It throws when built** without a secret or a key set URL, with both, with `jwks` but no `issuer`, or with an option of another type.
 - **It refuses a token without `exp`**, as well as one with a bad signature, one that has expired, or one naming another issuer or audience.
 - **It allows no clock difference.** By the Worker's clock, a token is refused from its `exp` on, and before its `nbf` when it has one. A Worker clock behind the signer's therefore refuses a token with `nbf` for a moment, and the device retries. Leave `nbf` out of the tokens your own endpoint signs.
 - **It rejects when the key set cannot be fetched.** An outage of your identity provider then answers 500, a server error in your Worker's logs, rather than 401, which reads as a bad token. Devices retry both.

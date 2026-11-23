@@ -243,9 +243,9 @@ test('a call starting at the end of the default time budget fails 14 minutes aft
 
 test('export timing outside its range throws on construction, and a failed export backs off from at least a second', () => {
   const exporters = { exporter: { position: async () => undefined, write: async () => undefined } };
-  for (const exportDelay of [-1, Number.NaN, Number.POSITIVE_INFINITY])
+  for (const exportDelay of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1e13])
     expect(() => new Exports(idle(), { exporters, exportDelay })).toThrow(
-      'exportDelay must be a finite number of milliseconds of at least 0',
+      'exportDelay must be milliseconds of at least 0 that from now fit an alarm',
     );
   for (const exportBudget of [0, 780_001, Number.NaN])
     expect(() => new Exports(idle(), { exporters, exportBudget })).toThrow(

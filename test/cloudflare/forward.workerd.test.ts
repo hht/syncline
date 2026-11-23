@@ -1,11 +1,12 @@
 import { exports } from 'cloudflare:workers';
 import { expect, test } from 'vitest';
 import { pullBytes } from '../../src/cloud/limits.ts';
-import { forward } from '../../src/cloudflare/forward.ts';
+import { expiresHeader, forward, spaceHeader } from '../../src/cloudflare/forward.ts';
 import { bearer, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion, versionMismatch } from '../../src/protocol/version.ts';
 import { schemaPrefix } from '../../src/tables/declaration.ts';
+import { eachHostile } from '../support/test-hostile.ts';
 import { pullResponse, recording, space, url } from '../worker/test-space.ts';
 
 // Entry Worker forward: verifies protocol version, validates token, and forwards authenticated requests stripped of tokens.
@@ -186,4 +187,64 @@ test('lets pages on any origin pull: answers the preflight, and every pull respo
     [401, '*'],
     [409, '*'],
   ]);
+});
+
+/** Forwards an HTTP pull for the identity verify returns, returning the object name and headers it reached, or the error refusing it. */
+async function forwarded(identity: Record<string, unknown>) {
+  const { seen, target } = recording();
+  const names: unknown[] = [];
+  const namespace = { getByName: (name: unknown) => names.push(name) && target };
+  try {
+    await forward(
+      new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer t' } }),
+      namespace as never,
+      async () => ({
+        space: 's1',
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        ...identity,
+      }),
+    );
+    return { names, headers: seen[0]?.headers };
+  } catch (error) {
+    // Escaped: a lone surrogate in the message would break the test runner's connection to workerd
+    return JSON.stringify(String(error));
+  }
+}
+
+test('forward routes to the space verify returns and carries it to the object unchanged, or throws naming space', async () => {
+  await eachHostile(
+    ['s1', ' s1', 's1 ', 's1\t', 'a\nb', 'a\tb', 'é', '😀', 's\u00a0', '\u2028s', '\uFEFFs', 'x'.repeat(2000)],
+    async (space) => {
+      const outcome = await forwarded({ space });
+      // As documented: non-empty text without NUL, line breaks, a lone surrogate, or leading or trailing spaces and tabs
+      const documented =
+        typeof space === 'string' &&
+        space !== '' &&
+        space.isWellFormed() &&
+        !['\0', '\r', '\n'].some((each) => space.includes(each)) &&
+        !/^[ \t]|[ \t]$/.test(space);
+      if (typeof outcome === 'string') {
+        expect(documented).toBe(false);
+        expect(outcome).toContain('space');
+      } else {
+        expect(documented).toBe(true);
+        expect(outcome).toEqual({ names: [space], headers: expect.anything() });
+        expect(outcome.headers?.get(spaceHeader)).toBe(space);
+      }
+    },
+  );
+});
+
+test('forward carries the expiresAt verify returns to the object unchanged, or throws naming expiresAt', async () => {
+  await eachHostile([Number.MAX_SAFE_INTEGER, 1e21, 0.1], async (expiresAt) => {
+    const outcome = await forwarded({ expiresAt });
+    const documented = typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > 0;
+    if (typeof outcome === 'string') {
+      expect(documented).toBe(false);
+      expect(outcome).toContain('expiresAt');
+    } else {
+      expect(documented).toBe(true);
+      expect(Number(outcome.headers?.get(expiresHeader))).toBe(expiresAt);
+    }
+  });
 });

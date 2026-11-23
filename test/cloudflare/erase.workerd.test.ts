@@ -1,7 +1,8 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { expect, test } from 'vitest';
-import { eraseSpace } from '../../src/cloudflare/durable-object.ts';
+import { eraseSpace, restoreSpace } from '../../src/cloudflare/durable-object.ts';
+import { eachHostile } from '../support/test-hostile.ts';
 import { connect, object, online, pull, put, stamp } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
 
@@ -56,4 +57,54 @@ test('eraseSpace resolves only on the reset of its own erase', async () => {
     'code was updated',
   );
   await expect(eraseSpace(erasing(new Error('Network connection lost.')), 'space')).rejects.toThrow('Network connection lost');
+});
+
+/** A namespace whose objects reset as an erase or a restore does, recording the names reached. */
+function resetting() {
+  const names: unknown[] = [];
+  const reset = (reason: string) => async () => {
+    throw Object.assign(new Error(reason), { durableObjectReset: true });
+  };
+  const namespace = {
+    getByName: (name: unknown) => names.push(name) && { erase: reset('Space erased'), restore: reset('Point-in-time recovery') },
+  };
+  return { names, namespace: namespace as never };
+}
+
+test('eraseSpace and restoreSpace reach the space of any non-empty name, or throw naming the name without reaching any', async () => {
+  await eachHostile(['s1', ' s1', 'a\nb', 'é', 'x'.repeat(2000)], async (name) => {
+    for (const call of [
+      (namespace: never) => eraseSpace(namespace, name as string),
+      (namespace: never) => restoreSpace(namespace, name as string, Date.now()),
+    ]) {
+      const { names, namespace } = resetting();
+      // Escaped: a lone surrogate in the message would break the test runner's connection to workerd
+      const refused = await call(namespace).then(
+        () => undefined,
+        (error: unknown) => JSON.stringify(String(error)),
+      );
+      if (typeof name === 'string' && name !== '') {
+        expect(refused).toBeUndefined();
+        expect(names).toEqual([name]);
+      } else {
+        expect(refused).toContain('space name, a non-empty string');
+        expect(names).toEqual([]);
+      }
+    }
+  });
+});
+
+test('restoreSpace takes a positive finite time, or throws naming at without reaching the space', async () => {
+  await eachHostile([Date.now(), 1], async (at) => {
+    const { names, namespace } = resetting();
+    const refused = await restoreSpace(namespace, 's1', at as number).then(
+      () => undefined,
+      (error: unknown) => JSON.stringify(String(error)),
+    );
+    if (typeof at === 'number' && Number.isFinite(at) && at > 0) expect(refused).toBeUndefined();
+    else {
+      expect(refused).toContain('at must be');
+      expect(names).toEqual([]);
+    }
+  });
 });

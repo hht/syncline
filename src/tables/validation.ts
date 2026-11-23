@@ -267,6 +267,11 @@ export class Validator {
 
   /** Tables are synced tables; localOnly are local-only tables, which only {@link Validator.checkSchema} checks. */
   constructor(tables: SQLiteTable[], validation?: Validation, localOnly: SQLiteTable[] = []) {
+    if (
+      validation !== undefined &&
+      !(validation instanceof Map && [...validation.values()].every((schema) => typeof schema?.['~standard']?.validate === 'function'))
+    )
+      throw new TypeError('validation must be a Map from tables to Standard Schema definitions');
     this.#tables = new Map(
       [...tables, ...localOnly].map((table) => {
         const { name } = getTableConfig(table);

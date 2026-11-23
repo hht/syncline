@@ -1,5 +1,7 @@
-import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { is } from 'drizzle-orm';
+import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Change } from '../protocol/messages.ts';
+import { isRecord } from '../protocol/parse.ts';
 import { foldCase } from '../sqlite/sql.ts';
 import { longFingerprintOf } from './fingerprint.ts';
 import { keyColumns } from './keys.ts';
@@ -28,6 +30,25 @@ export const schemaConflict = 412;
 
 // Table schema: column types (with ! for NOT NULL), primary key columns, and sorted foreign key references.
 type TableShape = { columns: Record<string, string>; key: string[]; references: string[] };
+
+/** Returns the tables of a schema option, a record such as a module namespace object; throws naming the option for any other value. */
+export const tablesOf = (schema: unknown, option: string) =>
+  tableList(isRecord(schema) ? Object.values(schema) : undefined, option, 'a record');
+
+/** Returns a list option of Drizzle SQLite tables, such as readOnly; throws naming the option for any other value. */
+export function tableList(list: unknown, option: string, shape = 'an array') {
+  if (!(Array.isArray(list) && list.every((table) => is(table, SQLiteTable))))
+    throw new TypeError(`${option} must be ${shape} of Drizzle SQLite tables`);
+  return list as SQLiteTable[];
+}
+
+/** Returns the retired option: names of tables and of columns ("table.column") as tables declare them; throws for any other value. */
+export function retiredOf(retired: unknown) {
+  if (!(Array.isArray(retired) && retired.every((name) => typeof name === 'string' && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$/.test(name))))
+    throw new TypeError('retired must be an array of table and column names ("table" or "table.column")');
+  return retired as string[];
+}
+
 /** Synced schema declaration mapping table names to shapes. */
 export type Declaration = Record<string, TableShape>;
 /** Incompatibility result: retired references require app updates; ahead references wait for cloud deployment. */

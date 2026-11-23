@@ -8,6 +8,7 @@ import { shardCount } from '../../src/cloudflare/shared-forward.ts';
 import { bearer, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion } from '../../src/protocol/version.ts';
+import { eachHostile, expectTaken, refusal } from '../support/test-hostile.ts';
 import { fannedOut } from '../worker/test-shared.ts';
 import { recording } from '../worker/test-space.ts';
 
@@ -141,11 +142,11 @@ test("routes each WebSocket to a random one of the definition's broadcast shards
 });
 
 // The entry draws a shard below the count and the space fans out to as many: a count that is not a positive integer would route
-// devices to a shard that receives no rounds, or fan out to none.
-test('a shard count that is not a positive integer throws in shardCount, which the entry routes by and the space fans out by', async () => {
-  for (const shards of [0, -1, 1.5, Number.NaN]) {
+// devices to a shard that receives no rounds, or fan out to none, and one past 10,000 would fail every server write.
+test('a shard count that is not a positive integer of at most 10,000 throws in shardCount, which the entry routes by and the space fans out by', async () => {
+  for (const shards of [0, -1, 1.5, Number.NaN, 10_001]) {
     const definition = { schema: { project }, rules: { public: { project: {} } }, shards };
-    expect(() => shardCount(definition)).toThrow(`shards must be a positive integer: ${shards}`);
+    expect(() => shardCount(definition)).toThrow(`shards must be a positive integer of at most 10000: ${shards}`);
     const route = { entry: () => undefined, broadcast: { getByName: () => undefined }, space: 'cabinet', definition };
     const request = new Request(pullURL(url, { cookie: null }), {
       headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },
@@ -167,5 +168,50 @@ test('a cached entrypoint called without props fails instead of serving a pull t
   );
   expect(outcome).toBe(
     'threw Error: SynclineSharedEntry received no props: reach it through forwardShared with entry ctx.exports.X, not ctx.exports.X.fetch',
+  );
+});
+
+test('forwardShared subscribes to the buckets verify returns, or throws naming them', async () => {
+  const definition = { schema: { project }, rules: { public: { project: {} } } };
+  await eachHostile([[['public']], [['public'], ['public']], [['public', 1]], [['nope']], [[1]], ['public']], async (buckets) => {
+    const props: unknown[] = [];
+    const entry = (options: { props: unknown }) => props.push(options.props) && { fetch: async () => new Response('{}') };
+    const route = { entry, broadcast: { getByName: () => undefined }, space: 'cabinet', definition };
+    const outcome = await forwardShared(
+      new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer t' } }),
+      route as never,
+      async () => ({ buckets, expiresAt: Number.MAX_SAFE_INTEGER }) as never,
+    ).then(
+      () => undefined,
+      // Escaped: a lone surrogate in the message would break the test runner's connection to workerd
+      (error: unknown) => JSON.stringify(String(error)),
+    );
+    const every =
+      Array.isArray(buckets) && buckets.every((bucket) => Array.isArray(bucket) && bucket.length === 1 && bucket[0] === 'public');
+    if (every) {
+      expect(outcome).toBeUndefined();
+      expect(props).toMatchObject([{ space: 'cabinet', subscription: buckets.length === 0 ? [] : ['["public"]'] }]);
+    } else expect(outcome).toMatch(/bucket/i);
+  });
+});
+
+test('forwardShared takes the route as documented, or throws naming the field', async () => {
+  const definition = { schema: { project }, rules: { public: { project: {} } } };
+  const entry = () => ({ fetch: async () => new Response('{}') });
+  const route = { entry, broadcast: { getByName: () => undefined }, space: 'cabinet', definition };
+  const forwarding = (changed: Record<string, unknown>) =>
+    refusal(() =>
+      forwardShared(
+        new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer t' } }),
+        { ...route, ...changed } as never,
+        async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER }),
+      ),
+    );
+  await eachHostile(['cabinet', 'é'], async (space) =>
+    expectTaken(await forwarding({ space }), typeof space === 'string' && space !== '' && space.isWellFormed(), 'space'),
+  );
+  await eachHostile([entry], async (value) => expectTaken(await forwarding({ entry: value }), value === entry, 'entry'));
+  await eachHostile([route.broadcast], async (value) =>
+    expectTaken(await forwarding({ broadcast: value }), value === route.broadcast, 'broadcast'),
   );
 });

@@ -51,7 +51,7 @@ const restoring = (error: Error) => ({ getByName: () => ({ restore: () => Promis
 
 test('restoreSpace resolves only on the reset its restore causes, and rejects when the call may not have reached the object', async () => {
   const reset = (message: string) => Object.assign(new Error(message), { durableObjectReset: true });
-  await expect(restoreSpace(restoring(reset('Point-in-time recovery')), 'space', 0)).resolves.toBeUndefined();
-  await expect(restoreSpace(restoring(reset('Deployed')), 'space', 0)).rejects.toThrow('Deployed');
-  await expect(restoreSpace(restoring(new Error('Network connection lost.')), 'space', 0)).rejects.toThrow('Network connection lost');
+  await expect(restoreSpace(restoring(reset('Point-in-time recovery')), 'space', 1_000)).resolves.toBeUndefined();
+  await expect(restoreSpace(restoring(reset('Deployed')), 'space', 1_000)).rejects.toThrow('Deployed');
+  await expect(restoreSpace(restoring(new Error('Network connection lost.')), 'space', 1_000)).rejects.toThrow('Network connection lost');
 });

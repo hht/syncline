@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from 'jose';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type JwtOptions, jwtVerifier } from '../../src/features/jwt.ts';
+import { eachHostile } from '../support/test-hostile.ts';
 
 const secret = 'test-secret-at-least-32-bytes-long!!';
 const hour = () => Math.floor(Date.now() / 1000) + 3600;
@@ -117,3 +118,29 @@ test('a key set that cannot be fetched or read throws, answering a server error 
   }
   await expect(jwtVerifier({ jwks: 'http://127.0.0.1:1/jwks.json', issuer })(await rs256({ sub: 'u1', exp: hour() }))).rejects.toThrow();
 });
+
+const names = (value: unknown) =>
+  (typeof value === 'string' && value !== '') ||
+  (Array.isArray(value) && value.length > 0 && value.every((each) => typeof each === 'string' && each !== ''));
+
+test.for([
+  { option: 'secret', base: {}, legal: (value: unknown) => typeof value === 'string' && value !== '', edges: [secret] },
+  {
+    option: 'jwks',
+    base: { issuer: 'i' },
+    legal: (value: unknown) => (typeof value === 'string' && URL.canParse(value)) || value instanceof URL,
+    edges: ['https://sync.test/jwks.json', new URL('https://sync.test/jwks.json'), 'sync.test/jwks.json'],
+  },
+  { option: 'issuer', base: { secret }, legal: names, edges: ['i', ['i', 'j'], ['i', ''], [''], ['i', 1], [['i']]] },
+  { option: 'audience', base: { secret }, legal: names, edges: ['app', ['app', 'web'], ['app', ''], ['']] },
+] as const)(
+  'jwtVerifier takes $option as documented and refuses any other value with an error naming it',
+  async ({ option, base, legal, edges }) => {
+    await eachHostile([...edges], (value) => {
+      const build = () => jwtVerifier({ ...base, [option]: value } as unknown as JwtOptions);
+      const required = option === 'secret' || option === 'jwks';
+      if (legal(value) || (value === undefined && !required)) expect(build).not.toThrow();
+      else expect(build).toThrow(option);
+    });
+  },
+);

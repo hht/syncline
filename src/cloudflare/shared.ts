@@ -13,6 +13,7 @@ import { type PullRequest, parsePullRequest } from '../protocol/pull-url.ts';
 import { utf8Bytes } from '../protocol/size.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
 import { cloudTables } from '../tables/cloud-tables.ts';
+import { tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader } from './forward.ts';
@@ -113,20 +114,27 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
     const shards = Array.from({ length: shardCount(options) }, (_, index) => shardName(name, index));
     if (utf8Bytes(shardName(name, shards.length - 1)) > nameBytes)
       throw new Error(`Shared space name is too long: with its shard suffix (#${shards.length - 1}) it must fit in ${nameBytes} bytes`);
-    const { schema, rules, chunkRows, cloud, validation, onEvent: events = quiet, retired } = options;
-    const tables = Object.values(schema);
-    const shared = { buckets: rules, ...(chunkRows && { chunkRows }) };
+    const broadcast = typeof options.broadcast === 'function' ? options.broadcast(env) : undefined;
+    // Used only once a write fans out, which would fail every write instead
+    if (typeof broadcast?.getByName !== 'function')
+      throw new TypeError('broadcast must be a function returning a Durable Object namespace');
+    const { schema, rules, chunkRows, cloud = {}, validation, onEvent: events = quiet, retired } = options;
+    this.#events = isolated(events);
+    const tables = tablesOf(schema, 'schema');
+    const cloudDeclared = tablesOf(cloud, 'cloud');
     const storage = ctx.storage as unknown as CloudStorage;
     const buckets = new Buckets(tables, rules);
-    const indexes = defineTables(storage, cloudTables(schema, cloud), tables, (table) => buckets.indexes(table));
-    this.#space = new Space(storage, tables, { shared, events, ...(validation && { validation }), ...(retired && { retired }) });
-    this.#events = isolated(events);
     const query = queryOf(storage);
-    this.#upkeep = new Upkeep(query, indexes, Object.values(cloud ?? {}).map(tableName), this.timetable, this.#events, {
+    // Checked once the table exists, before its partial indexes carry the filters into SQL
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, (table) => {
+      buckets.check(query, table);
+      return buckets.indexes(table);
+    });
+    this.#space = new Space(storage, tables, { shared: { buckets: rules, chunkRows }, events, validation, retired });
+    this.#upkeep = new Upkeep(query, indexes, cloudDeclared.map(tableName), this.timetable, this.#events, {
       counting: this.#space.bucketRows,
       truncation: this.#space,
     });
-    const broadcast = options.broadcast(env);
     // Dispatches fanout rounds with notifyTimeout per shard; updates KV when all shards acknowledge.
     this.#fanout = new Fanout(
       {
@@ -216,6 +224,8 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env, shared: DurableObjectNamespace<SynclineSharedSpace>, onEvent?: Events) {
     super(ctx, env);
+    // Used only once a device connects, which would fail every connection instead
+    if (typeof shared?.getByName !== 'function') throw new TypeError('SynclineBroadcast needs the shared space namespace');
     // Resolved per query rather than at construction: Cloudflare documents the name for requests by name and for alarms, not for hibernated
     // WebSocket wakeups, so a wakeup without it must not fail construction
     const space = () => {

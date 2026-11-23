@@ -33,7 +33,7 @@ import type { Begun, Reader } from './reader.ts';
  */
 
 /** Shared space configuration: bucket rules; chunk boundary frequency in changed rows (`chunkRows`), aligning full-pull watermarks. */
-export type Shared = { buckets: BucketRules; chunkRows?: number };
+export type Shared = { buckets: BucketRules; chunkRows?: number | undefined };
 
 /** Default changed-row interval for shared space chunk boundaries: under continuous writes, full-pull watermarks step approximately every this many rows, sharing cached chunks across newly onboarding devices. */
 export const defaultRows = 1000;

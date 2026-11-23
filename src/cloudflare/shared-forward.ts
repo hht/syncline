@@ -1,9 +1,10 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { defaultShards } from '../cloud/broadcast.ts';
+import { defaultShards, maxShards } from '../cloud/broadcast.ts';
 import { type Bucket, type BucketRules, Buckets, subscriptionHash } from '../cloud/buckets.ts';
 import { canonicalPosition } from '../cloud/position.ts';
 import type { Subscribed } from '../cloud/shared.ts';
 import { parsePullRequest, pullURL } from '../protocol/pull-url.ts';
+import { tablesOf } from '../tables/declaration.ts';
 import type { Schema } from '../tables/table-definitions.ts';
 import { admit, expiresHeader } from './forward.ts';
 import { withoutToken } from './requests.ts';
@@ -26,11 +27,12 @@ export const shardName = (space: string, index: number) => `${space}#${index}`;
 
 /**
  * Returns a definition's broadcast shard count: the entry routes devices among these shards and the space fans out to all of them.
- * Throws unless it is a positive integer: the entry draws a shard below the count, while the space fans out to as many as an array of
- * that length holds, so another count routes devices to a shard that receives no rounds, or fans out to none.
+ * Throws unless it is a positive integer of at most maxShards: the entry draws a shard below the count, while the space fans out to as
+ * many as an array of that length holds, so another count routes devices to a shard that receives no rounds, or fans out to none.
  */
 export function shardCount({ shards = defaultShards }: Pick<SharedDefinition, 'shards'>) {
-  if (!(Number.isInteger(shards) && shards > 0)) throw new Error(`shards must be a positive integer: ${shards}`);
+  if (!(Number.isInteger(shards) && shards > 0 && shards <= maxShards))
+    throw new Error(`shards must be a positive integer of at most ${maxShards}: ${String(shards)}`);
   return shards;
 }
 
@@ -63,7 +65,7 @@ const parsed = new WeakMap<SharedDefinition, Buckets>();
 function bucketsOf(definition: SharedDefinition) {
   const known = parsed.get(definition);
   if (known) return known;
-  const buckets = new Buckets(Object.values(definition.schema), definition.rules);
+  const buckets = new Buckets(tablesOf(definition.schema, 'schema'), definition.rules);
   parsed.set(definition, buckets);
   return buckets;
 }
@@ -79,6 +81,12 @@ export function forwardShared<Broadcast extends Rpc.DurableObjectBranded>(
   route: Route<Broadcast>,
   verify: (token: string) => Promise<SharedIdentity | undefined>,
 ) {
+  // Checked on every request, before the token: a route of another shape would send devices to a space or shard named otherwise
+  const { space, entry, broadcast } = route;
+  if (!(typeof space === 'string' && space !== '' && space.isWellFormed()))
+    throw new TypeError(`forwardShared route space must be non-empty well-formed text: ${JSON.stringify(String(space))}`);
+  if (typeof entry !== 'function') throw new TypeError('forwardShared route entry must be ctx.exports of a SynclineSharedEntry class');
+  if (typeof broadcast?.getByName !== 'function') throw new TypeError('forwardShared route broadcast must be a Durable Object namespace');
   return admit(request, verify, (identity) => routed(request, route, identity));
 }
 
@@ -101,7 +109,10 @@ async function routed<Broadcast extends Rpc.DurableObjectBranded>(request: Reque
   // Passes unrecognized cursors through so the shared space returns a reset to trigger a fresh full pull.
   if (pull.cursor !== undefined) pull = { ...pull, cursor: canonicalPosition(pull.cursor) ?? pull.cursor };
   const canonical = new Request(pullURL(`${target.origin}${target.pathname}`, pull));
-  const cached = await route.entry({ props: { space: route.space, ...subscribed } }).fetch(canonical);
+  const cache = route.entry({ props: { space: route.space, ...subscribed } });
+  if (typeof cache?.fetch !== 'function')
+    throw new TypeError('forwardShared route entry must be ctx.exports of a SynclineSharedEntry class');
+  const cached = await cache.fetch(canonical);
   // Cache by subscription behind the entry: downstream caches key by URL alone, so prevent intermediate caching with no-store.
   // @see https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5
   const response = new Response(cached.body, cached);

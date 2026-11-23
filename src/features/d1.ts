@@ -1,4 +1,5 @@
 import type { Op } from '../protocol/messages.ts';
+import { isRecord } from '../protocol/parse.ts';
 import type { Exporter } from './exports.ts';
 
 /**
@@ -84,6 +85,10 @@ const wipe = (db: D1Database, at: unknown[], table: string) =>
  * @see https://developers.cloudflare.com/durable-objects/api/id/#name
  */
 export function d1Exporter(db: D1Database, id: DurableObjectId, { tables }: { tables: Record<string, string> }): Exporter {
+  // Another value would export nothing, or write under a name the text of a number or a replaced lone surrogate makes
+  const named = (name: unknown) => typeof name === 'string' && name !== '' && name.isWellFormed() && !name.includes('\0');
+  if (!(isRecord(tables) && Object.values(tables).every(named)))
+    throw new TypeError('d1Exporter tables must map synced table names to D1 table names, each well-formed non-empty text without NUL');
   const exported = JSON.stringify(Object.entries(tables).sort(([a], [b]) => (a < b ? -1 : 1)));
   // The epoch the latest position() claimed: a run asks for the position and then writes the chunk read from it.
   let epoch: number | undefined;

@@ -66,6 +66,32 @@ export function closeSocket(events: Events, socket: Socket, code: number, reason
   socket.close(code, reason);
 }
 
+/** Upload and connection limits of a space, as integrators set them. */
+type Limits = { quota?: Quota | undefined; dailyWrites?: number | undefined; connections?: number | undefined };
+
+/**
+ * Returns the limits with the default connection count, throwing naming any limit that is not as documented; spaces call it before
+ * touching storage, so a refused start commits nothing.
+ */
+export function serverLimits({ quota, dailyWrites, connections = defaultConnections }: Limits) {
+  // A fraction or NaN would close no connection past the limit.
+  if (!(Number.isInteger(connections) && connections > 0))
+    throw new Error(`connections must be a positive integer: ${String(connections)}`);
+  // NaN, as from an unset environment variable, would lift the daily cap, or refuse every upload in the write quota. A rate of 0
+  // never refills, a burst of 0 passes batches of any size, and an infinite rate turns the tokens to NaN when two uploads arrive in
+  // the same millisecond.
+  const positive = (name: string, value: number) => {
+    if (!(Number.isFinite(value) && value > 0)) throw new Error(`${name} must be a positive finite number: ${String(value)}`);
+  };
+  if (quota !== undefined) {
+    if (typeof quota !== 'object' || quota === null) throw new Error(`writeQuota must be { rate, burst }: ${String(quota)}`);
+    positive('writeQuota.rate', quota.rate);
+    positive('writeQuota.burst', quota.burst);
+  }
+  if (dailyWrites !== undefined) positive('dailyWrites', dailyWrites);
+  return { quota, dailyWrites, connections };
+}
+
 /**
  * Token-bucket write quota: refills rate rows per second up to burst rows (rows are count of pushed changes).
  * Batches exceeding available tokens are rejected with overQuota to trigger backoff; batches exceeding burst
@@ -98,30 +124,8 @@ export class Server<S extends Socket> {
    * dailyWrites caps billed SQLite row writes per UTC day; connections caps concurrent open sockets (default 32).
    * Closes the sockets still attached with pullNeeded when space changed its sync scope on open.
    */
-  constructor(
-    sockets: Sockets<S>,
-    space: Space,
-    limit = chunkLimit,
-    events: Events = quiet,
-    {
-      quota,
-      dailyWrites,
-      connections = defaultConnections,
-    }: { quota?: Quota | undefined; dailyWrites?: number | undefined; connections?: number | undefined } = {},
-  ) {
-    // A fraction or NaN would close no connection past the limit.
-    if (!(Number.isSafeInteger(connections) && connections > 0)) throw new Error(`connections must be a positive integer: ${connections}`);
-    // NaN, as from an unset environment variable, would lift the daily cap, or refuse every upload in the write quota. A rate of 0
-    // never refills, a burst of 0 passes batches of any size, and an infinite rate turns the tokens to NaN when two uploads arrive in
-    // the same millisecond.
-    const positive = (name: string, value: number) => {
-      if (!(Number.isFinite(value) && value > 0)) throw new Error(`${name} must be a positive finite number: ${value}`);
-    };
-    if (quota) {
-      positive('writeQuota.rate', quota.rate);
-      positive('writeQuota.burst', quota.burst);
-    }
-    if (dailyWrites !== undefined) positive('dailyWrites', dailyWrites);
+  constructor(sockets: Sockets<S>, space: Space, limit = chunkLimit, events: Events = quiet, given: Limits = {}) {
+    const { quota, dailyWrites, connections } = serverLimits(given);
     this.#sockets = sockets;
     this.#space = space;
     this.#limit = limit;

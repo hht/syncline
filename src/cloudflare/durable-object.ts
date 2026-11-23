@@ -2,14 +2,14 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { type Events, isolated, quiet } from '../cloud/events.ts';
 import { pullBytes } from '../cloud/limits.ts';
 import type { SpaceChecksum } from '../cloud/pulls.ts';
-import { type Quota, Server } from '../cloud/server.ts';
+import { type Quota, Server, serverLimits } from '../cloud/server.ts';
 import { Space } from '../cloud/space.ts';
 import type { ServerWrite } from '../cloud/transaction.ts';
 import { type Change, ping, pong, subprotocol, unsupportedMessage } from '../protocol/messages.ts';
 import { type PullRequest, parsePullBody, parsePullRequest } from '../protocol/pull-url.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
 import { cloudTables } from '../tables/cloud-tables.ts';
-import { schemaConflict } from '../tables/declaration.ts';
+import { schemaConflict, tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader, spaceHeader } from './forward.ts';
@@ -95,28 +95,27 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env, schema: Schema, options: SpaceOptions, { checksum, chores }: Features) {
     super(ctx, env);
-    const { cloud, retired, readOnly, validation, onEvent: events, writeQuota, dailyWrites, connections } = options;
-    this.#events = isolated(events ?? quiet);
+    const { cloud = {}, retired, readOnly, validation, onEvent: events = quiet, writeQuota, dailyWrites, connections } = options;
+    this.#events = isolated(events);
     // Runtime sql.exec().raw() supports toArray() via iterator helpers.
     const storage = ctx.storage as unknown as CloudStorage;
-    const indexes = defineTables(storage, cloudTables(schema, cloud), Object.values(schema));
-    this.#space = new Space(storage, Object.values(schema), {
-      ...(validation && { validation }),
-      ...(events && { events }),
-      ...(retired && { retired }),
-      ...(readOnly && { readOnly }),
-      ...(checksum && { checksum }),
-    });
-    this.#server = new Server(ctx, this.#space, undefined, events, { quota: writeQuota, dailyWrites, connections });
-    const query = queryOf(storage);
-    const keep = Object.values(cloud ?? {}).map(tableName);
-    this.#upkeep = new Upkeep(query, indexes, keep, this.timetable, this.#events, { truncation: this.#space });
+    const tables = tablesOf(schema, 'schema');
+    const cloudDeclared = tablesOf(cloud, 'cloud');
+    // Options of the server and of the chores are checked before storage is touched: a start refused after the space commits its
+    // schema change would leave the next start blind to it, keeping connections that must pull the new scope.
+    const limits = serverLimits({ quota: writeQuota, dailyWrites, connections });
     this.#chores = chores?.({
       poll: (position, limit) => this.#space.poll(position, limit),
       by: (name, at) => this.timetable.by(name, at),
       reserved,
       events: this.#events,
     });
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables);
+    this.#space = new Space(storage, tables, { validation, events, retired, readOnly, checksum });
+    this.#server = new Server(ctx, this.#space, undefined, events, limits);
+    const query = queryOf(storage);
+    const keep = cloudDeclared.map(tableName);
+    this.#upkeep = new Upkeep(query, indexes, keep, this.timetable, this.#events, { truncation: this.#space });
     this.#chores?.started(this.#space.head().version === 0, ctx.storage.kv);
     // Notifies chores when schema evolution commits on startup.
     if (this.#space.evolvedFrom) this.#chores?.written();
@@ -258,6 +257,11 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   }
 }
 
+/** Throws unless name is a non-empty string: getByName reaches any such name, as the integrator's own calls to the space do. */
+function checkName(name: unknown, call: string) {
+  if (!(typeof name === 'string' && name !== '')) throw new TypeError(`${call} needs a space name, a non-empty string: ${String(name)}`);
+}
+
 /**
  * Restores a private space to a point in time within the last 30 days:
  * stages the bookmark and restarts the Durable Object actor in one call.
@@ -266,6 +270,9 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
  * staged applied instead; calling again restores to `at`.
  */
 export async function restoreSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string, at: number) {
+  checkName(name, 'restoreSpace');
+  if (!(typeof at === 'number' && Number.isFinite(at) && at > 0))
+    throw new Error(`restoreSpace got at ${String(at)}: at must be a positive finite number of epoch milliseconds`);
   // Only the restore's own reset: another one, such as a deploy, may have come before the restore was staged.
   await untilReset(namespace.getByName(name).restore(at), restored);
 }
@@ -278,6 +285,7 @@ export async function restoreSpace<T extends SpaceObject>(namespace: DurableObje
  * have reached the object or a restore staged by a restoreSpace call at the same time applied instead; calling again is safe.
  */
 export async function eraseSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string) {
+  checkName(name, 'eraseSpace');
   // Only the erase's own reset: another one, such as a deploy, may have discarded the deletion before it was flushed.
   await untilReset(namespace.getByName(name).erase(), erased);
 }

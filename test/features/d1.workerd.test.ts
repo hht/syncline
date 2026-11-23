@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, expect, test } from 'vitest';
 import { d1Exporter } from '../../src/cloudflare/index.ts';
 import type { Exporter } from '../../src/features/exports.ts';
+import { eachHostile } from '../support/test-hostile.ts';
 
 // The D1 exporter writing chunks into D1 in workerd: each operation of the patch, fenced by the claim its position() made.
 
@@ -156,4 +157,15 @@ test('an object without a name exports nothing and throws, so the export retries
   await expect(exporter.write({ from: undefined, next: 'p1', reset: false, patch: [put('n1', 'one')] })).rejects.toThrow(
     'This space has no name to export under',
   );
+});
+
+test('d1Exporter takes tables mapping synced tables to D1 table names, or throws naming tables', async () => {
+  const id = env.SPACE.idFromName('hostile');
+  await eachHostile([{ note: 'notes' }, { note: '' }, { note: 'a\0b' }, { note: '\uD800' }, { note: 1 }], (tables) => {
+    const build = () => d1Exporter(env.EXPORTS, id, { tables: tables as Record<string, string> });
+    const named = (value: unknown) => typeof value === 'string' && value !== '' && value.isWellFormed() && !value.includes('\0');
+    const record = typeof tables === 'object' && tables !== null && [Object.prototype, null].includes(Object.getPrototypeOf(tables));
+    if (record && Object.values(tables as object).every(named)) expect(build).not.toThrow();
+    else expect(build).toThrow('tables');
+  });
 });

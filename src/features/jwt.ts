@@ -33,6 +33,26 @@ const refusals = [
 ];
 
 /**
+ * Throws when the verifier is built, rather than failing or accepting every request: a secret left unset in the environment, a key set
+ * that would accept tokens it signed for others, or an option of another type.
+ */
+function checkOptions({ jwks, secret, issuer, audience }: JwtOptions) {
+  if (jwks === undefined && !secret) throw new Error('jwtVerifier needs a secret or a jwks URL');
+  // Both, as from a caller without type checking, would take HS256 alone with the key set and refuse every token.
+  if (jwks !== undefined && secret !== undefined) throw new Error('jwtVerifier takes a secret or a jwks URL, not both');
+  if (jwks !== undefined && [issuer ?? []].flat().filter(Boolean).length === 0)
+    throw new Error("jwtVerifier needs the issuer with jwks: an identity provider may sign every customer's tokens with one key set");
+  // Another type would be encoded as its text, such as a secret of "undefined" or "NaN" from an environment variable gone wrong.
+  if (secret !== undefined && typeof secret !== 'string') throw new TypeError('jwtVerifier secret must be a string');
+  if (jwks !== undefined && !(jwks instanceof URL || (typeof jwks === 'string' && URL.canParse(jwks))))
+    throw new TypeError('jwtVerifier jwks must be a URL');
+  const name = (value: unknown) => typeof value === 'string' && value !== '';
+  const names = (value: unknown) => value === undefined || name(value) || (Array.isArray(value) && value.length > 0 && value.every(name));
+  if (!names(issuer)) throw new TypeError('jwtVerifier issuer must be a non-empty string or a non-empty array of them');
+  if (!names(audience)) throw new TypeError('jwtVerifier audience must be a non-empty string or a non-empty array of them');
+}
+
+/**
  * Returns a `verify` function for `forward` and `forwardShared`'s token check: it resolves to the token's claims with `expiresAt`, its
  * `exp` in epoch milliseconds, or to `undefined` when the signature, expiry, issuer, or audience does not match or `exp` is missing. It
  * rejects when the key set cannot be fetched. With `jwks`, create it once, outside `fetch`, so the cached key set is shared: jose
@@ -41,14 +61,8 @@ const refusals = [
  * `Claims` is the claims' type you expect, which is not checked at run time, as with jose's `jwtVerify`.
  */
 export function jwtVerifier<Claims extends object = JWTPayload>(options: JwtOptions) {
+  checkOptions(options);
   const { issuer, audience } = options;
-  // Thrown when the verifier is built, rather than failing or accepting every request: a secret left unset in the environment, or a key
-  // set that would accept tokens it signed for others.
-  if (options.jwks === undefined && !options.secret) throw new Error('jwtVerifier needs a secret or a jwks URL');
-  // Both, as from a caller without type checking, would take HS256 alone with the key set and refuse every token.
-  if (options.jwks !== undefined && options.secret !== undefined) throw new Error('jwtVerifier takes a secret or a jwks URL, not both');
-  if (options.jwks !== undefined && [issuer ?? []].flat().filter(Boolean).length === 0)
-    throw new Error("jwtVerifier needs the issuer with jwks: an identity provider may sign every customer's tokens with one key set");
   // A secret takes HS256 alone: other algorithms would fail on the key type with an error that is not a refusal.
   const checks: JWTVerifyOptions = {
     requiredClaims: ['exp'],

@@ -3,7 +3,7 @@ import { notifyAll, report } from '../listeners.ts';
 import { deviceDefinitions } from '../tables/table-definitions.ts';
 import { checkDeclared, ValidationError, Validator } from '../tables/validation.ts';
 import { deserializeError, deserializeStatus } from './errors.ts';
-import { opening } from './opening.ts';
+import { opening, sharing } from './opening.ts';
 import type { Delivered } from './shell.ts';
 import { offline, type SyncStatus } from './status.ts';
 import type { Channel, Held, LocalDatabase, OpenOptions, Schema } from './syncline.ts';
@@ -142,10 +142,13 @@ export class Client {
   #closing: Promise<void> | undefined;
 
   readonly #options: OpenOptions<Schema>;
+  readonly #opening: ReturnType<typeof opening>;
 
   constructor(send: (call: Call) => void, options: OpenOptions<Schema>) {
     this.#send = send;
     this.#options = options;
+    // Before anything reads the options, so an option of the wrong type throws naming it
+    this.#opening = opening(options);
     this.#validator = new Validator(Object.values(options.schema), options.validation, Object.values(options.localOnly ?? {}));
   }
 
@@ -155,7 +158,7 @@ export class Client {
    */
   open(platform: Record<string, unknown> = {}) {
     const { url, token } = this.#options;
-    this.#opened = this.call({ type: 'open', ...platform, options: opening(this.#options) });
+    this.#opened = this.call({ type: 'open', ...platform, options: this.#opening });
     return this.channel('', url, token);
   }
 
@@ -273,8 +276,8 @@ export class Client {
   };
 
   /** Initializes shared space synchronization. */
-  readonly share = (name: string, tables: SQLiteTable[], url: string, token: () => Promise<string>, userID?: string) =>
-    this.channel(name, url, token, { tables, userID });
+  readonly share = (name: string, options: { schema: Schema; url: string; token: () => Promise<string>; userID?: string | undefined }) =>
+    this.channel(name, options.url, options.token, { tables: sharing(name, options), userID: options.userID });
 
   /** Initializes synchronization for a channel after database open finishes; records errors as downloadError. */
   channel(

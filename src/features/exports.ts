@@ -1,10 +1,11 @@
 import type { Events } from '../cloud/events.ts';
-import { lease } from '../cloud/limits.ts';
+import { lease, maxAlarm } from '../cloud/limits.ts';
 import { decodePosition } from '../cloud/position.ts';
 import type { Space } from '../cloud/space.ts';
 import { withTimeout } from '../cloud/timeout.ts';
 import { report } from '../listeners.ts';
 import type { Op } from '../protocol/messages.ts';
+import { isRecord } from '../protocol/parse.ts';
 
 /** Approximate character budget per exported chunk: exporters process one chunk at a time (e.g. writing to D1); smaller chunks remain fast. */
 const exportChars = 500_000;
@@ -117,14 +118,19 @@ export class Exports {
     context: Context,
     { exporters: exports = {}, exportDelay = defaultExportDelay, exportBudget = defaultExportBudget }: ExportOptions,
   ) {
+    const callable = (exporter: Exporter) => typeof exporter?.position === 'function' && typeof exporter.write === 'function';
+    if (!(isRecord(exports) && Object.values(exports).every(callable)))
+      throw new TypeError('exporters must be a record of exporters, each with position and write functions');
     // Each name becomes a schedule entry: SQLite stores a lone surrogate as-is and reads it back replaced, so that entry would never match its row.
     const malformed = Object.keys(exports).find((name) => !name.isWellFormed());
-    if (malformed !== undefined) throw new Error(`Exporter name must be well-formed text (no lone surrogates): ${malformed}`);
+    if (malformed !== undefined) throw new Error(`exporters names must be well-formed text (no lone surrogates): ${malformed}`);
     // A delay that is not a finite number stores no time to run at; a budget past the margin lets a call outlive the run.
-    if (!(Number.isFinite(exportDelay) && exportDelay >= 0))
-      throw new Error(`exportDelay must be a finite number of milliseconds of at least 0: ${exportDelay}`);
-    if (!(exportBudget > 0 && exportBudget <= maxExportBudget))
-      throw new Error(`exportBudget must be more than 0 and at most ${maxExportBudget} milliseconds: ${exportBudget}`);
+    // The time an export runs at is stored for the alarm, which Cloudflare refuses past maxAlarm
+    if (!(typeof exportDelay === 'number' && exportDelay >= 0 && Date.now() + exportDelay <= maxAlarm))
+      throw new Error(`exportDelay must be milliseconds of at least 0 that from now fit an alarm (before 2262): ${String(exportDelay)}`);
+    // A string such as an environment variable would compare as a number but add as text
+    if (!(typeof exportBudget === 'number' && exportBudget > 0 && exportBudget <= maxExportBudget))
+      throw new Error(`exportBudget must be more than 0 and at most ${maxExportBudget} milliseconds: ${String(exportBudget)}`);
     this.#context = context;
     this.#exports = exports;
     this.#delay = exportDelay;

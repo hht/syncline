@@ -58,6 +58,13 @@ const askInterval = 5000;
 export const defaultShards = 16;
 
 /**
+ * Most broadcast shards: a server write calls every shard in one invocation, and Cloudflare allows 10,000 subrequests per invocation
+ * unless the Worker raises it, so more shards would fail every server write.
+ * @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
+ */
+export const maxShards = 10_000;
+
+/**
  * Maximum character budget for a single broadcast notice across the shard: each connection copies the message on send,
  * so when notice characters × connection count exceeds this budget, the shard pushes hints instead of notices to keep memory within platform limits (128 MB per object).
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/

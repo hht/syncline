@@ -70,3 +70,11 @@ export const pullBytes = 4 * valueBytes;
  * @see https://developers.cloudflare.com/durable-objects/api/id/#name
  */
 export const nameBytes = 1024;
+
+/**
+ * Latest alarm time Cloudflare takes: it converts the time to nanoseconds in a signed 64-bit integer. It also truncates the time to
+ * whole milliseconds and refuses 0 and before.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/jsg/value.h#L1261
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/actor-state.c++#L472
+ */
+export const maxAlarm = 9_223_372_036_854;

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defaultShards, reconnectRate } from '../src/cloud/broadcast.ts';
+import { defaultShards, maxShards, reconnectRate } from '../src/cloud/broadcast.ts';
 import { Buckets, bucketBytes, rulesPerTable } from '../src/cloud/buckets.ts';
 import { commitFloor, nameBytes, readRows, sharedWriteRows } from '../src/cloud/limits.ts';
 import { defaultConnections } from '../src/cloud/server.ts';
@@ -109,7 +109,7 @@ const stated = [
   `at most ${count(bucketBytes)} bytes per bucket`,
   `That is about ${Math.round(subscriptionBytes / bucketEntry / 10) * 10} buckets when rules have one UUID parameter.`,
   `(\`#${defaultShards - 1}\` with the default ${count(defaultShards)} shards), fits in ${count(nameBytes)} bytes (UTF-8)`,
-  `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`)`,
+  `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`), and at most ${count(maxShards)}.`,
   // Cloudflare allows 10,000 subrequests per invocation by default, and a publish calls every shard.
   // @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
   `One request can await about ${count(Math.floor(10_000 / defaultShards))} publishes`,
