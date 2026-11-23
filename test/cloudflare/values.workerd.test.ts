@@ -5,11 +5,12 @@ import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import type { CloudStorage } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
+import { bindings, bound } from '../support/test-bindings.ts';
 import { item, itemRow, problems, readBack, valueTables } from '../support/test-values.ts';
 import { object, space } from '../worker/test-space.ts';
 
 // Server writes on Durable Object SQL: values read back as written, or the write throws, including text starting with U+FEFF.
-// Bound numbers are reals.
+// Bound values follow {@link bindings}.
 
 test('server writes on Durable Object SQL: values read back unchanged, or the write throws', async () => {
   await runInDurableObject(object(space()), async (_, state) => {
@@ -36,9 +37,9 @@ test('server writes on Durable Object SQL: values read back unchanged, or the wr
   });
 });
 
-test('Durable Object SQL binds every number as a real, which the cloud test double copies (test/sqlite-wasm.test.ts)', async () => {
+test('Durable Object SQL binds a number as a real, bytes as a blob, and other values as their text, which the cloud test double copies', async () => {
   await runInDurableObject(object(space()), async (_, state) => {
-    const bound = state.storage.sql.exec("SELECT typeof(?) AS type, ? || '' AS text", 5, 5).toArray();
-    expect(bound).toEqual([{ type: 'real', text: '5.0' }]);
+    const exec = (query: string, ...values: unknown[]) => state.storage.sql.exec(query, ...(values as SqlStorageValue[]));
+    expect(bindings.map(([value]) => bound(exec, value))).toEqual(bindings.map(([, read]) => read));
   });
 });
