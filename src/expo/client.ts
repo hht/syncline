@@ -67,7 +67,7 @@ const subscribe =
 
 /**
  * Starts a call and awaits its reply, unless `signal` has already aborted: then, as with `fetch`, the call never starts. Aborting later
- * rejects at once without waiting for the engine, which still completes the call.
+ * rejects at once without waiting for the engine, which still completes a call it received.
  */
 export function abortable(start: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(signal.reason);
@@ -293,14 +293,22 @@ export class Client {
       .then(() => this.call({ type: 'connect', channel: name, url, ...(allowCleartext && { allowCleartext: true }), ...delay }))
       .then(() => this.#send({ type: 'start', channel: name }));
     connected.catch((error: Error) => this.failed(name, error));
-    const after = <T>(call: Call) => connected.then(() => this.call<T>(call));
+    // A call aborted while the space still connects is not sent: aborting resync({ discardPending: true }) keeps the pending writes.
+    const after = <T>(call: Call, signal?: AbortSignal) =>
+      connected.then(() => {
+        signal?.throwIfAborted();
+        return this.call<T>(call);
+      });
     return {
       waitForReady: () => connected,
       status: () => space.status,
       onStatus: subscribe(space.listeners),
-      sync: (options) => abortable(() => after({ type: 'sync', channel: name }), options?.signal),
+      sync: (options) => abortable(() => after({ type: 'sync', channel: name }, options?.signal), options?.signal),
       resync: (options) =>
-        abortable(() => after({ type: 'resync', channel: name, discardPending: options?.discardPending ?? false }), options?.signal),
+        abortable(
+          () => after({ type: 'resync', channel: name, discardPending: options?.discardPending ?? false }, options?.signal),
+          options?.signal,
+        ),
       // No-op on closed database or engine crash; failure state is reflected in sync status.
       reconnect: () => void after({ type: 'reconnect', channel: name }).catch(() => undefined),
     };

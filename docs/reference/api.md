@@ -153,7 +153,7 @@ Syncs now. It resolves once the device has caught up and the cloud has confirmed
   await syncline.sync({ signal: controller.signal }).finally(() => clearTimeout(timer));
 ```
 
-- **`options.signal`** is an `AbortSignal`: aborting it rejects the call with `signal.reason`. A signal already aborted rejects without starting the call; aborting later only stops the wait.
+- **`options.signal`** is an `AbortSignal`: aborting it rejects the call with `signal.reason`. A signal aborted before the call starts, including while the database still connects, rejects without starting it. Aborting later only stops the wait: the call still runs, and until it ends, writes upload at once rather than after `uploadDelay`.
 - **It does not wait for the network.** Offline, it starts a connection attempt at once and rejects when that attempt fails.
 - **It rejects with the error the status shows** as `downloadError` or `uploadError`. Of these, only `PendingWritesError` and `AccountMismatchError` can be checked with `instanceof`.
 - **After an `AccountMismatchError` stopped sync**, later calls reject with `sync has not started`.

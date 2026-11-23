@@ -155,7 +155,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
   await syncline.sync({ signal: controller.signal }).finally(() => clearTimeout(timer));
 ```
 
-- **`options.signal`** 是一个 `AbortSignal`：中止它会让这次调用以 `signal.reason` 被拒绝。传入时已经中止的 signal 会直接拒绝，不发起这次调用；之后再中止只是不再等待。
+- **`options.signal`** 是一个 `AbortSignal`：中止它会让这次调用以 `signal.reason` 被拒绝。在调用发起前中止，包括数据库还在连接时，会直接拒绝，不发起这次调用。之后再中止只是不再等待：调用仍会执行，在它结束前，写入会立即上传，不等 `uploadDelay`。
 - **它不等网络。** 离线时，它立即发起一次连接尝试，尝试失败时被拒绝。
 - **它以状态中显示的错误被拒绝**，即 `downloadError` 或 `uploadError`。其中只有 `PendingWritesError` 和 `AccountMismatchError` 可以用 `instanceof` 判断。
 - **`AccountMismatchError` 让同步停止后**，之后的调用以 `sync has not started` 被拒绝。
