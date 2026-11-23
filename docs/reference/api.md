@@ -466,7 +466,7 @@ export const shared = {
 |---|---|
 | `schema` | The space's tables. |
 | `rules` | Bucket rules: rule name → table name → `{ where?, by? }`. See [Bucket rules](../guides/bucket-rules.md). |
-| `shards` | Number of broadcast shards, default 16. See [Shared spaces](limits.md#shared-spaces) before changing it. |
+| `shards` | Number of broadcast shards, default 16: a positive integer, or `forwardShared` and the space throw. See [Shared spaces](limits.md#shared-spaces) before changing it. |
 | `chunkRows` | Modified rows between the saved points new devices start from, default 1,000. |
 
 - **`where`** is a static SQL predicate that reads columns of that table only.

@@ -24,8 +24,15 @@ export const subHeader = 'Syncline-Sub';
 /** Returns the deterministic broadcast shard name: spaceName#shardIndex. */
 export const shardName = (space: string, index: number) => `${space}#${index}`;
 
-/** Returns a definition's broadcast shard count: the entry routes devices among these shards and the space fans out to all of them. */
-export const shardCount = ({ shards = defaultShards }: Pick<SharedDefinition, 'shards'>) => shards;
+/**
+ * Returns a definition's broadcast shard count: the entry routes devices among these shards and the space fans out to all of them.
+ * Throws unless it is a positive integer: the entry draws a shard below the count, while the space fans out to as many as an array of
+ * that length holds, so another count routes devices to a shard that receives no rounds, or fans out to none.
+ */
+export function shardCount({ shards = defaultShards }: Pick<SharedDefinition, 'shards'>) {
+  if (!(Number.isInteger(shards) && shards > 0)) throw new Error(`shards must be a positive integer: ${shards}`);
+  return shards;
+}
 
 /** Configuration for a shared space shared across entry Workers and {@link SynclineSharedSpace}. */
 export type SharedDefinition = {

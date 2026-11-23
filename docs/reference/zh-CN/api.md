@@ -468,7 +468,7 @@ export const shared = {
 |---|---|
 | `schema` | 空间的表。 |
 | `rules` | 桶规则：规则名 → 表名 → `{ where?, by? }`。见[桶规则](../../guides/zh-CN/bucket-rules.md)。 |
-| `shards` | 广播分片数，默认 16。修改前先读[共享空间](limits.md#共享空间)。 |
+| `shards` | 广播分片数，默认 16，必须是正整数，否则 `forwardShared` 和共享空间会抛错。修改前先读[共享空间](limits.md#共享空间)。 |
 | `chunkRows` | 新设备起步用的保存点之间被修改的行数，默认 1,000。 |
 
 - **`where`** 是一个静态 SQL 谓词，只读取该表的列。

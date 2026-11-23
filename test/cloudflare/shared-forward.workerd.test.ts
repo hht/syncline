@@ -4,6 +4,7 @@ import { afterAll, expect, test, vi } from 'vitest';
 import { subscriptionHash } from '../../src/cloud/buckets.ts';
 import { landedAt } from '../../src/cloud/position.ts';
 import { forwardShared } from '../../src/cloudflare/shared.ts';
+import { shardCount } from '../../src/cloudflare/shared-forward.ts';
 import { bearer, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion } from '../../src/protocol/version.ts';
@@ -137,6 +138,22 @@ test("routes each WebSocket to a random one of the definition's broadcast shards
     random.mockRestore();
   }
   expect(shards).toEqual(['cabinet#0', 'cabinet#15', 'cabinet#1']);
+});
+
+// The entry draws a shard below the count and the space fans out to as many: a count that is not a positive integer would route
+// devices to a shard that receives no rounds, or fan out to none.
+test('a shard count that is not a positive integer throws in shardCount, which the entry routes by and the space fans out by', async () => {
+  for (const shards of [0, -1, 1.5, Number.NaN]) {
+    const definition = { schema: { project }, rules: { public: { project: {} } }, shards };
+    expect(() => shardCount(definition)).toThrow(`shards must be a positive integer: ${shards}`);
+    const route = { entry: () => undefined, broadcast: { getByName: () => undefined }, space: 'cabinet', definition };
+    const request = new Request(pullURL(url, { cookie: null }), {
+      headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },
+    });
+    await expect(
+      forwardShared(request, route as never, async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER })),
+    ).rejects.toThrow('shards must be a positive integer');
+  }
 });
 
 test('a cached entrypoint called without props fails instead of serving a pull to an unknown subscription', async () => {
