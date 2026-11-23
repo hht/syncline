@@ -34,7 +34,7 @@
 
 1. 在设备上调用 `delete()`，删除本地数据库。
 2. 在你的 Worker 里，让 `verify` 拒绝这个用户的 token，再对这个用户的空间调用 `eraseSpace`。
-3. 自己从导出目的地和共享空间里删除这个用户的行。
+3. 自己从导出目的地和共享空间里删除这个用户的行。D1 的做法见[导出](../../guides/zh-CN/exports.md#重建或恢复之后)。
 
 见 [`eraseSpace`](api.md#erasespacenamespace-name)。
 

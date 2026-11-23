@@ -13,13 +13,15 @@
 为每张导出的表建一张 D1 表，再建位置表：
 
 ```sql
-CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (space, id));
+CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id));
 CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT);
 ```
 
 - `space` 存空间的名字。
 - 表的每个同步列保持原名。同步列不能叫 `space`：这会让导出失败。
 - 主键必须是 `space` 加上同步表的主键，且没有其他唯一索引。
+- 其他列都要允许 null：离开同步的列会被置为 null，而 SQLite 不能去掉列上的 `NOT NULL`。
+- 导出的表之间不要声明外键。D1 会强制外键，而导出按表名顺序写入，一行可能先于它引用的行到达。
 
 在空间的构造函数中创建它，写明每张表的目的地：
 
@@ -36,7 +38,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 - 每一块是一个 D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)，D1 把它作为一个事务执行。
 - 不在 `tables` 里的表不导出。从中移除或改映射到另一张 D1 表的表，其行留在原来那张 D1 表中。
 - 先给 D1 表加列，再给同步表加列。在那之前，导出失败并发出 `export.failed`，不断重试，什么都不写。
-- 离开同步的列在 D1 中被置为 null，所以之前先让它的 D1 列允许 null。离开同步的表会删除这个空间在其中的行。
+- 离开同步的列在 D1 中被置为 null。离开同步的表会删除这个空间在其中的行。
 - 保留 D1 表及其列，直到每个空间都导出过把它们移出同步的那次改动。清空 D1 已经没有的列会让导出失败，直到你把它加回来。
 - 修改 `tables` 后，每个空间在下次写入时从头导出。若要在对象下次启动时就导出，同时在 `exporters` 中给导出器改名。
 - 一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库。不支持第二个（导出其他表的，或另一个 Durable Object 类用了同一个空间名的）：它们会轮流接管位置，每次都从头导出，只有同时运行时才以 `export.failed` 失败。
@@ -64,7 +66,16 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 
 `restoreSpace` 之后，这发生在空间的下一次写入时。
 
-`eraseSpace` 之后，目的地保留这个空间的行，直到这个空间再次被写入。请自己删除它们。
+`eraseSpace` 之后，目的地保留这个空间的行，直到这个空间再次被写入。请自己删除它们。对 D1，在同一个 batch 里提高这个空间的 epoch，这样这个空间上一次导出仍在路上的块就什么都写不进去：
+
+```ts
+  await eraseSpace(env.USER_SPACE, space);
+  // One batch, one transaction: raising the epoch fences off a chunk the space's last export may still have on its way to D1.
+  await env.EXPORTS.batch([
+    env.EXPORTS.prepare('UPDATE syncline_export_position SET epoch = epoch + 1 WHERE space = ?').bind(space),
+    env.EXPORTS.prepare('DELETE FROM exported_note WHERE space = ?').bind(space),
+  ]);
+```
 
 ## 自己写导出器
 

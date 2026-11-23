@@ -32,7 +32,7 @@ Opening the database for the next `userID` then clears this user's private data 
 
 1. On the device, call `delete()` to remove the local database.
 2. In your Worker, make `verify` refuse the user's tokens, then call `eraseSpace` for the user's space.
-3. Delete the user's rows from your exporter destinations and shared spaces yourself.
+3. Delete the user's rows from your exporter destinations and shared spaces yourself. For D1, see [Exports](../guides/exports.md#after-a-rebuild-or-restore).
 
 See [`eraseSpace`](api.md#erasespacenamespace-name).
 

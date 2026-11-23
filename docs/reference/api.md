@@ -426,7 +426,7 @@ Deletes everything the private space `name` stores in the cloud: its rows (inclu
 
 - **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows.
 - **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
-- **Exporter destinations keep their rows** until the space is written again. Delete this space's rows there yourself.
+- **Exporter destinations keep their rows** until the space is written again. Delete this space's rows there yourself, for D1 [fencing off late chunks](../guides/exports.md#after-a-rebuild-or-restore).
 - **`restoreSpace` can bring it back for 30 days.** After that, the data is gone.
 - **It rejects when the space may not be erased**, such as after a lost connection, or when a restore staged by a `restoreSpace` call at the same time applied instead. Call it again until it resolves.
 

@@ -11,13 +11,15 @@ An exporter copies a private space's rows somewhere else: a database for cross-u
 Create a D1 table per exported table, plus the position table:
 
 ```sql
-CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (space, id));
+CREATE TABLE exported_note (space TEXT NOT NULL, id TEXT NOT NULL, body TEXT, PRIMARY KEY (space, id));
 CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT);
 ```
 
 - `space` holds the space's name.
 - Every synced column of the table keeps its name. A synced column cannot be named `space`: it fails the export.
 - The primary key must be `space` followed by the synced primary key, with no other unique index.
+- Leave the other columns nullable: a column leaving sync is set to null, and SQLite cannot drop `NOT NULL` from a column.
+- Declare no foreign keys between exported tables. D1 enforces them, and an export writes tables in name order, so a row may arrive before the row it references.
 
 Create it in the space's constructor, naming each table's destination:
 
@@ -34,7 +36,7 @@ Then pass it in `exporters`, beside the example's exporter of [requests from dev
 - Each chunk is one D1 [batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch), which D1 runs as one transaction.
 - Tables missing from `tables` are not exported. A table removed from it, or moved to another D1 table, keeps its rows in the D1 table it left.
 - Add a column to the D1 table before adding it to the synced table. Until then, exports fail with `export.failed` and retry, writing nothing.
-- A column that leaves sync is set to null in D1, so let its D1 column hold null before. A table that leaves sync loses this space's rows.
+- A column that leaves sync is set to null in D1. A table that leaves sync loses this space's rows.
 - Keep a D1 table and its columns until every space has exported past the change that took them out of sync. Clearing a column D1 no longer has fails the export until you add it back.
 - Changing `tables` exports each space from scratch at its next write. To export each space when its object next starts instead, also rename the exporter in `exporters`.
 - Export a space into a D1 database with one `d1Exporter`. A second one, of other tables or from another Durable Object class reusing the space's name, is not supported: they take the position over in turn and export from scratch each time, failing with `export.failed` only when they run at once.
@@ -62,7 +64,16 @@ Delete every row you exported for this space, then write the snapshot. `d1Export
 
 After `restoreSpace`, this happens on the space's next write.
 
-After `eraseSpace`, your destination keeps the space's rows until the space is written again. Delete them yourself.
+After `eraseSpace`, your destination keeps the space's rows until the space is written again. Delete them yourself. For D1, raise the space's epoch in the same batch, so a chunk the space's last export still has on its way writes nothing:
+
+```ts
+  await eraseSpace(env.USER_SPACE, space);
+  // One batch, one transaction: raising the epoch fences off a chunk the space's last export may still have on its way to D1.
+  await env.EXPORTS.batch([
+    env.EXPORTS.prepare('UPDATE syncline_export_position SET epoch = epoch + 1 WHERE space = ?').bind(space),
+    env.EXPORTS.prepare('DELETE FROM exported_note WHERE space = ?').bind(space),
+  ]);
+```
 
 ## Writing your own exporter
 

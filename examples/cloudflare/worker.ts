@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Exporter, Transaction } from 'syncline/cloudflare';
 import {
   d1Exporter,
+  eraseSpace,
   forward,
   forwardShared,
   SynclineBroadcast,
@@ -183,6 +184,16 @@ export class SharedEntry extends SynclineSharedEntry<Env> {
   protected shared() {
     return this.env.SHARED_SPACE;
   }
+}
+
+/** Erases a user's private space and the rows it exported to D1, once `verify` refuses the user's tokens. */
+export async function eraseAccount(env: Env, space: string) {
+  await eraseSpace(env.USER_SPACE, space);
+  // One batch, one transaction: raising the epoch fences off a chunk the space's last export may still have on its way to D1.
+  await env.EXPORTS.batch([
+    env.EXPORTS.prepare('UPDATE syncline_export_position SET epoch = epoch + 1 WHERE space = ?').bind(space),
+    env.EXPORTS.prepare('DELETE FROM exported_note WHERE space = ?').bind(space),
+  ]);
 }
 
 /** Routes private space sync to `/sync` and the shared space to `/shared`. */
