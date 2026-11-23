@@ -170,6 +170,8 @@ const outside = [
   'such as `text({ length: 40 })`',
   'A site keeps at most 5 databases',
   "While an app's backup data is over 25 MB",
+  // What the largest download chunk comes to.
+  'keeps receiving its chunk, up to about 15 MB, then drops it.',
 ];
 
 test.each(stated)('limits.md or edge-cases.md states: %s', (sentence) => {

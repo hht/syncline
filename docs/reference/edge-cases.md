@@ -111,6 +111,10 @@ Rolling back both the cloud and the app after devices synced a release that adde
 
 A silent disconnect while pings pause for a large upload goes unnoticed until the pause ends: up to about 2.3 hours for one 8 MiB write.
 
+### A cancelled download on iOS and Android still finishes in the background
+
+On iOS and Android, each download cancelled, as by `resync()`, `reconnect()`, or `close()`, keeps receiving its chunk, up to about 15 MB, then drops it. Several cancelled in quick succession all keep receiving at once.
+
 ### A write that cannot finish uploading holds back the writes after it
 
 A write uploads in one piece: a disconnect during its upload starts it over on the next connection. On a link that drops before a write finishes uploading, that write and the writes after it never upload. Keep large content in object storage such as R2 and sync a reference to it.
