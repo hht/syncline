@@ -333,8 +333,8 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 | 选项 | 类型 | 说明 |
 |---|---|---|
-| `writeQuota` | `{ rate, burst }` | 上传的行改动的速率限制：每秒补充 `rate` 行，最多 `burst` 行。不传时不限。见[上传配额](limits.md#上传配额)。 |
-| `dailyWrites` | `number` | 每个 UTC 日上传产生的计费行写入上限。第二天恢复上传。不传时不限。见[上传配额](limits.md#上传配额)。 |
+| `writeQuota` | `{ rate, burst }` | 上传的行改动的速率限制：每秒补充 `rate` 行，最多 `burst` 行，两者都必须是有限正数，其他值会让对象启动时抛错。不传时不限。见[上传配额](limits.md#上传配额)。 |
+| `dailyWrites` | `number` | 每个 UTC 日上传产生的计费行写入上限，必须是有限正数，其他值会让对象启动时抛错。第二天恢复上传。不传时不限。见[上传配额](limits.md#上传配额)。 |
 | `connections` | `number` | 最大并发连接数，正整数，默认 32；其他值会让对象启动时抛错。用户设备多时调大。见[连接数](limits.md#连接数)。 |
 | `exporters` | `{ name: Exporter }` | 把空间复制到另一个数据库的导出器，比如 [`d1Exporter`](#d1exporterdb-id--tables-)。见[导出](../../guides/zh-CN/exports.md)。 |
 | `exportDelay` | `number` | 一次写入到它被导出之间的毫秒数，默认 60,000。导出失败后至少 1 秒再重试，间隔逐次翻倍，最长 1 小时。必须是不小于 0 的有限数，否则对象启动时抛错。 |

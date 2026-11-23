@@ -331,8 +331,8 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 
 | Option | Type | Description |
 |---|---|---|
-| `writeQuota` | `{ rate, burst }` | Rate limit on uploaded row changes: refills `rate` rows per second, up to `burst` rows. No limit when left out. See [Upload quotas](limits.md#upload-quotas). |
-| `dailyWrites` | `number` | Cap on the billed row writes of uploads per UTC day. Uploads resume the next day. No cap when left out. See [Upload quotas](limits.md#upload-quotas). |
+| `writeQuota` | `{ rate, burst }` | Rate limit on uploaded row changes: refills `rate` rows per second, up to `burst` rows, both positive finite numbers; another value throws when the object starts. No limit when left out. See [Upload quotas](limits.md#upload-quotas). |
+| `dailyWrites` | `number` | Cap on the billed row writes of uploads per UTC day, a positive finite number; another value throws when the object starts. Uploads resume the next day. No cap when left out. See [Upload quotas](limits.md#upload-quotas). |
 | `connections` | `number` | Most concurrent connections, a positive integer, default 32; another value throws when the object starts. Raise it for users with many devices. See [Connections](limits.md#connections). |
 | `exporters` | `{ name: Exporter }` | Exporters copying the space into another database, such as [`d1Exporter`](#d1exporterdb-id--tables-). See [Exports](../guides/exports.md). |
 | `exportDelay` | `number` | Milliseconds between a write and its export, default 60,000. A failed export retries after at least 1 second, doubling up to 1 hour. A finite number of at least 0, or the object throws when it starts. |

@@ -226,6 +226,18 @@ test('write quota: batch exceeding available tokens (burst at most, however long
   }
 });
 
+test('a write quota or daily cap that is not a positive finite number throws on construction: NaN would refuse every upload or lift the cap', () => {
+  const space = new Space(cloudStorage(createNote), [note]);
+  const build = (options: object) => () =>
+    new Server({ acceptWebSocket: () => undefined, getWebSockets: () => [] }, space, undefined, undefined, options);
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(build({ quota: { rate: bad, burst: 2 } })).toThrow('writeQuota.rate must be a positive finite number');
+    expect(build({ quota: { rate: 1, burst: bad } })).toThrow('writeQuota.burst must be a positive finite number');
+    expect(build({ dailyWrites: bad })).toThrow('dailyWrites must be a positive finite number');
+  }
+  expect(build({ quota: { rate: 0.5, burst: 2 }, dailyWrites: 6 })).not.toThrow();
+});
+
 test('a pushed write bills 2 rows besides the rows it changes, as limits.md tells integrators: grouping rows in one write, or writes in one push, saves them', () => {
   const space = new Space(cloudStorage(createNote), [note]);
   const rows = (ids: string[]) => ids.map((id) => ({ op: 'put' as const, table: 'note', row: { id } }));

@@ -111,6 +111,17 @@ export class Server<S extends Socket> {
   ) {
     // A fraction or NaN would close no connection past the limit.
     if (!(Number.isSafeInteger(connections) && connections > 0)) throw new Error(`connections must be a positive integer: ${connections}`);
+    // NaN, as from an unset environment variable, would lift the daily cap, or refuse every upload in the write quota. A rate of 0
+    // never refills, a burst of 0 passes batches of any size, and an infinite rate turns the tokens to NaN when two uploads arrive in
+    // the same millisecond.
+    const positive = (name: string, value: number) => {
+      if (!(Number.isFinite(value) && value > 0)) throw new Error(`${name} must be a positive finite number: ${value}`);
+    };
+    if (quota) {
+      positive('writeQuota.rate', quota.rate);
+      positive('writeQuota.burst', quota.burst);
+    }
+    if (dailyWrites !== undefined) positive('dailyWrites', dailyWrites);
     this.#sockets = sockets;
     this.#space = space;
     this.#limit = limit;
