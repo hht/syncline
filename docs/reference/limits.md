@@ -46,7 +46,7 @@ A primary key that is too long fails the write with `ValidationError`.
 ### Indexes and defaults
 
 - Unique, partial, and expression indexes are not supported.
-- Default values must be constants.
+- Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created.
 
 Breaking a rule throws when the app opens the database.
 

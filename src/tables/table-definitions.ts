@@ -33,11 +33,21 @@ export function defaultOf(column: SQLiteColumn) {
   if (!column.hasDefault || column.default === undefined) return undefined;
   if (is(column.default, SQL))
     throw new Error(`Default value for column ${column.name} is a SQL expression, which is not supported; use a static literal value`);
-  const value = column.mapToDriverValue(column.default);
+  const value: unknown = column.mapToDriverValue(column.default);
   if (value === null) return 'NULL';
-  if (typeof value === 'number' || typeof value === 'bigint') return String(value);
+  if (typeof value === 'bigint') return String(value);
+  // NaN and the infinities would print as words, which SQLite reads as a string or cannot parse.
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`Default value for column ${column.name} must be a finite number: ${value}`);
+    return String(value);
+  }
   if (typeof value === 'boolean') return value ? '1' : '0';
-  return literal(String(value));
+  if (value instanceof Uint8Array) return `X'${Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('')}'`;
+  const text = String(value);
+  // A NUL ends the statement's text, and a lone surrogate cannot be stored and read back.
+  if (text.includes('\0') || !text.isWellFormed())
+    throw new Error(`Default value for column ${column.name} must be text without a NUL or a lone surrogate`);
+  return literal(text);
 }
 
 // Synced columns mapping table names to column names.
