@@ -165,7 +165,7 @@ Downloads the synced tables again from scratch and replaces the local copies. Us
 
 - **`options.signal`** works as in `sync`.
 - **Pending writes are kept** and upload as usual after the download.
-- **`options.discardPending: true` drops them too.** Use it when the cloud keeps rejecting uploads with [1007](errors.md#uploaderror-shows-code-1007).
+- **`options.discardPending: true` drops them too.** Use it when the cloud keeps rejecting uploads with [1007](errors.md#uploaderror-shows-code-1007). A write still open when you call it is dropped once it commits.
 - **A dropped write may already be in the cloud.** If the cloud ran it and the device never heard, the download brings its changes back.
 - **Dropping can fail.** If a pending write cannot be undone, the synced tables are [cleared instead](edge-cases.md#dropping-pending-writes-can-clear-the-synced-tables).
 

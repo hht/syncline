@@ -68,6 +68,22 @@ test.for([
   },
 );
 
+test('resync({ discardPending: true }) also drops a write still open when it is called, once that write commits', async () => {
+  const { device, connection, run, notes, cloud } = setup();
+  connection.start();
+  await run();
+  const { promise: gate, resolve } = Promise.withResolvers<void>();
+  const open = write(device, (tx) => gate.then(() => tx.insert(note).values({ id: 'n9' })));
+  const resynced = connection.resync({ discardPending: true });
+  resolve();
+  await open;
+  await run();
+  await resynced;
+  expect(notes()).toEqual(ids.map((id) => ({ id })));
+  expect(cloud.sql.exec('SELECT id FROM note WHERE id = ?', 'n9').toArray()).toEqual([]);
+  connection.stop();
+});
+
 /** A connected device whose connection then breaks, holding the write of n9 pending. */
 async function pendingN9() {
   const connected = setup();
