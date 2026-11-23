@@ -15,6 +15,13 @@ import { valueBytes } from '../sqlite/storage.ts';
 export const sharedWriteRows = 10_000;
 
 /**
+ * How long a running entry stays leased: an alarm invocation cannot run longer (15-minute wall-time limit), so a leased entry is
+ * never run twice at once, and an entry orphaned by a reset runs again at most this long after its run started.
+ * @see https://developers.cloudflare.com/durable-objects/platform/limits/
+ */
+export const lease = 15 * 60_000;
+
+/**
  * Maximum UTF-8 byte length of a raw push payload accepted by the cloud before JSON parsing.
  * Rejects oversized payloads upfront to prevent isolate resets from exceeding Durable Object CPU limits during JSON parsing.
  * @see probes/cloudflare/push-size.ts

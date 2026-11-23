@@ -1,7 +1,8 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { expect, test } from 'vitest';
-import { lease, Schedule } from '../../src/cloudflare/schedule.ts';
+import { lease } from '../../src/cloud/limits.ts';
+import { Schedule } from '../../src/cloudflare/schedule.ts';
 import { fannedOut } from '../worker/test-shared.ts';
 import { alarmAfter, object, online, space, stamp } from '../worker/test-space.ts';
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { lease, Schedule } from '../../src/cloudflare/schedule.ts';
+import { lease } from '../../src/cloud/limits.ts';
+import { Schedule } from '../../src/cloudflare/schedule.ts';
 import { random, stepped } from '../support/test-random.ts';
 import { ScheduleModel, type When } from '../support/test-schedule.ts';
 import { flush, scheduleTable } from '../worker/test-schedule-table.ts';

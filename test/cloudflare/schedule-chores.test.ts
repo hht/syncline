@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
-import { lease, reserved, Schedule } from '../../src/cloudflare/schedule.ts';
+import { lease } from '../../src/cloud/limits.ts';
+import { reserved, Schedule } from '../../src/cloudflare/schedule.ts';
 import { Upkeep } from '../../src/cloudflare/upkeep.ts';
 import { flush, scheduleTable } from '../worker/test-schedule-table.ts';
 

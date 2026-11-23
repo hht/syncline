@@ -1,3 +1,4 @@
+import { lease } from '../cloud/limits.ts';
 import { report } from '../listeners.ts';
 
 /**
@@ -179,13 +180,6 @@ export class Schedule {
     } else if (current !== at) await this.#storage.setAlarm(at);
   }
 }
-
-/**
- * How long a running entry stays leased: an alarm invocation cannot run longer (15-minute wall-time limit), so a leased entry is
- * never run twice at once, and an entry orphaned by a reset runs again at most this long after its run started.
- * @see https://developers.cloudflare.com/durable-objects/platform/limits/
- */
-export const lease = 15 * 60_000;
 
 /** Failure count marking a leased entry (a running entry, or one orphaned by a reset mid-run). */
 const leased = -1;
