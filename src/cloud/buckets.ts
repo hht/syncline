@@ -170,12 +170,13 @@ export class Buckets {
    */
   now(query: Query, rows: [string, Record<string, unknown>][]) {
     const found = new Map<string, string[]>();
-    const byTable = new Map<string, Record<string, unknown>[]>();
-    for (const [table, key] of rows) byTable.set(table, [...(byTable.get(table) ?? []), key]);
-    for (const [table, keys] of byTable) {
+    for (const [table, entries] of Map.groupBy(rows, ([table]) => table)) {
       // Always found: rows come from a write to declared tables, or from a round, which stops at the commit recording a table's departure
       const columns = this.#keys.get(table) ?? [];
-      for (const [condition, values] of among(columns, keys))
+      for (const [condition, values] of among(
+        columns,
+        entries.map(([, key]) => key),
+      ))
         for (const row of query(
           `SELECT ${quoteAll(columns)}, ${this.membership(table)} AS buckets FROM ${quote(table)} WHERE ${condition}`,
           values,
