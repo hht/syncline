@@ -14,13 +14,9 @@ Rare situations. Each takes an unusual release sequence, a mistake, a platform f
 
 A table or column named like a property every JavaScript object has, such as `constructor` or `toString`, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
-### BigInt values throw the engine's own error
+### BigInt values throw the engine's own error outside server writes
 
-BigInt values are refused. A query or write given one throws `DrizzleQueryError`, not `ValidationError`. Its `cause` is the engine's own error in the cloud, and the error for an unsupported parameter on the device.
-
-### An integer too large for SQLite can fail a server write with the engine's own error
-
-A server write refuses an integer outside the range under [Values](limits.md#values) with `ValidationError`. In a STRICT table, one too large for SQLite to store as an integer fails first instead, throwing `DrizzleQueryError` with an error of the engine's own as its `cause`. Syncline creates every table STRICT unless a column has a type STRICT tables do not take, such as a cloud-only `numeric()` column.
+BigInt values are refused. A server write given one for a synced column throws `ValidationError`, as for any value of another type than its column. A query or a local write given one throws `DrizzleQueryError` instead. Its `cause` is the engine's own error in the cloud, and the error for an unsupported parameter on the device.
 
 ### Negative zero is stored as zero
 

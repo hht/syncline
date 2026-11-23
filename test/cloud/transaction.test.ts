@@ -1,4 +1,5 @@
-import { integer, numeric, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import { blob, customType, getTableConfig, integer, numeric, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
@@ -10,18 +11,16 @@ import { ValidationError } from '../../src/tables/validation.ts';
 import { cabinet, contents, doc, landedRequest, project, pullAll, rules, schema, viewer } from '../support/test-cabinet.ts';
 import { cloudStorage } from '../support/test-storage.ts';
 
-// Server writes report stored primary key values (matching pushed writes from devices): caller values are mapped to column types (e.g. string "5" to integer 5),
-// so each touched row has a single representation in the commit log, preventing duplicate emission in pulls or mismatched prior bucket lookups.
+// Server writes report stored primary key values (matching pushed writes from devices), so each touched row has a single representation
+// in the commit log, preventing duplicate emission in pulls or mismatched prior bucket lookups.
 
 const item = sqliteTable('item', { id: integer().primaryKey(), name: text() });
 
-test('server write passes string to integer primary key: records stored number in commits, update matches by number, and poke emits single row', () => {
+test('server write giving a primary key of another type than its column throws and records nothing', () => {
   const space = new Space(cloudStorage('CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)'), [item]);
   const base = space.head();
-  space.mutate((tx) => tx.insert(item, { id: '5' as never, name: 'stamp' }));
-  space.mutate((tx) => tx.update(item, { id: 5, name: 'doorbell' }));
-  const { patch } = pushedSince(space, base);
-  expect(patch).toEqual([{ op: 'put', table: 'item', key: { id: 5 }, row: { id: 5, name: 'doorbell' } }]);
+  expect(() => space.mutate((tx) => tx.insert(item, { id: '5' as never, name: 'stamp' }))).toThrow('id: must be a number');
+  expect(space.head()).toEqual(base);
 });
 
 test('server write reuses the same object across deletions: queued deletions snapshot keys at call time and delete all rows', () => {
@@ -158,7 +157,7 @@ test('a server write storing NULL in a column declared not null, in a table crea
   expect(storage.sql.exec('SELECT id FROM memo').toArray()).toEqual([]);
 });
 
-test('a server write of an integer beyond the safe range throws ValidationError, except one too large for SQLite in a STRICT table, which the engine refuses first', () => {
+test('a server write of a number an integer column cannot hold exactly throws ValidationError, whether or not the table is STRICT', () => {
   const counter = sqliteTable('counter', { id: text().primaryKey(), n: integer() });
   // A cloud-only column of a type STRICT tables do not take makes the table Syncline creates not STRICT.
   const loose = sqliteTable('counter', { id: text().primaryKey(), n: integer(), amount: numeric() });
@@ -168,14 +167,64 @@ test('a server write of an integer beyond the safe range throws ValidationError,
     new Space(storage, [counter]).mutate((tx) => tx.insert(counter, { id: 'c1', n }));
   };
   const invalid = new ValidationError('counter', [{ path: ['n'], message: 'must be an integer' }]);
-  expect(write(counter, 2 ** 53 + 2)).toThrow(invalid);
-  expect(write(loose, 1e20)).toThrow(invalid);
-  expect(write(counter, 1e20)).toThrow(
-    expect.objectContaining({
-      cause: expect.objectContaining({ message: expect.stringContaining('cannot store REAL value in INTEGER column') }),
-    }),
-  );
+  for (const n of [2 ** 53, 2 ** 53 + 2, 1e20, 1.5, -0.5, Number.POSITIVE_INFINITY])
+    for (const table of [counter, loose]) expect(write(table, n)).toThrow(invalid);
 });
+
+// A custom type may bind an SQL expression, which server writes do not inspect.
+const lowered = customType<{ data: string }>({ dataType: () => 'text', toDriver: (value) => sql`lower(${value})` });
+const shape = sqliteTable('shape', {
+  id: text().primaryKey(),
+  done: integer({ mode: 'boolean' }),
+  at: integer({ mode: 'timestamp' }),
+  data: text({ mode: 'json' }),
+  label: text(),
+  count: integer(),
+  ratio: real(),
+  name: lowered(),
+});
+// Cloud-only: columns of types synced tables refuse take any value; a real column still takes only finite numbers.
+const ledger = sqliteTable('ledger', { id: text().primaryKey(), amount: numeric(), bytes: blob(), ratio: real() });
+const cyclic: Record<string, unknown> = {};
+cyclic.self = cyclic;
+
+test.for([
+  [shape, 'done', true, undefined],
+  [shape, 'done', 'false', 'must be a boolean'],
+  [shape, 'done', 1, 'must be a boolean'],
+  [shape, 'at', new Date(0), undefined],
+  [shape, 'at', 5, 'must be a Date'],
+  [shape, 'at', new Date(Number.NaN), 'number is NaN, which SQLite stores as NULL'],
+  [shape, 'data', { a: 1 }, undefined],
+  [shape, 'data', 1n, 'must be a value JSON can encode'],
+  [shape, 'data', () => 1, 'must be a value JSON can encode'],
+  [shape, 'data', cyclic, 'must be a value JSON can encode'],
+  [shape, 'label', 'x', undefined],
+  [shape, 'label', 5, 'must be text'],
+  [shape, 'label', true, 'must be text'],
+  [shape, 'label', 1n, 'must be text'],
+  [shape, 'label', '\uD800', 'text contains a lone surrogate'],
+  [shape, 'count', -0, undefined],
+  [shape, 'count', '5', 'must be a number'],
+  [shape, 'count', 1.5, 'must be an integer'],
+  [shape, 'count', 2 ** 53, 'must be an integer'],
+  [shape, 'ratio', -0, undefined],
+  [shape, 'ratio', '1.5', 'must be a number'],
+  [shape, 'ratio', Number.POSITIVE_INFINITY, 'must be a finite number'],
+  [shape, 'name', 'ABC', undefined],
+  [ledger, 'amount', '1.50', undefined],
+  [ledger, 'bytes', Uint8Array.of(1), undefined],
+  [ledger, 'ratio', Number.NEGATIVE_INFINITY, 'must be a finite number'],
+] as const)(
+  'a server write giving %s.%s the value %s refuses it when it would not read back as written: %s',
+  ([table, field, value, message]) => {
+    const storage = cloudStorage();
+    defineTables(storage, [shape, ledger], [shape]);
+    const writing = () => new Space(storage, [shape]).mutate((tx) => tx.insert(table as typeof shape, { id: 'r1', [field]: value }));
+    if (message === undefined) expect(writing).not.toThrow();
+    else expect(writing).toThrow(new ValidationError(getTableConfig(table).name, [{ path: [field], message }]));
+  },
+);
 
 test('a server write whose primary key serializes over keyBytes throws ValidationError naming its size, as the device does, and stores nothing', () => {
   const storage = cloudStorage('CREATE TABLE note (id TEXT PRIMARY KEY, body TEXT)');

@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test, vi } from 'vitest';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
 import { Server } from '../../src/cloud/server.ts';
@@ -183,22 +183,6 @@ test('storage failure reading head version: closes pusher with 1011 and emits pu
   expect(() => server.receive(phone, JSON.stringify([put('c1', 1)]))).toThrow('disk I/O error');
   expect(phone.closed).toEqual([1011]);
   expect(events).toContainEqual({ type: 'push.failed', reason: 'SQLITE_IOERR: disk I/O error' });
-});
-
-test('pushed primary key differs in formatting from stored value (integer primary key as string "1"): stores canonically, combines 1 and "1" in single write, emits stored key', () => {
-  const item = sqliteTable('item', { id: integer().primaryKey(), n: integer() });
-  const space = new Space(cloudStorage('CREATE TABLE item (id INTEGER PRIMARY KEY, n INTEGER)'), [item]);
-  const poke = space.push([
-    {
-      client: 'c1',
-      id: 1,
-      changes: [
-        { op: 'put', table: 'item', row: { id: 1, n: 1 } },
-        { op: 'put', table: 'item', row: { id: '1', n: 2 } },
-      ],
-    },
-  ]);
-  expect(poke?.patch).toEqual([{ op: 'put', table: 'item', key: { id: 1 }, row: { id: 1, n: 2 } }]);
 });
 
 test('write quota: batch exceeding available tokens (burst at most, however long the space was idle) closes connection with 1013 without executing (client retries with backoff), succeeds after refill; batch exceeding burst succeeds once full', () => {

@@ -91,7 +91,7 @@ Store the rows and `next` together, and only while the stored position still equ
 
 | `op` | Meaning |
 |---|---|
-| `put` | The whole current row, every synced column |
+| `put` | The whole current row, every synced column, as stored: keyed by column name, with booleans as 0 or 1, timestamps as numbers, and JSON as text |
 | `del` | The row with this key is gone |
 | `clear` | Drop all rows exported for this space; a full snapshot follows |
 | `drop` | Without `columns`: drop this space's rows of the table; the table left sync, or its rows follow again. With `columns`: those columns left sync |

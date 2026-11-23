@@ -93,7 +93,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 
 | `op` | 含义 |
 |---|---|
-| `put` | 当前整行，包含所有同步列 |
+| `put` | 当前整行，包含所有同步列，按存储的样子给出：以列名为键，布尔值为 0 或 1，时间戳为数字，JSON 为文本 |
 | `del` | 这个主键的行已不存在 |
 | `clear` | 删除为这个空间导出的所有行；随后是一份完整快照 |
 | `drop` | 不带 `columns`：删除这个空间在这张表的行；这张表离开了同步，或者它的行随后重新发来。带 `columns`：这些列离开了同步 |

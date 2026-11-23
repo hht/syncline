@@ -57,9 +57,10 @@ Breaking a rule throws when the app opens the database.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
 - Timestamp columns hold only times a `Date` can hold.
+- A server write takes each value as its column declares it: text, a number, a boolean, or a `Date`, and any value JSON can encode for a JSON column. A value of another type, such as text for a number column or a number for a boolean column, is refused. To store a time as a number, declare a plain `integer()` column.
 - On the device, a value given to raw SQL must be a number, text, a boolean, null, or a `Uint8Array`. Others throw, such as a `bigint`, an array, or a `Date`. Values written to columns are converted by their column first.
 
-A local write breaking a rule throws and rolls back. A server write breaking a text or number rule throws `ValidationError`, except that text and NaN given as SQL expressions or filled in by `$defaultFn` are not checked, and that [an integer too large for SQLite](edge-cases.md#an-integer-too-large-for-sqlite-can-fail-a-server-write-with-the-engines-own-error) can fail with the engine's own error, as the `cause` of `DrizzleQueryError`.
+A local write breaking a rule throws and rolls back. A server write breaking a rule other than the row size throws `ValidationError`, except that the type, lone surrogates, and NaN of values given as SQL expressions or filled in by `$defaultFn` are not checked.
 
 ## Writes
 

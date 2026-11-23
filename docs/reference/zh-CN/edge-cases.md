@@ -16,13 +16,9 @@
 
 表或列的名字和每个 JavaScript 对象都有的属性同名时（例如 `constructor` 或 `toString`），应用打开数据库时会抛错。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 
-### BigInt 值抛出的是引擎自己的错误
+### 服务端写入以外，BigInt 值抛出的是引擎自己的错误
 
-BigInt 值会被拒绝。查询或写入传入 BigInt 时，抛出的是 `DrizzleQueryError`，而不是 `ValidationError`。它的 `cause` 在云端是引擎自己的错误，在设备上是不支持的参数对应的错误。
-
-### SQLite 存不下的整数可能让服务端写入抛出引擎自己的错误
-
-服务端写入超出[值](limits.md#值)一节所说范围的整数时抛出 `ValidationError`。但在 STRICT 表中，大到 SQLite 无法存成整数的值会先失败，改为抛出 `DrizzleQueryError`，引擎自己的错误在它的 `cause` 里。除非某一列的类型 STRICT 表不接受（比如只在云端的 `numeric()` 列），Syncline 建的表都是 STRICT 表。
+BigInt 值会被拒绝。服务端写入给同步列传入 BigInt 时抛出 `ValidationError`，与其他类型不符的值一样。查询或本地写入传入 BigInt 时，抛出的则是 `DrizzleQueryError`。它的 `cause` 在云端是引擎自己的错误，在设备上是不支持的参数对应的错误。
 
 ### 负零存成零
 

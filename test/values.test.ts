@@ -1,9 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import type { Space } from '../src/cloud/space.ts';
 import type { Device } from './support/test-device.ts';
-import { closeInstalled, failure, holds, installed, mutate, rows, synced, upload } from './support/test-roundtrip.ts';
+import { closeInstalled, failure, holds, installed, mutate, rows, synced, syncedPair, upload } from './support/test-roundtrip.ts';
 import { write } from './support/test-schema.ts';
 import { cloudStorage } from './support/test-storage.ts';
 import { type ItemWrite, item, itemChange, itemRow, problems, readBack, reading, updated } from './support/test-values.ts';
@@ -46,11 +46,7 @@ test('device writes: values read back unchanged on the writer, the cloud, anothe
   await fc.assert(
     fc
       .asyncProperty(itemRow, fc.option(itemChange, { nil: undefined }), async (row, change) => {
-        const { cloud, space, devices } = await synced(2);
-        const [phone, tablet] = devices;
-        if (!phone || !tablet) throw new Error('two devices');
-        const online = [phone.device, tablet.device];
-        const copies = [phone.storage, tablet.storage, cloud];
+        const { space, phone, tablet, online, copies } = await syncedPair();
 
         const error = await failure(() => write(phone.device, (tx) => tx.insert(item).values(asInsert(row))));
         judged(error, row);
@@ -136,7 +132,8 @@ test('timestamp columns refuse numbers past the range of a Date: a device write 
     expect(
       await failure(() => phone.device.write(async (execute) => execute(`INSERT INTO item (id, ${column}) VALUES ('far', ?)`, [value]))),
     ).toMatch('must be within the range of a Date');
-    expect(await failure(() => space.mutate((tx) => tx.insert(item, asInsert({ id: 'far', [column]: value }))))).toMatch(
+    // A server write takes a Date, which cannot be past the range, so only SQL can give it such a number.
+    expect(await failure(() => space.mutate((tx) => tx.insert(item, asInsert({ id: 'far', [column]: sql`${value}` }))))).toMatch(
       'must be within the range of a Date',
     );
   }

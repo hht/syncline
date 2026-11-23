@@ -46,6 +46,14 @@ export async function synced(count: number) {
   return { cloud, space, devices };
 }
 
+/** Cloud space over the value tables with two installed devices, which online lists; copies are the devices' storage and the cloud's. */
+export async function syncedPair() {
+  const { cloud, space, devices } = await synced(2);
+  const [phone, tablet] = devices;
+  if (!phone || !tablet) throw new Error('two devices');
+  return { cloud, space, phone, tablet, online: [phone.device, tablet.device], copies: [phone.storage, tablet.storage, cloud] };
+}
+
 type Wire = { server: Server<RecordingSocket>; ends: Map<Device, RecordingSocket> };
 const wires = new WeakMap<Space, Wire>();
 
@@ -90,11 +98,15 @@ async function deliver(space: Space, online: Device[]) {
 /** Pushes pending writes over the device's WebSocket as the cloud receives them, then delivers what the server sends to online devices. */
 export async function upload(space: Space, from: Device, online: Device[]) {
   const pending = from.private.pending();
-  if (pending.length === 0) return;
+  if (pending.length > 0) await push(space, from, JSON.stringify(pending), online);
+}
+
+/** Sends push text over the device's WebSocket, as a faulty client may write it, then delivers what the server sends to online devices. */
+export async function push(space: Space, from: Device, text: string, online: Device[]) {
   await deliver(space, [from, ...online]);
   const end = wire(space).ends.get(from);
   if (!end) throw new Error('the pushing device is connected');
-  wire(space).server.receive(end, JSON.stringify(pending));
+  wire(space).server.receive(end, text);
   await deliver(space, [from, ...online]);
 }
 

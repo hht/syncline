@@ -380,7 +380,7 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 `resubmit(client, id, changes?)` runs a held write again. Pass `changes` to replace the original ones, or `[]` to discard the write. It throws when:
 
 - the write is no longer held;
-- the changes, given or original, cannot be read, such as text with lone surrogates;
+- the changes, given or original, cannot be read, such as text with lone surrogates or a value of another type than its column;
 - the changes touch a read-only table;
 - the changes touch a retired table or column. An upload drops such values, but a resubmit does not: pass `changes` without them.
 

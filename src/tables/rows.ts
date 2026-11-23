@@ -6,6 +6,7 @@ import { among, quote, quoteAll, sizedBy, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
 import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
 import { foreignKeysOf, tableName } from './table-definitions.ts';
+import { storageTypeOf } from './validation.ts';
 
 /**
  * Applies local and remote row changes to the SQLite database.
@@ -70,7 +71,8 @@ export function checkReported({ room }: Changed) {
 type Reference = { table: string; columns: string[]; parent: string; to: string[] };
 
 export class Rows {
-  readonly #tables: Map<string, { columns: Set<string>; key: string[] }>;
+  /** Per synced table, its columns with their storage types, and its key. */
+  readonly #tables: Map<string, { columns: Map<string, 'integer' | 'real' | 'text'>; key: string[] }>;
   // Outgoing foreign key references from table to parent tables.
   readonly #parents = new Map<string, Reference[]>();
   // Incoming foreign key references from child tables to table.
@@ -81,7 +83,7 @@ export class Rows {
     this.#tables = new Map(
       tables.map((table) => {
         const { name } = getTableConfig(table);
-        const columns = new Set(Object.values(getColumns(table)).map((column) => column.name));
+        const columns = new Map(Object.values(getColumns(table)).map((column) => [column.name, storageTypeOf(name, column)]));
         return [name, { columns, key: keyColumns(table) }];
       }),
     );
@@ -147,18 +149,26 @@ export class Rows {
     if (stored) changed(change.table, keyOf(key, stored));
   }
 
-  // Synced table a row writes to, or why write rejects the row: table not synced, column not declared, or primary key column missing.
+  // Synced table a row writes to, or why write rejects the row: table not synced, column not declared, value of another type than its
+  // column, or primary key column missing.
   #known(table: string, row: Record<string, Value>) {
     const known = this.#tables.get(table);
     if (!known) return `Modified table is not a synced table: ${table}`;
     const unknown = Object.keys(row).find((column) => !known.columns.has(column));
     if (unknown !== undefined) return `Modified column is not declared on table ${table}: ${unknown}`;
+    // SQLite would convert a value of another type (a number stored as text such as '5.0', text holding a number as that number), so
+    // the row would not hold what was written; devices only send text for text columns and numbers for the others.
+    for (const [column, value] of Object.entries(row)) {
+      const storage = known.columns.get(column);
+      if (value !== null && typeof value !== (storage === 'text' ? 'string' : 'number'))
+        return `Column ${table}.${column} must be ${storage === 'text' ? 'text' : 'a number'}`;
+    }
     const missing = known.key.find((column) => row[column] === undefined || row[column] === null);
     if (missing !== undefined) return `Table ${table} is missing primary key column ${missing}`;
     return known;
   }
 
-  // Validates that table is synced, columns belong to table, and primary keys are present.
+  // Validates that table is synced, columns belong to table with values of their type, and primary keys are present.
   #table(table: string, row: Record<string, Value>) {
     const known = this.#known(table, row);
     if (typeof known === 'string') throw new Reject(known);

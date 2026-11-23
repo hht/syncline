@@ -1,7 +1,7 @@
 import { and, eq, getTableColumns, type InferInsertModel, type InferSelectModel, is, SQL, sql } from 'drizzle-orm';
-import { getTableConfig, type SQLiteAsyncDatabase, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getTableConfig, type SQLiteAsyncDatabase, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { type Key, primaryKey } from '../tables/keys.ts';
-import { ValidationError } from '../tables/validation.ts';
+import { affinityOf, ValidationError } from '../tables/validation.ts';
 
 /**
  * Executes server writes (imports, payment webhooks, etc., without going through a device) on space tables.
@@ -33,18 +33,61 @@ export type Transaction = {
 export type ServerWrite<R> = (tx: Transaction) => R extends PromiseLike<unknown> ? never : R;
 
 /**
- * Throws if a column value about to be stored would not read back as written: SQLite stores a lone surrogate as-is and reads it back
- * replaced, so the row would never match itself again, and stores NaN (which Drizzle makes of an invalid Date) as NULL.
- * Checks the values Drizzle binds; SQL expressions are not inspected.
+ * Why a column value would not read back as written, or undefined. Drizzle maps a boolean column's value by truthiness ('false' is
+ * true) and passes a number to a timestamp column as stored seconds. A JSON column takes any value JSON.stringify encodes, which it
+ * encodes well-formed.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/columns/integer.ts
  */
+function problem(column: SQLiteColumn, value: unknown) {
+  if (column.columnType === 'SQLiteBoolean') return typeof value === 'boolean' ? undefined : 'must be a boolean';
+  if (column.columnType === 'SQLiteTimestamp' && !(value instanceof Date)) return 'must be a Date';
+  if (column.columnType === 'SQLiteTextJson') return encodes(value) ? undefined : 'must be a value JSON can encode';
+  return boundProblem(column, column.mapToDriverValue(value));
+}
+
+/**
+ * Why a value Drizzle binds to a column would not read back as written, or undefined. SQLite stores a lone surrogate as-is and reads it
+ * back replaced, so the row would never match itself again, and stores NaN (which Drizzle makes of an invalid Date) as NULL. An SQL
+ * expression, which a custom type may bind, is not inspected.
+ */
+function boundProblem(column: SQLiteColumn, bound: unknown) {
+  if (is(bound, SQL)) return undefined;
+  if (Number.isNaN(bound)) return 'number is NaN, which SQLite stores as NULL';
+  if (typeof bound === 'string' && !bound.isWellFormed()) return 'text contains a lone surrogate';
+  return storageProblem(affinityOf(column.getSQLType()), bound);
+}
+
+/**
+ * Why a bound value does not fit a column stored as text, integer, or real, as its SQL type names it (custom types included), or
+ * undefined; columns of other types, which only cloud-only tables hold, take any value. Durable Object SQL binds a number to a text
+ * column as text such as '5.0', and any other value as its text, which a number column converts ('5' becomes 5); a STRICT integer column
+ * refuses a number it cannot store exactly with SQLite's own error. Integer columns hold only safe integers, and real columns only
+ * finite numbers, as the limits say.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/sql.h#L29 (a bound value is bytes, text, or a double)
+ */
+function storageProblem(storage: ReturnType<typeof affinityOf>, bound: unknown) {
+  if (storage === undefined) return undefined;
+  if (storage === 'text') return typeof bound === 'string' ? undefined : 'must be text';
+  if (typeof bound !== 'number') return 'must be a number';
+  if (storage === 'integer') return Number.isSafeInteger(bound) ? undefined : 'must be an integer';
+  return Number.isFinite(bound) ? undefined : 'must be a finite number';
+}
+
+/** Whether JSON.stringify encodes a value: it throws for a bigint or a cycle, and returns undefined for a function or a Symbol. */
+function encodes(value: unknown) {
+  try {
+    return JSON.stringify(value) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Throws ValidationError if a column value about to be stored would not read back as written; SQL expressions are not inspected. */
 function wellFormed(table: SQLiteTable, row: Record<string, unknown>) {
   const issues = Object.entries(getTableColumns(table)).flatMap(([field, column]) => {
     const value = row[field];
-    if (value === undefined || value === null || is(value, SQL)) return [];
-    const bound: unknown = column.mapToDriverValue(value);
-    if (typeof bound === 'string' && !bound.isWellFormed()) return [{ path: [field], message: 'text contains a lone surrogate' }];
-    if (Number.isNaN(bound)) return [{ path: [field], message: 'number is NaN, which SQLite stores as NULL' }];
-    return [];
+    const message = value === undefined || value === null || is(value, SQL) ? undefined : problem(column, value);
+    return message === undefined ? [] : [{ path: [field], message }];
   });
   if (issues.length > 0) throw new ValidationError(getTableConfig(table).name, issues);
 }
@@ -101,8 +144,7 @@ function closable(tx: Transaction) {
 /**
  * Reports touched table names and primary keys to changed on insert and update (for the cloud to record modified rows).
  *
- * Reported keys use the values returned from RETURNING, mapped to their storage column types (for example, string "5" to integer 5),
- * ensuring touched rows are recorded identically to pushed device mutations.
+ * Reported keys use the values returned from RETURNING, as stored, ensuring touched rows are recorded identically to pushed device mutations.
  * Deletions are batched in pending until the next read/write or until flush is called, then passed to deleting as an array per table
  * (for cascading deletes and commit recording).
  * When deleting handles the batch, it returns true; otherwise rows are deleted individually here.
