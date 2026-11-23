@@ -57,7 +57,7 @@ export function bucketsOf(user: User): Bucket[] {
 }
 ```
 
-A parameter must match its column's type exactly. Pass a string for a text column and a number for an integer column. `['level', '2']` does not match an integer column: `forwardShared` throws instead of quietly showing nothing.
+A parameter must match its column's type exactly. Pass a string without lone surrogates for a text column and a number for an integer column. `['level', '2']` does not match an integer column: `forwardShared` throws instead of quietly showing nothing.
 
 Real and other column types cannot be bucket columns.
 

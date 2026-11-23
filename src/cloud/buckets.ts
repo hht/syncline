@@ -269,6 +269,9 @@ export class Buckets {
 /** Validates a single bucket rule across tables; `columns` maps synced table names to their column storage types. */
 function parseRule(name: string, members: Record<string, BucketTable>, columns: Map<string, Map<string, ColumnType>>): Rule {
   if (name === '') throw new Error('Bucket rule name must not be empty. Provide a non-empty name.');
+  // The name is written into SQL text and index names, which a NUL would end and a lone surrogate would change.
+  if (name.includes('\0') || !name.isWellFormed())
+    throw new Error(`Bucket rule name must be text without a NUL or a lone surrogate: ${JSON.stringify(name)}`);
   let types: ColumnType[] | undefined;
   const tables = new Map<string, Member>();
   for (const [table, { where, by = [] }] of Object.entries(members)) {
@@ -299,9 +302,12 @@ function typesOf(name: string, table: string, by: string[], where: string | unde
   });
 }
 
-/** Validates whether a subscription parameter matches the bucket column type. */
+/**
+ * Validates whether a subscription parameter matches the bucket column type. Text must be well-formed, as every stored value is: a
+ * lone surrogate would name a bucket no row can be in.
+ */
 function fits(param: unknown, type: ColumnType) {
-  return type === 'text' ? typeof param === 'string' : Number.isSafeInteger(param);
+  return type === 'text' ? typeof param === 'string' && param.isWellFormed() : Number.isSafeInteger(param);
 }
 
 /**

@@ -14,6 +14,8 @@ test('rejects real/float bucket columns when constructing rules (real string rep
 
 test('rejects rules without a name or tables, with bucket columns differing across tables, or exceeding 4,064 rules on one table', () => {
   expect(() => new Buckets([project], { '': { project: {} } })).toThrow('Bucket rule name must not be empty');
+  for (const name of ['a\u0000b', 'a\uD800b'])
+    expect(() => new Buckets([project], { [name]: { project: {} } })).toThrow('without a NUL or a lone surrogate');
   expect(() => new Buckets([project], { empty: {} })).toThrow('Bucket rule "empty" contains no tables');
   expect(() => new Buckets([project, doc], { org: { project: {}, doc: { by: ['project_id'] } } })).toThrow(
     'table "doc" has (text) while other tables have (none)',
@@ -65,6 +67,8 @@ test('rejects subscriptions violating rules (a bucket that is not [rule, ...para
   );
   expect(() => buckets.subscribe([['org', 7]])).toThrow('Invalid parameters in subscription bucket');
   expect(() => buckets.subscribe([['org']])).toThrow('Invalid parameters in subscription bucket');
+  // No stored value holds a lone surrogate.
+  expect(() => buckets.subscribe([['org', 'a\uD800b']])).toThrow('Invalid parameters in subscription bucket');
   expect(() => buckets.subscribe([['org', 'x'.repeat(300)]])).toThrow('exceeds 256 bytes');
   expect(() => buckets.subscribe(Array.from({ length: 40 }, (_, n) => ['org', `${n}`.padEnd(200, 'x')]))).toThrow('exceeds 8192 bytes');
   expect(
