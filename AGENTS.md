@@ -43,6 +43,7 @@ Dependency direction is enforced by gate `depcruise`; rules and rationale live i
 | Before starting work or making trade-offs | [Architecture decisions](docs/internals/adr.md) |
 | Changing the protocol or `model/` | [Models and model checking](docs/internals/model.md) |
 | Changing integrator-visible behavior or numbers | [API](docs/reference/api.md), [Limits](docs/reference/limits.md) |
+| Choosing what evidence a change needs, or adding a check | [Method](docs/internals/method.md) |
 
 Code, tests, and models are the source of truth. Documentation records only user-approved decisions and rationale not visible from reading the code; implementation details and trial-and-error history belong in code, tests, and commit messages. Ask the user before changing a user-approved decision (presented as in Reporting), and update the architecture decisions once settled. Write integrator documentation ([README](README.md), `docs/guides/`, and `docs/reference/`) for usage: it may include numbers (numbers in `limits.md` are verified against code by tests), without history.
 
@@ -84,6 +85,8 @@ The single check entrypoint is `pnpm check` (the local git hook runs it on chang
 
   - specific change
   ```
+
+  A commit changing a protected file ([Method](docs/internals/method.md#protected-files)) names it in the body with its reason. — gate `commit-message`
 
 ## Reporting
 
