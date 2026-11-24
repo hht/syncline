@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { expect, test } from 'vitest';
 import { digestsFile, download, releaseOf } from '../src/prebuilt.mjs';
-import { androidAbis, iosTargets, pack, stamp, webFiles } from './release.ts';
+import { checkCommitMessage } from './check/commit-message.ts';
+import { androidAbis, iosTargets, pack, stamp, versionMessage, webFiles } from './release.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -85,6 +86,11 @@ test('a release stamps its version and digests where an install reads them, and 
   const { files }: { files: string[] } = JSON.parse(read('package.json'));
   expect(files).toContain('src');
   expect(files.filter((pattern) => pattern.startsWith('!') && matchesGlob(digestsFile, pattern.slice(1)))).toEqual([]);
+});
+
+test('the commits stamping a version pass the commit message gate, naming the protected package.json in their body', () => {
+  expect(checkCommitMessage(versionMessage('chore: release v0.9.0', '0.9.0'), ['package.json', digestsFile])).toEqual([]);
+  expect(checkCommitMessage('chore: release v0.9.0', ['package.json', digestsFile])).toHaveLength(1);
 });
 
 test('a version without a release, which records no digests, tells to install a release tag', async () => {
