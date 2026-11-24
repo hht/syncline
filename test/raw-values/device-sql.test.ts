@@ -57,10 +57,14 @@ function legalText(column: SQLiteColumn, hex: string) {
   );
 }
 
-/** Whether a stored value is legal for its column under the declaration and the documented limits, starting with its storage class. */
+/**
+ * Whether a stored value is legal for its column under the declaration and the documented limits, starting with its storage class:
+ * the declared type without its length, which a STRICT column cannot carry (text(4) stores text, its length checked as a limit).
+ * @see https://sqlite.org/stricttables.html
+ */
 function legal(column: SQLiteColumn, type: string, hex: string, value: unknown) {
   if (type === 'null') return !column.notNull && !column.primary;
-  if (type !== column.getSQLType()) return false;
+  if (type !== column.getSQLType().replace(/\(.*\)$/, '')) return false;
   if (type === 'real') return Number.isFinite(value);
   return type === 'integer' ? legalInteger(column, hex) : legalText(column, hex);
 }
@@ -158,7 +162,7 @@ const literal = fc.oneof(
   { weight: 1, arbitrary: fc.constantFrom("x'00ff'", "x''", "CAST(x'ff' AS TEXT)", "CAST(x'61c3' AS TEXT)") },
 );
 
-const sqlRow = fc.record(
+const sqlRow: fc.Arbitrary<Record<string, string>> = fc.record(
   {
     id: fc.oneof({ weight: 6, arbitrary: fc.string({ unit: char, maxLength: 12 }).map(textLiteral) }, { weight: 1, arbitrary: literal }),
     ...Object.fromEntries(itemNames.map((name) => [name, literal])),
@@ -204,7 +208,8 @@ test('device SQL: values read back as SQLite converts them on the writer, the cl
         holds(copies, item, []);
       })
       .afterEach(closeInstalled),
-    { numRuns: 40 },
+    // Text in a column declared with a length, whose SQL type is text(4) while its STRICT column stores text.
+    { numRuns: 40, examples: [[{ id: textLiteral('a'), code: textLiteral('ab') }, undefined]] },
   );
 });
 
