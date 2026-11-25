@@ -11,7 +11,7 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 | Tier | Modules | Evidence required |
 |---|---|---|
 | C, state and concurrency | Pushes, pulls, fanout, broadcast, and scheduling (`src/cloud/`, `src/cloudflare/`); the device sync state machine (`rust/core/`) | Everything below, plus a TLA+ model, a conformance check between model and code, and seeded simulation |
-| B, single-machine logic | Message and position parsing (`src/protocol/`), table declarations, keys, and validation (`src/tables/`), bucket rules (`src/cloud/buckets.ts`), option parsing (`src/expo/opening.ts`), exports and checksums (`src/features/`) | Static checks, boundary tests, plus laws tested with fast-check (or a Lean definition with differential tests) |
+| B, single-machine logic | Message and position parsing (`src/protocol/`), table declarations, keys, and validation (`src/tables/`), bucket rules (`src/cloud/buckets.ts`), option parsing (`src/expo/opening.ts`), exports and checksums (`src/features/`) | Static checks, boundary tests, plus laws tested with fast-check |
 | A, glue | Platform shells and bindings (`src/expo/` other than `opening.ts`, `src/react/`, `ios/`, `android/`) | Static checks, boundary tests, and platform tests |
 
 ## Budgets and where each check runs
@@ -28,7 +28,7 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 | Layer | Question | What Syncline has | Gap |
 |---|---|---|---|
 | 0 Static | Are structure, types, and dependency direction right? | `tsc`, Biome with the Hermes built-ins rule, dependency-cruiser (`.dependency-cruiser.json`), knip, jscpd, forbidden words, English, comment rules | 34 direct calls to `Date.now()`, `Math.random()`, or `new Date()` across 14 files in `src/`, and `crypto.getRandomValues` for commit nonces, so time and randomness are not yet injected everywhere; no rule limiting tests to public entry points |
-| 1 Specification | Are the rules consistent and proven? | Five TLA+ models with their properties ([Models](model.md)); laws in doc comments (Core principle 7), partly | Lean decided but not started |
+| 1 Specification | Are the rules consistent and proven? | Five TLA+ models with their properties ([Models](model.md)); laws in doc comments (Core principle 7), partly | Lean pilot postponed ([Architecture decisions](adr.md)) |
 | 2 Falsifiable specification | Does each rule do work? | A catalog of model mutations each configuration must report ([Mutation testing](model-mutations.md)) | The catalog is not rerun automatically; TLC action coverage unused |
 | 3 Code equals specification | Is the code faithful to the specification? | Trace validation of private and shared spaces; random simulation of fanout, schedule, and ownership; seeded simulations (`test/simulation*.test.ts`) | Operation-sequence tests of the device state machine; fanout has no trace validation ([Conformance](model.md#conformance)) |
 | 4 Boundaries | Can outside input break through? | Hostile values at every integrator, network, and storage boundary (`test/support/test-hostile.ts`, Core principle 4) | No script checks that every public entry point has such a test |
@@ -54,4 +54,3 @@ In order, each kept within its tier's budget:
 
 1. Inject time and randomness in `src/` and add the static rule.
 2. Operation-sequence tests of the device state machine with fast-check.
-3. A Lean pilot on the chunked scan of `src/cloud/read-step.ts`.
