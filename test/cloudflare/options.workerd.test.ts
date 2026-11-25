@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
+import { Buckets } from '../../src/cloud/buckets.ts';
 import { SynclineBroadcast, SynclineSharedSpace, SynclineSpace } from '../../src/cloudflare/index.ts';
 import { eachHostile, expectTaken, isRecord, isRetired, namespaceOf, refusal } from '../support/test-hostile.ts';
 import { object, space } from '../worker/test-space.ts';
@@ -140,6 +141,76 @@ test.for([
     );
   },
 );
+
+/** Runs `body` in a fresh object, given a function starting a shared space there with rules, returning undefined or its refusal. */
+const inSharedObject = (body: (start: (rules: unknown) => Promise<string | undefined>, storage: DurableObjectStorage) => Promise<void>) =>
+  runInDurableObject(object(`shared-options-${shared++}`), async (_: TestSpace, state) => {
+    const broadcast = (bindings: Env) => bindings.CABINET_BROADCAST;
+    await body(
+      (rules) => refusal(() => new SynclineSharedSpace(state, env, { schema: { project }, rules, broadcast } as never)),
+      state.storage,
+    );
+    await state.storage.deleteAlarm();
+  });
+
+// The index of a filter added to a table holding rows is built in the background, where these failed at every retry, and the long
+// pattern failed every write too; on an empty table the index came at start, failing every write. The check leaves nothing behind.
+test.for([
+  { where: "date('now') > '2000'", error: 'non-deterministic use of date() in an index' },
+  { where: 'unixepoch() > 0', error: 'non-deterministic use of unixepoch() in an index' },
+  { where: `status LIKE '${'a'.repeat(51)}'`, error: 'LIKE or GLOB pattern too complex' },
+])('a deploy adding the filter $where refuses the start, whether its table holds rows or not', async ({ where, error }) => {
+  await inSharedObject(async (start, storage) => {
+    const tables = () => storage.sql.exec("SELECT name FROM sqlite_schema WHERE type IN ('table', 'index') ORDER BY name").toArray();
+    const filtered = { all: { project: { where } } };
+    expect(await start(filtered)).toMatch(`Bucket rule \\"all\\" filter on \\"project\\" fails in SQLite: Error: ${error}`);
+    expect(await start(rules)).toBeUndefined();
+    storage.sql.exec("INSERT INTO project VALUES ('p1', 'a')");
+    const before = tables();
+    expect(await start(filtered)).toMatch(error);
+    expect(tables()).toEqual(before);
+  });
+});
+
+// Trying a filter writes rows, rolled back but likely billed, so a restart tries only filters whose index is not built yet: a built one
+// passed, as the index carrying it was built after.
+test('a start does not try the filter of a rule whose index is built', async () => {
+  await inSharedObject(async (start, storage) => {
+    const filtered = { all: { project: { where: "date('now') > '2000'" } } };
+    expect(await start(rules)).toBeUndefined();
+    const [index] = new Buckets([project], filtered).indexes('project');
+    storage.sql.exec(`CREATE INDEX "${index?.name}" ON project (id)`);
+    expect(await start(filtered)).toBeUndefined();
+  });
+});
+
+// The documented edge case: a filter failing only on some rows passes the start, which tries it on a row of nulls and leaves nothing
+// behind, so the next start tries it again; the index build and the bucket count fail on the stored row, reported at every try.
+test('a filter failing only on a stored row starts, and upkeep.failed reports the index build and count failing at each try', async () => {
+  await runInDurableObject(object(`shared-options-${shared++}`), async (_: TestSpace, state) => {
+    const failed = new Set<string>();
+    const open = (where?: string) =>
+      new SynclineSharedSpace(state, env, {
+        schema: { project },
+        rules: { all: { project: where === undefined ? {} : { where } } },
+        broadcast: (bindings: Env) => bindings.CABINET_BROADCAST,
+        onEvent: (event: { type: string; step?: string; reason?: string }) => {
+          if (event.type === 'upkeep.failed') failed.add(`${event.step}: ${event.reason}`);
+        },
+      } as never);
+    open();
+    state.storage.sql.exec("INSERT INTO project VALUES ('p1', 'text')");
+    open("json_extract(status, '$.a') = 1");
+    const space = open("json_extract(status, '$.a') = 1");
+    for (const _ of [1, 2, 3]) {
+      await space.alarm();
+      // Past the retry backoff, so the next alarm runs every chore again.
+      state.storage.sql.exec('UPDATE _syncline_schedule SET at = at - 7200000');
+    }
+    expect([...failed].sort()).toEqual(['count: malformed JSON: SQLITE_ERROR', 'index: malformed JSON: SQLITE_ERROR']);
+    await state.storage.deleteAlarm();
+  });
+});
 
 test('SynclineBroadcast takes the shared space namespace and onEvent as documented, or throws naming them', async () => {
   let shard = 0;

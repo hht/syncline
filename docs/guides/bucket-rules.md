@@ -8,6 +8,8 @@ Bucket rules decide which rows of a shared space each device downloads. Read [Sh
 
 `where` is a SQL condition on one row. It can read only that row's columns: subqueries and other tables are refused when the space starts.
 
+`where` must give the same answer every time it reads the same row, so it cannot call functions whose result changes over time, such as `random()`, `date('now')`, or `unixepoch()`. It cannot hold `LIKE` or `GLOB` patterns over 50 bytes either. The space refuses both when it starts, unless a condition before them skips them for a row whose columns are all null. It must also never fail on a row: see [A filter failing on a stored row stops its buckets](../reference/edge-cases.md#a-filter-failing-on-a-stored-row-stops-its-buckets).
+
 That matters when a child row should be visible only while its parent is. The child cannot look at the parent. Copy the deciding value onto every child, and change all copies in the same write.
 
 ## Example: three levels

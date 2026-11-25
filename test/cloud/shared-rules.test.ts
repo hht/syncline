@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
-import { cabinet, contents, doc, landedRequest, project, pullAll, rules, schema, viewer } from '../support/test-cabinet.ts';
+import { cabinet, contents, doc, landedRequest, project, pullAll, rules, schema, subscribed, viewer } from '../support/test-cabinet.ts';
 import { cloudStorage } from '../support/test-storage.ts';
 
 // Shared space pulls across bucket rule deployments: a changed rule drops and rescans only its table, a respelled rule changes nothing,
@@ -83,6 +83,30 @@ test('a filter reading another table is refused at start, however comments and q
     "id IN  ('p')",
   ])
     expect(start(where)).not.toThrow();
+});
+
+// The documented edge case: a filter failing on some rows only passes the start, since only reading every row would find them.
+test('a filter failing on a row refuses writing it, and a stored row it fails on stops pulls of its buckets and writes to the row until the rule changes', () => {
+  const cloud = cloudStorage(...schema);
+  const open = (where?: string) =>
+    new Space(cloud, [project, doc], { shared: { buckets: { r: { project: where === undefined ? {} : { where } } } } });
+  const reader = subscribed(['r']);
+  const json = open("json_extract(status, '$.a') = 1");
+  expect(() => json.mutate((tx) => tx.insert(project, { id: 'p0', status: 'text' }))).toThrow('malformed JSON');
+  json.mutate((tx) => tx.insert(project, { id: 'p1', status: '{"a":1}' }));
+  open().mutate((tx) => tx.insert(project, { id: 'p2', status: 'text' }));
+  const stuck = open("json_extract(status, '$.a') = 1");
+  expect(() => pullAll(stuck, reader, { cookie: null })).toThrow('malformed JSON');
+  expect(() => stuck.mutate((tx) => tx.update(project, { id: 'p2', status: '{}' }))).toThrow('malformed JSON');
+  expect(() => stuck.mutate((tx) => tx.delete(project, { id: 'p2' }))).toThrow('malformed JSON');
+  const guarded = open("json_valid(status) AND json_extract(status, '$.a') = 1");
+  expect(contents(pullAll(guarded, reader, { cookie: null }))).toEqual(['project/p1']);
+  // A delete cascading to such a row reads its buckets too.
+  guarded.mutate((tx) => tx.insert(doc, { id: 'd1', project_id: 'p1', exposure: 'text' }));
+  const children = new Space(cloud, [project, doc], {
+    shared: { buckets: { r: { project: {}, doc: { where: "json_extract(exposure, '$.a') = 1" } } } },
+  });
+  expect(() => children.mutate((tx) => tx.delete(project, { id: 'p1' }))).toThrow('malformed JSON');
 });
 
 test('rules whose combined SQL nests deeper than Durable Object SQL allows are refused at start, not at the first write', () => {

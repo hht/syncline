@@ -272,6 +272,7 @@ export class Buckets {
    * A rule without a filter whose bucket columns lead the primary key gets none: the primary key already orders its rows that way, and
    * each index costs a billed row write per insert.
    * Index name embeds a fingerprint of the definition; rule changes generate new index names while stale indexes are purged in upkeep.
+   * Each index names its `rule`.
    * @see https://sqlite.org/partialindex.html
    */
   indexes(table: string) {
@@ -282,6 +283,7 @@ export class Buckets {
       const definition = JSON.stringify([member.where ?? null, member.by]);
       return [
         {
+          rule: name,
           name: `${bucketIndexPrefix(table)}${name}.${fingerprintOf(definition).toString(16)}`,
           columns: [...member.by, ...key.filter((column) => !member.by.includes(column))],
           ...(member.where === undefined ? {} : { where: member.where }),

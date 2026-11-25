@@ -1,10 +1,10 @@
-import { type Query, valueChars } from './storage.ts';
+import { type Query, queryOf, type Storage, valueChars } from './storage.ts';
 
 /**
  * Shared SQL building helpers.
  * Identifiers (table, column, index names) are escaped via quote; string literals via literal.
  * Provides parameterized key predicates, batched IN clauses via json_each, row byte length expressions, and schema introspection, and
- * reads integrators' conditions: whether they read another table, and their canonical spelling.
+ * reads integrators' conditions: whether they read another table, whether an index can run them, and their canonical spelling.
  * @see https://sqlite.org/lang_keywords.html
  */
 
@@ -80,3 +80,27 @@ export const normalized = (condition: string) =>
     .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ').toLowerCase()))
     .join('')
     .trim();
+
+/**
+ * Builds an index on `columns` filtered by `where` over a copy of `table`'s columns taking a row of nulls, then rolls back, throwing what
+ * SQLite throws there that a compiled query does not: an index refuses functions whose result changes between calls (`random()`,
+ * `date('now')`), and limits such as the 50 bytes of a LIKE pattern apply only to a row evaluated. Unchecked: a part of `where` the row
+ * of nulls skips, past a condition it fails, and failures depending on a row's values. Refused also: such a function past a condition
+ * only the row of nulls passes, which no stored row may reach.
+ * @see https://sqlite.org/deterministic.html
+ * @see https://sqlite.org/partialindex.html
+ */
+export function tryIndex(storage: Storage, table: string, columns: string[], where: string) {
+  const query = queryOf(storage);
+  const done = new Error('Rolled back');
+  try {
+    storage.transactionSync(() => {
+      query(`CREATE TABLE "_syncline_probe" AS SELECT * FROM ${quote(table)} LIMIT 0`);
+      query(`CREATE INDEX "_syncline_probe_index" ON "_syncline_probe" (${quoteAll(columns)}) WHERE ${where}`);
+      query('INSERT INTO "_syncline_probe" DEFAULT VALUES');
+      throw done;
+    });
+  } catch (error) {
+    if (error !== done) throw error;
+  }
+}

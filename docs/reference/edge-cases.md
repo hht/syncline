@@ -179,6 +179,18 @@ Rows a new rule places in a bucket over 256 bytes stay in the space, but no devi
 
 A connecting device can stay behind the latest change until the next change reaches it or its token expires and it reconnects. It takes, in order: a live update the cloud gave up on (it timed out, or the shared space restarted) reaching a shard after that shard restarted, then the shard failing to look up the latest change as the device connects.
 
+### A filter failing on a stored row stops its buckets
+
+A `where` can fail on some rows only, such as `json_extract` on text that is not JSON, or a function [refused at start](../guides/bucket-rules.md#what-where-can-read) behind a condition. The space still starts. Writing a row it fails on throws.
+
+If a stored row makes it fail, these fail until a deploy changes the rule:
+
+- Pulls of that rule's buckets.
+- Server writes to that row, deleting it or a parent it cascades from included.
+- Background work: building indexes and dropping old ones, dropping retired tables, and counting bucket rows for download progress. `upkeep.failed` reports it at every retry.
+
+Guard such a `where`, for example `json_valid(meta) AND json_extract(meta, '$.status') = 'published'`.
+
 ## Cloud
 
 ### A cloud-only column of an unusual type fails on existing tables

@@ -107,7 +107,7 @@ function cloudIndexesOf(
   table: SQLiteTable,
   declared: SQLiteTable | undefined,
   existing: Set<string>,
-  bucketIndexes: ((table: string) => Index[]) | undefined,
+  bucketIndexes: ((table: string, built: ReadonlySet<string>) => Index[]) | undefined,
 ) {
   const { name, foreignKeys } = getTableConfig(table);
   const key = keyColumns(table);
@@ -117,7 +117,7 @@ function cloudIndexesOf(
     const index = `${name}.${columns.join('.')}`;
     if (!columns.every((column, position) => key[position] === column)) parents.set(index, { name: index, columns });
   }
-  const ruled = bucketIndexes?.(name) ?? [];
+  const ruled = bucketIndexes?.(name, existing) ?? [];
   const wanted = new Set(ruled.map((index) => index.name));
   const stale = [...existing].filter((index) => index.startsWith(bucketIndexPrefix(name)) && !wanted.has(index));
   return [
@@ -273,13 +273,14 @@ export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boo
 
 /**
  * Initializes cloud tables and returns deferred index creation statements for background upkeep.
- * Creates WITHOUT ROWID tables, adds missing columns, and creates foreign key and bucket indexes.
+ * Creates WITHOUT ROWID tables, adds missing columns, and creates foreign key and bucket indexes; `bucketIndexes` gets each table once it
+ * exists, with the names of the indexes already built.
  */
 export function defineTables(
   storage: Storage,
   tables: SQLiteTable[],
   syncedTables: SQLiteTable[] = tables,
-  bucketIndexes?: (table: string) => Index[],
+  bucketIndexes?: (table: string, built: ReadonlySet<string>) => Index[],
 ) {
   checkDeclared(syncedTables);
   for (const table of tables) checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
