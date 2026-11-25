@@ -138,14 +138,20 @@ test('unrecognized mutation envelope (not an array, exceeding item count, or mis
   }
 });
 
-test('resubmitting held write with unparseable changes: throws and remains held if no replacement changes provided; executes normally when valid changes supplied', () => {
-  const { space } = serving();
+test('resubmitting held write with unparseable changes: throws and remains held if no replacement changes provided; executes normally when valid changes supplied, reaching connections', () => {
+  const { space, server, phone } = serving();
   space.push(parseMutations(JSON.stringify([{ client: 'c1', id: 1, changes: 'x' }])));
   expect(space.held()).toMatchObject([{ id: 1, changes: 'x' }]);
-  expect(() => space.resubmit('c1', 1)).toThrow('Malformed');
+  expect(() => server.resubmit('c1', 1)).toThrow('Malformed');
   expect(space.held()).toHaveLength(1);
-  space.resubmit('c1', 1, put(1).changes);
+  server.resubmit('c1', 1, put(1).changes);
   expect(space.held()).toEqual([]);
+  expect(phone.sent.map((text) => JSON.parse(text))).toEqual([
+    expect.objectContaining({
+      cookie: space.head(),
+      patch: [{ op: 'put', table: 'note', key: { id: 'n1' }, row: { id: 'n1', body: null } }],
+    }),
+  ]);
 });
 
 test('a server write touching no synced row makes no version and sends connections nothing, while one that does reaches them', () => {

@@ -204,3 +204,16 @@ test('a landed subscription that is not base64url JSON of a bucket list (forged 
     expect(contents(after), landed).toEqual(['doc/p1-d', 'project/p1']);
   }
 });
+
+test('a landed subscription holding anything but bucket ids counts as absent when resuming a scan of added buckets, naming none of them added', () => {
+  const { space, publish } = cabinet();
+  publish('p1');
+  publish('p2', 'draft', 'admin');
+  const request = landedRequest(pullAll(space, viewer, { cookie: null }));
+  const both = subscribed(['public'], ['all']);
+  const { next } = space.pullShared(request, both, 1) as Chunk;
+  const resumed = (landed?: string) => space.pullShared({ cookie: request.cookie, cursor: next, ...(landed && { landed }) }, both, 1);
+  const base64url = (json: string) => btoa(json).replaceAll('+', '-').replaceAll('/', '_');
+  expect(resumed(base64url(JSON.stringify([...viewer.subscription, 1])))).toEqual(resumed());
+  expect(resumed(request.landed)).not.toEqual(resumed());
+});

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { defaultShards, maxShards, reconnectRate } from '../src/cloud/broadcast.ts';
-import { Buckets, bucketBytes, rulesPerTable } from '../src/cloud/buckets.ts';
+import { Buckets, bucketBytes } from '../src/cloud/buckets.ts';
 import { commitFloor, nameBytes, readRows, sharedWriteRows } from '../src/cloud/limits.ts';
 import { defaultConnections } from '../src/cloud/server.ts';
 import { defaultRows } from '../src/cloud/shared.ts';
@@ -22,7 +22,7 @@ import {
   unsupportedMessage,
 } from '../src/protocol/messages.ts';
 import { versionMismatch } from '../src/protocol/version.ts';
-import { valueBytes, valueChars } from '../src/sqlite/storage.ts';
+import { statementBytes, valueBytes, valueChars } from '../src/sqlite/storage.ts';
 import { schemaMismatch } from '../src/tables/declaration.ts';
 import { rustLimits } from './support/test-rust.ts';
 import { cloudStorage } from './support/test-storage.ts';
@@ -63,6 +63,22 @@ const kb = (bytes: number) => `${bytes / 1000} KB`;
 const thousands = (value: number) => count(Math.floor(value / 1000) * 1000);
 
 const note = sqliteTable('note', { id: text().primaryKey() });
+
+/** The most rules without a filter or bucket columns a table of two columns takes. */
+function mostRules() {
+  const pair = sqliteTable('pair', { id: text().primaryKey(), status: text() });
+  const accepts = (count: number) => {
+    try {
+      new Buckets([pair], Object.fromEntries(Array.from({ length: count }, (_, n) => [`r${n}`, { pair: {} }])));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let most = 0;
+  for (let step = 4096; step >= 1; step /= 2) if (accepts(most + step)) most += step;
+  return most;
+}
 
 /**
  * Row writes billed for uploading `writes` writes changing `rows` rows each of a table without indexes, as the daily cap counts them:
@@ -114,7 +130,7 @@ const stated = [
   // @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
   `One request can await about ${count(Math.floor(10_000 / defaultShards))} publishes`,
   `Each rule with a filter or bucket columns adds ${ruleIndexes} billed row write per insert`,
-  `A table can belong to at most ${count(rulesPerTable)} rules.`,
+  `fits in one ${kb(statementBytes)} statement: about ${count(Math.floor(mostRules() / 100) * 100)} rules without a filter or bucket columns`,
   `recorded every ${count(defaultRows)} modified rows by default (\`chunkRows\`)`,
   `in steps of up to ${count(readRows)} rows`,
   // Timing

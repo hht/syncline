@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { expired, socketLimit } from '../../src/protocol/messages.ts';
+import { expired, unsupportedMessage } from '../../src/protocol/messages.ts';
 import { project } from '../support/test-cabinet.ts';
 import { captureReported } from '../support/test-errors.ts';
 import { RecordingSocket } from '../support/test-sockets.ts';
@@ -77,8 +77,28 @@ test('pushes hints without closing sockets when round carries no rows; closes ex
   expect(admin.closed).toEqual([1003]);
 });
 
+test('a round closes as expired a connection whose token expires at that very millisecond, and a message from a device closes it as read only', async () => {
+  const { space, shard, connect, events } = await setup();
+  const at = Date.now() + 60_000;
+  const expiring = await connect('admin', at);
+  const open = await connect('admin');
+  const base = space().head();
+  space().mutate((tx) => tx.upsert(project, { id: 'p2', status: 'published' }), 0);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(at);
+  await shard().notify(space().round(64_000, base));
+  vi.useRealTimers();
+  expect(expiring.closed).toEqual([expired]);
+  expect(last(open)).toMatchObject({ patch: [{ row: { id: 'p2' } }] });
+  shard().receive(open);
+  expect(events).toEqual([
+    { type: 'connection.closed', code: expired, reason: 'expired' },
+    { type: 'connection.closed', code: unsupportedMessage, reason: 'read only' },
+  ]);
+});
+
 test('drops retransmitted or late rounds not newer than known version without pushing to devices', async () => {
-  const { space, shard, cabinet, commit, connect, projects } = await setup();
+  const { space, shard, cabinet, commit, connect, projects, asked } = await setup();
   const socket = await connect();
   const { round: late } = unsent(space());
   await shard().notify(late);
@@ -90,6 +110,21 @@ test('drops retransmitted or late rounds not newer than known version without pu
   expect(projects().map(({ id }) => id)).toEqual(['p1', 'p2', 'p3']);
   const reconnected = await connect();
   expect(last(reconnected)).toMatchObject({ cookie: cabinet.cookie(), patch: [] });
+  // The late round left the known round as it was, so the next one still chains.
+  asked.length = 0;
+  await commit('p4');
+  expect(asked).toEqual([]);
+  expect(last(socket)).toMatchObject({ base: cabinet.cookie(), patch: [{ row: { id: 'p4' } }] });
+});
+
+test('a retransmitted round is dropped without reading any connection', async () => {
+  const { space, shard, commit, connect } = await setup();
+  const socket = await connect();
+  const base = space().head();
+  await commit('p2');
+  const read = vi.spyOn(socket, 'deserializeAttachment');
+  await shard().notify(space().round(64_000, base));
+  expect(read).not.toHaveBeenCalled();
 });
 
 test('detects mismatched subscription on device when tokens change: catch-up carries subscription prompting device to pull', async () => {
@@ -260,31 +295,4 @@ test('includes reconnect spread window in device messages to spread reconnects a
   expect(JSON.parse(sockets.at(-1)?.sent[0] ?? '{}')).toMatchObject({ spread: 2400 });
   await commit('p2');
   for (const socket of sockets) expect(JSON.parse(socket.sent.at(-1) ?? '{}')).toMatchObject({ spread: 2400 });
-});
-
-test('pushes hints when filtered changes fit WebSocket limit but total serialized message exceeds limit', async () => {
-  const { space, shard, connect } = await setup();
-  const socket = await connect('admin');
-  const base = space().head();
-  space().mutate((tx) => tx.upsert(project, { id: 'p8', status: 'x'.repeat(socketLimit - 100) }));
-  const round = space().round(64_000, base);
-  expect(round.rows).toHaveLength(1);
-  await shard().notify(round);
-  expect(hinted(socket)).toEqual(round.cookie);
-});
-
-test('pushes hints when notice size multiplied by connections sharing same subscription and point exceeds memory budget', async () => {
-  const { space, shard, connect } = await setup();
-  const big = async (id: string) => {
-    const base = space().head();
-    // Single notice approaches WebSocket limit (socketLimit): 700 connections exceed budget collectively.
-    space().mutate((tx) => tx.upsert(project, { id, status: 'x'.repeat(23_000) }));
-    await shard().notify(space().round(socketLimit * 2, base));
-  };
-  const one = await connect('admin');
-  await big('p8');
-  expect(last(one)).toMatchObject({ patch: [{ row: { id: 'p8' } }] });
-  const many = [one, ...(await Promise.all(Array.from({ length: 699 }, () => connect('admin'))))];
-  await big('p9');
-  for (const socket of many) expect(hinted(socket)).toEqual(space().head());
 });

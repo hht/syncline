@@ -3,7 +3,8 @@ import { type Query, valueChars } from './storage.ts';
 /**
  * Shared SQL building helpers.
  * Identifiers (table, column, index names) are escaped via quote; string literals via literal.
- * Provides parameterized key predicates, batched IN clauses via json_each, row byte length expressions, and schema introspection.
+ * Provides parameterized key predicates, batched IN clauses via json_each, row byte length expressions, and schema introspection, and
+ * reads integrators' conditions: whether they read another table, and their canonical spelling.
  * @see https://sqlite.org/lang_keywords.html
  */
 
@@ -51,3 +52,31 @@ export function among(columns: string[], rows: Record<string, unknown>[]) {
   if (part.length > 0) batches.push([condition, `[${part.join(',')}]`]);
   return batches;
 }
+
+/**
+ * String literals, quoted identifiers, and comments, as SQLite's tokenizer reads them: matched from the left, so a quote inside a comment
+ * opens no string; a comment runs to its end or the input's.
+ * @see https://sqlite.org/lang_comment.html
+ * @see https://sqlite.org/lang_keywords.html (quoted identifiers)
+ */
+const quoted = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*/g;
+
+/**
+ * How a condition reads another table, if it does: a subquery (select), or IN followed by a table name rather than a parenthesized list.
+ * Literals and comments become a space and quoted identifiers a name, keeping the words on either side apart as they did (select"a"from).
+ */
+export function readsElsewhere(condition: string) {
+  const bare = condition.replace(quoted, (token) => (/^["`[]/.test(token) ? ' _ ' : ' '));
+  // SQLite counts $ and every character past ASCII as part of a name, which \b does not.
+  if (/(?<![\w$\u0080-\uffff])select(?![\w$\u0080-\uffff])/i.test(bare)) return 'contains a subquery';
+  if (/(?<![\w$\u0080-\uffff])in(?![\w$\u0080-\uffff])\s*(?![\s(])/i.test(bare)) return 'reads another table through IN';
+  return undefined;
+}
+
+/** Conservative condition normalization: collapses whitespace outside string literals and lowercases SQL tokens; identical semantics avoid marking rules changed. */
+export const normalized = (condition: string) =>
+  condition
+    .split(/('(?:[^']|'')*')/)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ').toLowerCase()))
+    .join('')
+    .trim();

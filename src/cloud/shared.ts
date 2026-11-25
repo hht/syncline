@@ -159,7 +159,7 @@ export function pullShared(
  */
 export type Round = { base: Cookie; cookie: Cookie; incarnation: number; rows?: RoundRow[] };
 
-/** A row modified within a round: `row` is current value (omitted if removed), `now` is current buckets, and `touched` lists all buckets occupied before or after change (canonical format). */
+/** A row modified within a round: `row` is current value (omitted if removed), `now` is current buckets, and `touched` lists all buckets occupied before or after change. */
 type RoundRow = { table: string; key: Record<string, unknown>; row?: Record<string, unknown>; now: string[]; touched: string[] };
 
 /** Touch summary for a row in a round: table, primary key, and touched buckets during this period. */
@@ -188,13 +188,13 @@ function touchedSince(commits: Commits, base: Cookie) {
 
 /** Merges commit keys into touch map (accumulating touched buckets per row); returns false if commit is unkeyed or table left sync. */
 function merge(touched: Map<string, RoundTouch>, keys: Keys) {
-  if (keys.length === 0 || keys.some(([, key]) => key === null)) return false;
+  if (keys.length === 0) return false;
   // Rows of shared space commits always carry names (withBuckets), so the default never applies.
   for (const [table, key, names = []] of keys) {
-    const row = key as Record<string, unknown>;
-    const known = touched.get(rowId(table, row)) ?? { table, key: row, buckets: new Set<string>() };
+    if (key === null) return false;
+    const known = touched.get(rowId(table, key)) ?? { table, key, buckets: new Set<string>() };
     for (const bucket of names) known.buckets.add(bucket);
-    touched.set(rowId(table, row), known);
+    touched.set(rowId(table, key), known);
   }
   return true;
 }
@@ -224,7 +224,7 @@ export function sharedRound(commits: Commits, tables: TableReads, buckets: Bucke
       key,
       ...(current.op === 'put' && { row: current.row }),
       now: now(table, key),
-      touched: [...names].sort(),
+      touched: [...names],
     };
     chars += JSON.stringify(row).length;
     if (chars > limit) return undefined;
@@ -243,6 +243,6 @@ export function withBuckets(buckets: Buckets, query: Query, keys: Keys, tally: T
     const after = now(table, key);
     boundBuckets(table, after);
     tally.add(table, key, before, after);
-    return [table, key, [...new Set([...before, ...after])].sort()];
+    return [table, key, [...new Set([...before, ...after])]];
   });
 }

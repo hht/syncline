@@ -17,13 +17,13 @@ const dayMs = 86_400_000;
  * @see https://developers.cloudflare.com/durable-objects/platform/pricing/
  */
 export class DailyWrites {
-  /** Latest commit accounting record, or undefined if none exists yet. */
-  readonly #recorded: () => Used | undefined;
+  /** Latest commit accounting record. */
+  readonly #recorded: () => Used;
   /** Latest accounting state, loaded lazily from the commit log on first access after wake. */
   #used: Used | undefined;
   #written = 0;
 
-  constructor(recorded: () => Used | undefined) {
+  constructor(recorded: () => Used) {
     this.#recorded = recorded;
   }
 
@@ -42,7 +42,7 @@ export class DailyWrites {
   /** Returns the number of rows written so far today (UTC). */
   today(): Used {
     const day = Math.floor(Date.now() / dayMs);
-    this.#used ??= this.#recorded() ?? { day, rows: 0 };
+    this.#used ??= this.#recorded();
     return this.#used.day === day ? this.#used : { day, rows: 0 };
   }
 

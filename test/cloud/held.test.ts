@@ -8,7 +8,7 @@ import { Server, type Socket } from '../../src/cloud/server.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Change, Poke } from '../../src/protocol/messages.ts';
 import { parseMutations } from '../../src/protocol/parse.ts';
-import { queryOf } from '../../src/sqlite/storage.ts';
+import { queryOf, valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { captureReported } from '../support/test-errors.ts';
 import { pulled, upload, write } from '../support/test-schema.ts';
@@ -247,17 +247,19 @@ test('full pull final chunk includes only held writes from requested clients sta
   expect(held({ other: 1 })).toBeUndefined();
 });
 
-test('held write with 4-byte surrogate pair spanning across chunk boundary: retrieves intact without splitting pair', () => {
+test.for([
+  ['straddles', valueChars - 1],
+  ['ends at', valueChars - 2],
+] as const)('a held write with a surrogate pair that %s the boundary of its first stored part reads back intact', ([, at]) => {
+  // Changes that are not a list are held as they are; their JSON text opens with a quote, so the high surrogate lands at code unit `at`.
+  const changes = `${'x'.repeat(at - 1)}😀${'x'.repeat(10)}`;
   const cloud = cloudStorage(...statements);
-  new Space(cloud, tables);
-  const query = queryOf(cloud);
-  const writes = new HeldWrites(query);
-  // JSON starts with [{"op":"put","table":"excerpt","row":{"id":", followed by emoji positioned across 500,000th code unit boundary.
-  const prefix = JSON.stringify([{ op: 'put', table: 'excerpt', row: { id: '' } }]).indexOf('""') + 1;
-  const id = `${'x'.repeat(500_000 - prefix - 1)}${'😀'.repeat(10)}`;
-  const changes = [{ op: 'put' as const, table: 'excerpt', row: { id } }];
-  writes.add(1, { client: 'c1', id: 1, reason: 'test' }, changes);
-  expect(writes.changes('c1', 1)).toEqual(changes);
+  const space = new Space(cloud, tables);
+  space.push([{ client: 'c1', id: 1, changes, malformed: 'Changes must be an array' }]);
+  expect(space.held()).toMatchObject([{ changes }]);
+  // Each stored part stays within a value's limit and ends on a whole character.
+  const parts = queryOf(cloud)('SELECT changes FROM _syncline_held ORDER BY part').map(({ changes: part }) => String(part));
+  expect([parts.length, parts.filter((part) => part.length > valueChars || /[\uD800-\uDBFF]$/.test(part))]).toEqual([2, []]);
 });
 
 test('resubmitting an unheld write (already resubmitted or never held): throws without re-executing; held writes paginate correctly', async () => {

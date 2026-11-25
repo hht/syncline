@@ -2,7 +2,7 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Server, type Socket } from '../src/cloud/server.ts';
 import { Space } from '../src/cloud/space.ts';
-import { socketLimit } from '../src/protocol/messages.ts';
+import { type Mutation, socketLimit } from '../src/protocol/messages.ts';
 import { RecordingSocket } from './support/test-sockets.ts';
 import { cloudStorage } from './support/test-storage.ts';
 
@@ -72,4 +72,24 @@ test('poke rechecked by total bytes: small patch with many held writes exceeding
   expect(space.held({ limit: 1000 })).toHaveLength(400);
   expect(online.closed).toEqual([]);
   expect(messages(online).at(-1)).toEqual({ hint: space.head() });
+});
+
+test('a push poke carries its rows while their latest values total at most the byte limit, and a hint past it', () => {
+  const op = (id: string, body: string) => ({ op: 'put', table: 'note', key: { id }, row: { id, body } });
+  const size = new TextEncoder().encode(JSON.stringify(op('n1', 'aa'))).length;
+  const write = (client: string, id: string, body: string): Mutation => ({
+    client,
+    id: 1,
+    changes: [{ op: 'put', table: 'note', row: { id, body } }],
+  });
+  const patch = (limit: number, writes: Mutation[]) => {
+    const poke = new Space(cloudStorage(createNote), [note]).push(writes, limit);
+    return poke && 'patch' in poke ? poke.patch : undefined;
+  };
+  expect(patch(size, [write('a', 'n1', 'aa')])).toEqual([op('n1', 'aa')]);
+  expect(patch(size - 1, [write('a', 'n1', 'aa')])).toBeUndefined();
+  // Writes of different clients commit apart; a row written again counts once, at its latest value.
+  const rewritten = [write('a', 'n1', 'aa'), write('b', 'n1', 'bb'), write('c', 'n2', 'cc')];
+  expect(patch(2 * size, rewritten)).toEqual([op('n1', 'bb'), op('n2', 'cc')]);
+  expect(patch(2 * size, [...rewritten, write('d', 'n3', 'dd')])).toBeUndefined();
 });

@@ -23,6 +23,12 @@ export type CloudStorage = Storage & { sql: { readonly databaseSize: number } };
  */
 export const valueBytes = 2_000_000;
 
+/**
+ * Maximum UTF-8 bytes of one SQL statement Durable Object SQL runs.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1485
+ */
+export const statementBytes = 100_000;
+
 /** Maximum chunk size in UTF-16 code units when slicing values, leaving headroom below valueBytes. */
 export const valueChars = valueBytes / 4;
 

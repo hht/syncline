@@ -177,9 +177,9 @@ export class Server<S extends Socket> {
     if (!this.#space.onHistory(cookie)) return closeSocket(this.#events, socket, pullNeeded, 'not on history');
     // Catch-up confirms clients with commits after cookie and reports writes held in that range.
     const catchUp = this.#space.pull({ cookie }, this.#socketLimit, true);
-    const origin = space === undefined ? {} : { space };
-    const text = 'next' in catchUp ? undefined : this.#fitting(JSON.stringify({ ...catchUp, ...expiresIn(expiresAt), ...origin }));
-    socket.send(text ?? JSON.stringify({ hint: this.#space.head(), ...expiresIn(expiresAt), ...origin }));
+    // JSON.stringify leaves space out when undefined.
+    const text = 'next' in catchUp ? undefined : this.#fitting(JSON.stringify({ ...catchUp, ...expiresIn(expiresAt), space }));
+    socket.send(text ?? JSON.stringify({ hint: this.#space.head(), ...expiresIn(expiresAt), space }));
   }
 
   /**
@@ -258,7 +258,7 @@ export class Server<S extends Socket> {
    * Initiates full pull if cookie is missing or off history, or resumes from cursor for multi-chunk pulls.
    */
   pull(request: PullRequest, space?: string) {
-    return JSON.stringify({ ...this.#space.pull(request, this.#limit), ...(space === undefined ? {} : { space }) });
+    return JSON.stringify({ ...this.#space.pull(request, this.#limit), space });
   }
 
   /**
@@ -284,7 +284,9 @@ export class Server<S extends Socket> {
     closeSocket(this.#events, socket, pushFailed, 'push failed');
     if (before === undefined || this.#space.head().version === before) return;
     const hint = JSON.stringify({ hint: this.#space.head() });
-    for (const other of this.#sockets.getWebSockets()) if (other !== socket && other.readyState === WebSocket.OPEN) other.send(hint);
+    // The pusher's socket, closed above, is no longer open.
+    // @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/web-socket.c%2B%2B#L1047-L1060 (close marks it closing)
+    for (const other of this.#sockets.getWebSockets()) if (other.readyState === WebSocket.OPEN) other.send(hint);
   }
 
   /** Checks whether rows fits within quota tokens, refilling tokens based on elapsed time; tokens are deducted on completion in receive. */

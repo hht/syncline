@@ -19,6 +19,7 @@ function asBound(value: unknown): BindableValue {
  * numbers as int64, corrupting those beyond it; bytes as a blob; undefined as null; and any other value as its text.
  * Column names are retrieved post-execution to reflect dynamic re-compilation after schema alterations (e.g. added columns).
  * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/sql.h#L29 (a bound value is bytes, text, or a double)
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1714 (bindings must match the parameters)
  * @see https://sqlite.org/c3ref/prepare.html (sqlite3_prepare_v2 re-compilation)
  */
 function run(
@@ -30,6 +31,7 @@ function run(
 ) {
   const before = changes();
   try {
+    if (bindings.length !== statement.parameterCount) throw new Error('Wrong number of parameter bindings for SQL query.');
     if (bindings.length > 0) {
       statement.bind(bindings.map(asBound));
       for (const [index, value] of bindings.entries()) if (typeof value === 'number') bindDouble(statement, index + 1, value);

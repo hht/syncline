@@ -2,8 +2,8 @@ import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { subscriptionBytes } from '../protocol/limits.ts';
 import { isRecord } from '../protocol/parse.ts';
 import { utf8Bytes } from '../protocol/size.ts';
-import { among, literal, quote, quoteAll } from '../sqlite/sql.ts';
-import { type Query, Reject } from '../sqlite/storage.ts';
+import { among, literal, normalized, quote, quoteAll, readsElsewhere } from '../sqlite/sql.ts';
+import { type Query, Reject, statementBytes } from '../sqlite/storage.ts';
 import { fingerprintOf } from '../tables/fingerprint.ts';
 import { keyColumns, keyOf, rowId } from '../tables/keys.ts';
 import { bucketIndexPrefix } from '../tables/table-definitions.ts';
@@ -51,23 +51,17 @@ export function boundBuckets(table: string, ids: string[]) {
   if (long !== undefined) throw new Reject(`Bucket for a row in ${table} exceeds ${bucketBytes} bytes: ${long.slice(0, 100)}.`);
 }
 
-/** Checks whether a condition contains a subquery (referencing other tables) after stripping string literals and quoted identifiers. */
-const hasSubquery = (condition: string) => /\bselect\b/i.test(condition.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]/g, ''));
-
-/** Conservative condition normalization: collapses whitespace outside string literals and lowercases SQL tokens; identical semantics avoid marking rules changed. */
-const normalized = (condition: string) =>
-  condition
-    .split(/('(?:[^']|'')*')/)
-    .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ').toLowerCase()))
-    .join('')
-    .trim();
-
-/** Inside membership SQL, each inner json_array holds groupArgs items and the outer holds up to maxArgs inner arrays (SQLite default function argument limit is 127), allowing a table in at most groupArgs × maxArgs rules. */
+/**
+ * Inside membership SQL, each inner json_array holds groupArgs items, keeping both levels within the 127 arguments of a function as long as
+ * the statement fits in statementBytes, which it reaches first.
+ */
 const groupArgs = 32;
-const maxArgs = 127;
 
-/** Maximum number of bucket rules one table can belong to. */
-export const rulesPerTable = groupArgs * maxArgs;
+/**
+ * Bytes of SQL a table's membership may take: what remains of a statement after the rest of the longest one holding it (finding rows by
+ * key, counting rows), which names each column at most three times at under 30 more bytes each, beside under 500 bytes of fixed text.
+ */
+const membershipBytes = (columns: string[]) => statementBytes - 3 * (utf8Bytes(quoteAll(columns)) + 30 * columns.length) - 500;
 
 /**
  * Query lane for scanning a table: `where` and `bindings` filter rows along this lane (using only this table's columns); shared spaces
@@ -106,25 +100,46 @@ export class Buckets {
       }),
     );
     for (const [name, members] of Object.entries(rules)) this.#rules.set(name, parseRule(name, members, columns));
-    for (const table of columns.keys())
-      if (this.#on(table).length > rulesPerTable)
-        throw new Error(`Table ${table} belongs to ${this.#on(table).length} bucket rules, exceeding the limit of ${rulesPerTable}.`);
+    for (const [table, list] of columns) {
+      const room = membershipBytes([...list.keys()]);
+      const bytes = utf8Bytes(this.membership(table));
+      if (bytes > room)
+        throw new Error(
+          `Bucket rules covering ${table} take ${bytes} bytes of SQL, beyond the ${room} a statement leaves them: use fewer rules or shorter filters.`,
+        );
+    }
     const most = (name: string, { by }: Member) => 2 * (by.length === 0 ? utf8Bytes(bucketId([name])) : bucketBytes) + 3;
     this.reserve =
       Math.max(0, ...[...columns.keys()].map((table) => this.#on(table).reduce((total, [name, member]) => total + most(name, member), 0))) +
       2;
   }
 
-  /** Verifies filter SQL against storage (of one table, when given), catching typos before the first pull or a partial index uses it. */
+  /**
+   * Verifies filter SQL against storage (of one table, when given), then each table's membership SQL combining them, catching typos and
+   * limits a filter meets alone but not combined (expression depth) before the first write, pull, or partial index uses it.
+   */
   check(query: Query, only?: string) {
+    const run = (sql: string, failure: string) => {
+      try {
+        query(sql);
+      } catch (error) {
+        throw new Error(`${failure}: ${String(error)}`, { cause: error });
+      }
+    };
+    const wanted = (table: string) => only === undefined || only === table;
     for (const [name, { tables }] of this.#rules)
       for (const [table, member] of tables)
-        if (only === undefined || only === table)
-          try {
-            query(`SELECT 1 FROM ${quote(table)} WHERE ${memberWhere(member, [])} LIMIT 0`);
-          } catch (error) {
-            throw new Error(`Bucket rule "${name}" filter on "${table}" fails in SQLite: ${String(error)}`, { cause: error });
-          }
+        if (wanted(table))
+          run(
+            `SELECT 1 FROM ${quote(table)} WHERE ${memberWhere(member, [])} LIMIT 0`,
+            `Bucket rule "${name}" filter on "${table}" fails in SQLite`,
+          );
+    for (const table of new Set([...this.#rules.values()].flatMap(({ tables }) => [...tables.keys()])))
+      if (wanted(table))
+        run(
+          `SELECT ${this.membership(table)} FROM ${quote(table)} LIMIT 0`,
+          `Bucket rules covering "${table}" fail in SQLite once combined`,
+        );
   }
 
   covers(table: string) {
@@ -161,10 +176,10 @@ export class Buckets {
     return `json_array(${groups.join(', ')})`;
   }
 
-  /** Parses canonical bucket IDs from a membership SQL result, sorted lexicographically. */
+  /** Parses canonical bucket IDs from a membership SQL result, in rule name order. */
   idsOf(value: unknown) {
     const groups = JSON.parse(String(value)) as (Bucket | null)[][];
-    return groups.flatMap((items) => items.flatMap((bucket) => (bucket ? [bucketId(bucket)] : []))).sort();
+    return groups.flatMap((items) => items.flatMap((bucket) => (bucket ? [bucketId(bucket)] : [])));
   }
 
   /** Checks whether row membership intersects with the subscription. */
@@ -320,8 +335,8 @@ function memberOf(name: string, table: string, member: unknown): BucketTable {
 /** Validates and resolves bucket column types for a table within a rule: table must be synced, bucket columns must exist, and filter must not contain subqueries. */
 function typesOf(name: string, table: string, by: string[], where: string | undefined, known: Map<string, ColumnType> | undefined) {
   if (!known) throw new Error(`Bucket rule "${name}" table "${table}" is not a synced table in the shared space`);
-  if (where !== undefined && hasSubquery(where))
-    throw new Error(`Bucket rule "${name}" filter on "${table}" contains a subquery: "${where}"`);
+  const elsewhere = where === undefined ? undefined : readsElsewhere(where);
+  if (elsewhere) throw new Error(`Bucket rule "${name}" filter on "${table}" ${elsewhere}: "${where}"`);
   return by.map((column) => {
     const type = known.get(column);
     if (!type) throw new Error(`Bucket rule "${name}" bucket column "${table}.${column}" does not exist`);

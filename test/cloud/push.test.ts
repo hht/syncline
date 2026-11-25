@@ -143,19 +143,21 @@ test('sequence gap (earlier mutation missing): skips mutation, emits write.skipp
   expect(space.push([put('a', 3)])).toBeUndefined();
 });
 
-/** Server instance with open connections for phone and tablet; events collects cloud events. */
+/** Server instance with open connections for phone and tablet and one already closing; events collects cloud events. */
 function online() {
   const cloud = cloudStorage(createNote);
   const events: SynclineEvent[] = [];
   const phone = new RecordingSocket();
   const tablet = new RecordingSocket();
-  const sockets = { acceptWebSocket: () => undefined, getWebSockets: () => [phone, tablet] };
+  const closing = new RecordingSocket();
+  closing.readyState = WebSocket.CLOSING;
+  const sockets = { acceptWebSocket: () => undefined, getWebSockets: () => [phone, tablet, closing] };
   const server = new Server(sockets, new Space(cloud, [note]), undefined, (event) => events.push(event));
-  return { cloud, events, phone, tablet, server };
+  return { cloud, events, phone, tablet, closing, server };
 }
 
 test('push processing fails after earlier writes committed: closes pusher with 1011, sends hint to other online devices without poke to catch up via pull', () => {
-  const { cloud, phone, tablet, server } = online();
+  const { cloud, phone, tablet, closing, server } = online();
   failNoteWrite(cloud, 2);
   tablet.sent.length = 0;
 
@@ -163,6 +165,7 @@ test('push processing fails after earlier writes committed: closes pusher with 1
   expect(phone.closed).toEqual([1011]);
   expect(tablet.closed).toEqual([]);
   expect(tablet.sent.map((text) => JSON.parse(text))).toEqual([{ hint: { version: 1, nonce: expect.any(Number) } }]);
+  expect([phone.sent, closing.sent]).toEqual([[], []]);
 });
 
 test('push processing fails before any write commits: closes pusher socket only, other devices unaffected', () => {
@@ -171,17 +174,20 @@ test('push processing fails before any write commits: closes pusher socket only,
 
   expect(() => server.receive(phone, JSON.stringify([put('c1', 1)]))).toThrow('disk I/O error');
   expect(phone.closed).toEqual([1011]);
-  expect(tablet.closed).toEqual([]);
+  expect([tablet.closed, tablet.sent]).toEqual([[], []]);
 });
 
-test('storage failure reading head version: closes pusher with 1011 and emits push.failed', () => {
-  const { cloud, events, phone, server } = online();
+test('a storage failure reading the head version closes the pusher with 1011, emits push.failed, and hints no one, as nothing committed', () => {
+  const { cloud, events, phone, tablet, server } = online();
+  // Fails once, so reading the head again after the failure would find it.
+  const exec = cloud.sql.exec;
   cloud.sql.exec = () => {
+    cloud.sql.exec = exec;
     throw new Error('SQLITE_IOERR: disk I/O error');
   };
 
   expect(() => server.receive(phone, JSON.stringify([put('c1', 1)]))).toThrow('disk I/O error');
-  expect(phone.closed).toEqual([1011]);
+  expect([phone.closed, tablet.sent]).toEqual([[1011], []]);
   expect(events).toContainEqual({ type: 'push.failed', reason: 'SQLITE_IOERR: disk I/O error' });
 });
 
@@ -205,6 +211,11 @@ test('write quota: batch exceeding available tokens (burst at most, however long
     vi.advanceTimersByTime(2000);
     server.receive(phone, JSON.stringify([put('c1', 4), put('c1', 5), put('c1', 6)]));
     expect(notes(cloud)).toHaveLength(6);
+    // The batch left a deficit of one token, which a second at 1 row per second only repays.
+    vi.advanceTimersByTime(1000);
+    server.receive(phone, JSON.stringify([put('c1', 7)]));
+    expect(phone.closed).toEqual([1013, 1013]);
+    expect(notes(cloud)).toHaveLength(6);
   } finally {
     vi.useRealTimers();
   }
@@ -220,6 +231,11 @@ test('a write quota or daily cap that is not a positive finite number throws on 
     expect(build({ dailyWrites: bad })).toThrow('dailyWrites must be a positive finite number');
   }
   expect(build({ quota: { rate: 0.5, burst: 2 }, dailyWrites: 6 })).not.toThrow();
+  for (const [bad, text] of [
+    [null, 'null'],
+    [5, '5'],
+  ] as const)
+    expect(build({ quota: bad })).toThrow(`writeQuota must be { rate, burst }: ${text}`);
 });
 
 test('a pushed write bills 2 rows besides the rows it changes, as limits.md tells integrators: grouping rows in one write, or writes in one push, saves them', () => {

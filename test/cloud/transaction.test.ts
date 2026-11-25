@@ -43,12 +43,18 @@ test('server write reuses the same object across deletions: queued deletions sna
   ]);
 });
 
-test.for(['update', 'upsert'] as const)('a server %s giving only the primary key touches the row, so devices receive it again', (write) => {
-  const space = new Space(cloudStorage('CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)'), [item]);
+test.for(['update', 'upsert'] as const)('a server %s sets the key, which rewrites its indexes, only given no other column', (write) => {
+  // SQLite fires an UPDATE OF trigger only when the statement sets that column. @see https://sqlite.org/lang_createtrigger.html
+  const storage = cloudStorage('CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT)', 'CREATE TABLE rewrite (id INTEGER PRIMARY KEY)');
+  storage.sql.exec('CREATE TRIGGER keyed AFTER UPDATE OF id ON item BEGIN INSERT OR IGNORE INTO rewrite VALUES (new.id); END');
+  const space = new Space(storage, [item]);
+  const rewrites = () => storage.sql.exec('SELECT id FROM rewrite').toArray().length;
   space.mutate((tx) => tx.insert(item, { id: 1, name: 'stamp' }));
-  const base = space.head();
-  space.mutate((tx) => tx[write](item, { id: 1 }));
-  expect(pushedSince(space, base).patch).toEqual([{ op: 'put', table: 'item', key: { id: 1 }, row: { id: 1, name: 'stamp' } }]);
+  space.mutate((tx) => tx[write](item, { id: 1, name: 'doorbell', extra: 'x' } as never));
+  expect(rewrites()).toBe(0);
+  // Giving only the key (an undefined column is not given) still touches the row, so devices receive it again.
+  const { patch } = space.mutate((tx) => tx[write](item, { id: 1, name: undefined }));
+  expect([rewrites(), patch]).toEqual([1, [{ op: 'put', table: 'item', key: { id: 1 }, row: { id: 1, name: 'doorbell' } }]]);
 });
 
 test.for([{ name: 'stamp' }, { id: null, name: 'stamp' }])(

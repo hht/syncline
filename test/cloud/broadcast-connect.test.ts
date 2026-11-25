@@ -1,19 +1,58 @@
-import { expect, test } from 'vitest';
-import { pullNeeded } from '../../src/protocol/messages.ts';
+import { expect, test, vi } from 'vitest';
+import { expired, pullNeeded } from '../../src/protocol/messages.ts';
 import { RecordingSocket } from '../support/test-sockets.ts';
 import { last, setup, subscriptions, unsent } from './test-broadcast.ts';
 
 // Connecting to a broadcast shard: connections it closes at once, how closing connections leave the expiry that schedules its next
 // alarm, and what one connection's catch-up leaves untouched for the others.
 
-test('a device connecting without a cookie is closed as needing a pull, and a closing connection does not set the next expiry', async () => {
-  const { shard, connect } = await setup();
+test('a device connecting without a cookie is closed as needing a pull, and a closing connection does not set the next expiry, the earliest open one does', async () => {
+  const { shard, connect, events } = await setup();
   const at = Date.now() + 60_000;
   const uncookied = new RecordingSocket();
   await shard().accept(uncookied, null, at - 1000, subscriptions.public);
   expect(uncookied.closed).toEqual([pullNeeded]);
-  await connect('public', at);
+  expect(events).toEqual([{ type: 'connection.closed', code: pullNeeded, reason: 'no cookie' }]);
+  await connect('public', at + 1000);
+  await connect('admin', at);
   expect(shard().closeExpired()).toBe(at);
+});
+
+test('an alarm closes a connection whose token expires at that very millisecond, as expired', async () => {
+  const { shard, connect, events } = await setup();
+  const at = Date.now() + 60_000;
+  const expiring = await connect('public', at);
+  const open = await connect('admin', at + 1);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(at);
+  const next = shard().closeExpired();
+  vi.useRealTimers();
+  expect(next).toBe(at + 1);
+  expect([expiring.closed, open.closed]).toEqual([[expired], []]);
+  expect(events).toEqual([{ type: 'connection.closed', code: expired, reason: 'expired' }]);
+});
+
+test('a connection closing while its catch-up query is out gets no catch-up', async () => {
+  const { shard, cabinet } = await setup();
+  const socket = new RecordingSocket();
+  const accepting = shard().accept(socket, cabinet.cookie(), Number.MAX_SAFE_INTEGER, subscriptions.public);
+  socket.readyState = WebSocket.CLOSING;
+  await accepting;
+  expect(socket.sent).toEqual([]);
+});
+
+test('a connection asks the shared space again once the last answer is exactly the query interval old', async () => {
+  const { connect, asked } = await setup();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const start = Date.now();
+  await connect();
+  vi.setSystemTime(start + 4999);
+  await connect();
+  expect(asked).toEqual(['latest']);
+  vi.setSystemTime(start + 5000);
+  await connect();
+  vi.useRealTimers();
+  expect(asked).toEqual(['latest', 'latest']);
 });
 
 test('the answer to a connecting device catches up that connection only: a round still on its way to the shard reaches the devices already connected', async () => {

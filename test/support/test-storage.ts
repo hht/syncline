@@ -10,15 +10,30 @@ const sqlite3 = await sqlite3InitModule();
 /**
  * Test double for Durable Object ctx.storage: SQLite database with integrator tables created as WITHOUT ROWID;
  * image() exports database for simulating PITR.
- * Enforces Cloudflare Durable Object limits: 2 MB per value/row, 100 KB per statement, 100 parameters.
- * @see https://developers.cloudflare.com/durable-objects/platform/limits/ (SQL storage limits)
+ * Sets the defensive mode and every limit Durable Object SQL sets, 2 MB per value or row and 100 KB per statement among them.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1478-L1499
  */
 export function cloudStorage(...schema: string[]) {
-  const db = open(schema.map((statement) => `${statement} WITHOUT ROWID`));
+  const db = open([]);
   const { capi } = sqlite3;
-  capi.sqlite3_limit(db, capi.SQLITE_LIMIT_LENGTH, valueBytes);
-  capi.sqlite3_limit(db, capi.SQLITE_LIMIT_SQL_LENGTH, 100_000);
-  capi.sqlite3_limit(db, capi.SQLITE_LIMIT_VARIABLE_NUMBER, 100);
+  capi.sqlite3_db_config(db, capi.SQLITE_DBCONFIG_DEFENSIVE, 1, 0);
+  for (const [limit, value] of [
+    [capi.SQLITE_LIMIT_LENGTH, valueBytes],
+    [capi.SQLITE_LIMIT_SQL_LENGTH, 100_000],
+    [capi.SQLITE_LIMIT_COLUMN, 100],
+    [capi.SQLITE_LIMIT_EXPR_DEPTH, 100],
+    [capi.SQLITE_LIMIT_COMPOUND_SELECT, 5],
+    [capi.SQLITE_LIMIT_VDBE_OP, 250_000],
+    [capi.SQLITE_LIMIT_FUNCTION_ARG, 127],
+    [capi.SQLITE_LIMIT_ATTACHED, 0],
+    [capi.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50],
+    [capi.SQLITE_LIMIT_VARIABLE_NUMBER, 100],
+    [capi.SQLITE_LIMIT_TRIGGER_DEPTH, 10],
+    [capi.SQLITE_LIMIT_WORKER_THREADS, 0],
+  ] as const)
+    capi.sqlite3_limit(db, limit, value);
+  // After the limits, so the test schema meets them too.
+  for (const statement of schema) db.exec(`${statement} WITHOUT ROWID`);
   return asStorage(db);
 }
 
