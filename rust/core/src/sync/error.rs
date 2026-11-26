@@ -54,14 +54,9 @@ impl Failure {
 
     #[must_use]
     pub fn schema(found: Incompatibility) -> Self {
-        let names = found.names.join(", ");
-        let message = if found.kind == "retired" {
-            format!("schema uses retired tables or columns ({names}); app update required")
-        } else {
-            format!("cloud schema does not yet have these tables or columns ({names}); wait for cloud deployment to finish")
-        };
+        // JavaScript rebuilds SchemaMismatch, message included, from `found`.
         Failure {
-            message,
+            message: format!("schema mismatch with the cloud ({}: {})", found.kind, found.names.join(", ")),
             kind: Some(Kind::Schema(found)),
         }
     }

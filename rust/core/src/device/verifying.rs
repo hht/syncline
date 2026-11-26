@@ -36,31 +36,30 @@ impl Device {
         }
     }
 
-    /// Steps through verification; returns [`Progress::Done(None)`] if verification is not active. Anything but more steps ends it.
+    /// Steps through verification; returns [`Progress::Done(None)`] if verification is not active. A step returning anything but more steps ends it;
+    /// an error reading the device state before stepping leaves it for the caller to abandon.
     ///
     /// # Errors
     ///
     /// Returns an error if database operations fail.
     pub fn verify_step(&mut self, live: bool, now: f64) -> Result<Progress, Error> {
-        let snapshot = self.moment(live);
+        let (mark, keys, cookie) = self.moment(live)?;
         let db = self.db.connection();
         // Never empty: a round exists only after `verify_begin` found the verifier, which is set only at opening
         let Some(verifier) = &mut self.verifier else {
             return Ok(Progress::Done(None));
         };
-        let progress = snapshot.and_then(|(mark, keys, cookie)| {
-            let moment = Moment {
+        verifier.step(
+            db,
+            &Moment {
                 live,
                 mark,
                 cookie,
                 keys: &keys,
-            };
-            verifier.step(db, &moment, &mut self.effects, now)
-        });
-        if !matches!(progress, Ok(Progress::More)) {
-            verifier.stop();
-        }
-        progress
+            },
+            &mut self.effects,
+            now,
+        )
     }
 
     /// Captures snapshot of device state: sync state mark (cookie JSON when upload queue is empty and not staging), primary keys per synced table, and cookie.

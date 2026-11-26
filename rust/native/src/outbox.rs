@@ -20,11 +20,8 @@ struct State {
 impl Outbox {
     pub fn push(&self, instructions: impl IntoIterator<Item = String>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = state.waiting.len();
         state.waiting.extend(instructions);
-        if state.waiting.len() > before {
-            self.ready.notify_one();
-        }
+        self.ready.notify_one();
     }
 
     pub fn finish(&self) {

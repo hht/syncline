@@ -155,8 +155,9 @@ fn shortest(number: f64) -> (String, i32) {
     };
     let (digits, exponent) = parts(&format!("{number:e}"));
     // Two equally close k-digit strings both read back only if their spacing (at least the number times 10^-k) is within the spacing of
-    // normal doubles (the number times at most 2^-52), so ties need 16 digits; subnormals are spaced wider and are checked whatever k is.
-    if digits.len() < 16 && number >= f64::MIN_POSITIVE {
+    // normal doubles (the number times at most 2^-52), so ties need 16 digits. Subnormals are spaced wider, but a tie below 10^-307 needs
+    // 5^308 to divide 2N + 1 (see below), while N has fewer than 16 digits.
+    if digits.len() < 16 {
         return (digits, exponent);
     }
     // A double's exact decimal expansion has at most 767 significant digits.

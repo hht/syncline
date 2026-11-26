@@ -61,7 +61,8 @@ pub fn sized_by(columns: &[String]) -> String {
 
 /// IN condition matching column tuple against rows, returned as batches of `(condition, json_param)`.
 /// Passes values as a single JSON array parameter to bypass SQLite bind parameter limits.
-/// Each parameter must stay within single-value limits, bounded by `VALUE_CHARS` characters (JS UTF-16 code units).
+/// Each parameter stays within single-value limits: at most `VALUE_CHARS` + 2 characters (JS UTF-16 code units), brackets included,
+/// unless a single row is longer and takes a parameter alone.
 #[must_use]
 pub fn among(columns: &[String], rows: &[Row]) -> Vec<(String, String)> {
     let extract: Vec<String> = (0..columns.len())
