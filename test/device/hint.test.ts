@@ -2,10 +2,10 @@ import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk, Poke, Reset } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
-import { project, pullRest, schema, viewer } from '../support/test-cabinet.ts';
+import { project, pullOne, pullRest, schema, viewer } from '../support/test-cabinet.ts';
 import { Device } from '../support/test-device.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
-import { landedThenHinted } from './test-shared-mirror.ts';
+import { landedThenHinted, setup } from './test-shared-mirror.ts';
 
 // How to pull after receiving a hint (a notification carrying only version without changes): caches behind the entry point store
 // by URL, next request from devices at the same version lands on the same URL.
@@ -52,4 +52,24 @@ test('a hinted target the device reached stays, as Receive in model/Shared.tla d
   expect([cabinet.cookie(), cabinet.behind()]).toEqual([space.head(), false]);
   expect(await cabinet.receive({ base: space.head(), reset: true })).toBe(true);
   expect(cabinet.pullRequest()).toEqual({ cookie: null, atLeast: 2, incarnation: space.round(0).incarnation });
+});
+
+test('spoofed hint naming a version the cloud reaches later: the real hint for that version, heard while the pull below the lower bound is in flight, is kept and pulled', async () => {
+  const { space, cabinet, publish } = setup();
+  publish('p1');
+  await pullRest(cabinet, space);
+  const incarnation = space.round(0).incarnation;
+  await cabinet.notified({ hint: { version: 3, nonce: 999 }, incarnation }, false);
+  const request = cabinet.pullRequest();
+  expect(request).toMatchObject({ atLeast: 3 });
+  publish('p2');
+  const answer = pullOne(space, request);
+  publish('p3');
+  await cabinet.notified({ hint: space.head(), incarnation }, true);
+  expect(await cabinet.receive(answer)).toBe(true);
+  expect(cabinet.cookie()?.version).toBe(2);
+  // The real version 3 has another nonce than the spoofed one, so it replaces the target the below-floor answer then keeps
+  expect(cabinet.behind()).toBe(true);
+  await pullRest(cabinet, space);
+  expect(cabinet.cookie()).toEqual(space.head());
 });
