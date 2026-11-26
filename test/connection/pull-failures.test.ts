@@ -1,6 +1,7 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { receiveTimeout } from '../../src/expo/shell.ts';
+import { protocolVersion } from '../../src/protocol/version.ts';
 import { type ConnectionOptions, Device, type Mirror } from '../support/test-device.ts';
 import { flush } from '../support/test-drive.ts';
 import { captureReported } from '../support/test-errors.ts';
@@ -122,5 +123,20 @@ test('a pull an auth proxy answers 200 with its sign-in page keeps the pending w
   expect(fetched).toHaveLength(1);
   await retried(timers, fetched);
   expect(device.private.pendingCount()).toBe(1);
+  connection.stop();
+});
+
+test('a 409 naming the device protocol version itself (a garbled answer) reads as an older cloud: retries with backoff without updateNeeded', async () => {
+  const backoffs: number[] = [];
+  const connection = await pulled(
+    async () => new Response(String(protocolVersion), { status: 409 }),
+    (_, delay) => {
+      if (delay !== receiveTimeout) backoffs.push(delay);
+      return () => undefined;
+    },
+  );
+  const older = new Error(`cloud sync protocol is older (version ${protocolVersion}); wait for cloud deployment to finish`);
+  expect(connection.status()).toMatchObject({ connected: false, connecting: true, updateNeeded: false, downloadError: older });
+  expect(backoffs).toHaveLength(1);
   connection.stop();
 });

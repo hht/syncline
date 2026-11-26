@@ -113,3 +113,13 @@ test('a stale final chunk without the next position to continue from fails, leav
   await pullRest(cabinet, space, serve);
   expectCaughtUp();
 });
+
+test('stale final chunk staged, then a hint above every cloud version: the floor carries that target, and the answer below it drops the target', async () => {
+  const { space, cabinet, serve, boundary, expectCaughtUp } = await withStaleFinal();
+  for (let step = 0; step < 2; step += 1) expect(await cabinet.receive(serve(cabinet.pullRequest()))).toBe(true);
+  await cabinet.notified({ hint: { version: 10, nonce: 1 }, incarnation: space.round(0).incarnation }, false);
+  const requests = await pullRest(cabinet, space, serve);
+  expect(requests[0]).toEqual(expect.objectContaining({ cursor: boundary, atLeast: 10 }));
+  expectCaughtUp();
+  expect(cabinet.behind()).toBe(false);
+});

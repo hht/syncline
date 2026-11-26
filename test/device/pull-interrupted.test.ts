@@ -134,3 +134,16 @@ test('error mid-write when staging a chunk (disk full, process killed): staged c
   await pullRest(space, device);
   expect(both(storage)).toEqual(both(cloud));
 });
+
+test('an I/O error bulk-writing the staged rows of a landing pull fails the landing instead of writing row by row: cookie unchanged, the next pull lands', async () => {
+  const { space, storage, device, pullToEqual } = filled();
+  await pullRest(space, device);
+  const cookie = device.private.cookie();
+  for (const id of ['w1', 'w2', 'w3']) space.mutate((tx) => tx.update(workbook, { id, note: `${id} modified` }));
+  let final = space.pull(device.private.pullRequest(), 1);
+  for (; !('cookie' in final); final = space.pull(device.private.pullRequest(), 1)) expect(await device.private.receive(final)).toBe(true);
+  failOnce(storage, 'INSERT INTO "workbook" ("id", "note", "_extra") SELECT');
+  await expect(device.private.receive(final)).rejects.toThrow(injectedError);
+  expect(device.private.cookie()).toEqual(cookie);
+  await pullToEqual();
+});

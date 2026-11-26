@@ -29,6 +29,7 @@ fn reply(handle: *const Handle, call: &Json) -> Json {
 
 #[test]
 fn a_database_opens_answers_and_closes_through_the_c_interface_and_its_files_are_removable_once_freed() {
+    let _watchdog = crate::watchdog();
     let directory = std::env::temp_dir().join(format!("syncline-ffi-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = CString::new(directory.join("test.db").to_str().unwrap()).unwrap();

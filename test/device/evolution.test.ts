@@ -83,6 +83,12 @@ test.for([
   expect(() => new Device(deviceStorage(createWorkbook), synced, { localOnly, retired: [retired] })).toThrow(`retired names (${retired})`);
 });
 
+test('a retired column of a table the app keeps outside sync stays: only synced tables lose retired columns', () => {
+  const storage = deviceStorage(createWorkbook, 'CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)');
+  new Device(storage, [workbook], { retired: ['notes.body'] }).close();
+  expect(columnsOf(storage, 'notes')).toEqual(['id', 'body']);
+});
+
 test('app rolls back to not recognizing tag and upgrades back: changes during rollback (including deletes) untracked, refetched entirely after upgrade, pending writes preserved and acknowledged as usual', async () => {
   const { space, storage } = await synced();
   const rolledBack = new Device(storage, [workbookWithRuns]);

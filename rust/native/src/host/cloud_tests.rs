@@ -66,12 +66,21 @@ pub(super) struct Device {
     ids: Cell<u64>,
     /// Latest sync status of each channel delivered so far.
     statuses: RefCell<HashMap<String, Json>>,
+    /// Last, so it outlives the joins in dropping the device.
+    _watchdog: std::sync::mpsc::Sender<()>,
 }
 
 impl Device {
     /// Opens a device on the private space `space`: a reader thread answers its token requests with a valid token (subscribing
     /// shared spaces to every bucket) and passes every write's validation, delivering the remaining instructions.
     pub(super) fn open(name: &str, space: &str) -> Device {
+        Device::open_with(name, space, &synced())
+    }
+
+    /// Like [`Device::open`], with the opening options `options`.
+    fn open_with(name: &str, space: &str, options: &Json) -> Device {
+        // Every test opening a device syncs through the local cloud: started first, its startup does not count against the watchdog.
+        cloud();
         let directory = std::env::temp_dir().join(format!("syncline-cloud-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let handle = Arc::new(Handle::start(directory.join("test.db")));
@@ -106,8 +115,9 @@ impl Device {
             directory,
             ids: Cell::new(0),
             statuses: RefCell::default(),
+            _watchdog: crate::watchdog(),
         };
-        assert_eq!(device.call(json!({ "type": "open", "options": synced() })).get("error"), None);
+        assert_eq!(device.call(json!({ "type": "open", "options": options })).get("error"), None);
         device
     }
 
@@ -238,6 +248,23 @@ fn a_write_reaches_a_connected_device_live_and_a_later_one_by_pull() {
     let later = Device::open("later", space);
     later.connect(cloud());
     later.until("SELECT id, text FROM note", &landed);
+}
+
+#[test]
+fn a_first_sync_spends_the_verification_budget_of_a_day_starting_at_the_current_time() {
+    let millis = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0;
+    let mut options = synced();
+    options["checksum"] = json!({});
+    let device = Device::open_with("budget", "budget", &options);
+    let before = millis();
+    device.connect(cloud());
+    device.until_live("");
+    let after = millis();
+    // A device that has never verified asks for a checksum on its first pull, spending rows from the day's budget.
+    let read = device.query("SELECT day, spent FROM _syncline_verified WHERE space = ''");
+    let (day, spent) = (read[0][0].as_f64().unwrap(), read[0][1].as_i64().unwrap());
+    assert!(before <= day && day <= after, "{before} <= {day} <= {after}");
+    assert!(spent > 0, "{spent}");
 }
 
 #[test]

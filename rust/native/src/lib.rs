@@ -97,3 +97,28 @@ impl Drop for Handle {
         }
     }
 }
+
+/// Ends the test process, naming the calling test, unless the returned guard drops within 30 seconds: a wait that never ends,
+/// in the test or in a `Drop` that joins a thread, then fails `cargo test` instead of hanging it. Hold the guard where it drops
+/// after every handle of the test, such as the last field of a test helper.
+#[cfg(test)]
+fn watchdog() -> Sender<()> {
+    use std::io::Write;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
+    const LIMIT: Duration = Duration::from_secs(30);
+    // libtest runs each test on a thread named after it.
+    let test = std::thread::current().name().unwrap_or("unnamed").to_owned();
+    let (guard, disarmed) = channel();
+    std::thread::spawn(move || {
+        if disarmed.recv_timeout(LIMIT) == Err(RecvTimeoutError::Timeout) {
+            // Written to the stderr handle rather than through eprintln!, which libtest captures, and whose capture this exit discards.
+            let _ = writeln!(
+                std::io::stderr(),
+                "test {test} still running after {LIMIT:?}: a wait in it never ends"
+            );
+            std::process::exit(101);
+        }
+    });
+    guard
+}

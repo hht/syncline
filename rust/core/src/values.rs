@@ -117,6 +117,27 @@ pub fn json_of(value: ValueRef<'_>) -> Result<Json, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn written_counts_the_rows_this_statement_changed() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, note TEXT); INSERT INTO t (note) VALUES ('a'), ('b'), ('c')")
+            .unwrap();
+        let updated = execute(&db, "UPDATE t SET note = ? WHERE id <= 2", &[json!("z")]).unwrap();
+        assert_eq!(updated.written, 2);
+    }
+
+    // SQLite keeps integers and reals apart (typeof, text columns), and JS numbers within the safe range are integers.
+    #[test]
+    fn numbers_bind_as_integers_up_to_the_largest_safe_integer_and_as_reals_past_it() {
+        let db = Connection::open_in_memory().unwrap();
+        let kind = |number: Json| execute(&db, "SELECT typeof(?)", &[number]).unwrap().rows;
+        assert_eq!(kind(json!(5)), [[json!("integer")]]);
+        assert_eq!(kind(json!(-9_007_199_254_740_991_i64)), [[json!("integer")]]);
+        assert_eq!(kind(json!(9_007_199_254_740_992_i64)), [[json!("real")]]);
+        assert_eq!(kind(json!(1.5)), [[json!("real")]]);
+    }
 
     // JS encodes only byte arrays and infinities as arrays and objects; anything else reaching the core is a malformed call.
     #[test]

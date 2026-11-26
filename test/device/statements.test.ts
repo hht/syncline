@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { remoteDatabase } from '../../src/expo/remote-database.ts';
 import type { Database } from '../../src/expo/syncline.ts';
 import { Device } from '../support/test-device.ts';
-import { deviceStorage } from '../support/test-storage.ts';
+import { deviceStorage, faultable, starvedPrefix } from '../support/test-storage.ts';
 
 // Allowed statements in local writes and UI queries: allow only reads (SELECT, WITH, VALUES) and row mutations in local writes
 // (INSERT, UPDATE, DELETE, REPLACE); transaction control, PRAGMA, DDL, ATTACH, EXPLAIN, etc. are rejected to avoid uncommitted
@@ -160,6 +160,17 @@ test('transaction rolled back by SQLite inside local write (OR ROLLBACK on confl
 
   await device.write(async (execute) => execute("INSERT OR ROLLBACK INTO note (id) VALUES ('z')", []));
   expect(notes()).toEqual([{ id: 'dup' }, { id: 'z' }]);
+});
+
+test('a statement in a local write that runs out of memory compiling throws that error, and the write rolls back without staging', async () => {
+  const { storage, device, notes } = opened();
+  const { starve } = faultable(storage);
+  const writing = device.write(async (execute) => {
+    starve(1);
+    execute("INSERT INTO note (id) VALUES ('n1')", []);
+  });
+  await expect(writing).rejects.toThrow(starvedPrefix);
+  expect([storage.inTransaction(), notes(), device.private.pending()]).toEqual([false, [], []]);
 });
 
 test('reads fail on integers beyond the JS safe range at both ends, including the 64-bit minimum (whose absolute value overflows)', async () => {

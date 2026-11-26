@@ -134,6 +134,28 @@ mod tests {
     }
 
     #[test]
+    fn each_address_tried_serially_gets_an_equal_share_of_the_time_remaining() {
+        let addresses: [SocketAddr; 3] = ["192.0.2.1:443", "192.0.2.2:443", "192.0.2.3:443"].map(|address| address.parse().unwrap());
+        let shares = std::sync::Mutex::new(Vec::new());
+        let refused = |_, share: Duration| -> Result<(), ()> {
+            shares.lock().unwrap().push(share);
+            Err(())
+        };
+        assert_eq!(serial(&addresses, Instant::now() + TIMEOUT, &refused), Err(Some(())));
+        // 30 s over three addresses, then what remains over two, then all of it to the last; each read a little after the deadline was set,
+        // the last by all the delay since, which machine load stretches. A mistaken split puts some share at least 5 s off.
+        let expected = [10_000, 15_000, 30_000].map(Duration::from_millis);
+        let shares = shares.into_inner().unwrap();
+        assert_eq!(shares.len(), 3);
+        for (share, expected) in shares.iter().zip(expected) {
+            assert!(
+                *share <= expected && expected.abs_diff(*share) < Duration::from_secs(2),
+                "{shares:?}"
+            );
+        }
+    }
+
+    #[test]
     fn addresses_left_when_the_deadline_passes_are_not_tried_and_the_first_error_is_returned() {
         let (first, second): (SocketAddr, SocketAddr) = ("192.0.2.1:443".parse().unwrap(), "192.0.2.2:443".parse().unwrap());
         let tried = std::sync::Mutex::new(Vec::new());

@@ -40,18 +40,22 @@ mod tests {
 
     #[test]
     fn uuid_has_version_four_and_valid_variant_and_is_unique() {
-        let id = uuid();
-        assert_eq!(id.len(), 36);
-        assert_eq!(&id[14..15], "4");
-        assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));
-        assert!(id.chars().all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        assert_ne!(uuid(), id);
+        // A variant bit left random passes the check in all 64 with odds of 2^-64.
+        let ids: Vec<String> = (0..64).map(|_| uuid()).collect();
+        for id in &ids {
+            assert_eq!(id.len(), 36);
+            assert_eq!(&id[14..15], "4");
+            assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"), "{id}");
+            assert!(id.chars().all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        }
+        assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len());
     }
 
     #[test]
-    fn random_within_zero_to_one() {
-        for _ in 0..1000 {
-            assert!((0.0..1.0).contains(&random()));
-        }
+    fn random_within_zero_to_one_and_spread_across_it() {
+        let draws: Vec<f64> = (0..1000).map(|_| random()).collect();
+        assert!(draws.iter().all(|draw| (0.0..1.0).contains(draw)));
+        // Uniform draws all in one half of the range have odds of 2^-999.
+        assert!(draws.iter().any(|draw| *draw < 0.5) && draws.iter().any(|draw| *draw >= 0.5));
     }
 }

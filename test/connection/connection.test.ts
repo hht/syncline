@@ -240,3 +240,39 @@ test('a token with characters outside HTTP tokens (base64 /, =, comma, space) tr
   expect(space.pull({ cookie: null }, 1000).patch).toContainEqual(expect.objectContaining({ row: { id: 'n1' } }));
   connection.stop();
 });
+
+test('start() while started, reconnect() while stopped or resyncing, and a resync superseded by restarting request no token', async () => {
+  let tokens = 0;
+  const { device, connection } = await heartbeat({
+    token: async () => {
+      tokens += 1;
+      return 'valid';
+    },
+  });
+  connection.stop();
+  connection.reconnect();
+  expect(connection.status().connecting).toBe(false);
+  await expect(connection.resync()).rejects.toThrow('sync has not started');
+  connection.start();
+  connection.start();
+  await flush();
+  expect(tokens).toBe(2);
+
+  const { promise: gate, resolve } = Promise.withResolvers<void>();
+  const open = write(device, () => gate);
+  const resynced = connection.resync();
+  connection.reconnect();
+  await flush();
+  expect(tokens).toBe(2);
+  connection.stop();
+  await expect(resynced).rejects.toThrow('sync has stopped');
+  connection.start();
+  await flush();
+  expect(tokens).toBe(3);
+  // The resync queued behind the write lands after the restart began its own attempt: it does not start another
+  resolve();
+  await open;
+  await flush();
+  expect(tokens).toBe(3);
+  connection.stop();
+});

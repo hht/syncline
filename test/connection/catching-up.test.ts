@@ -45,8 +45,55 @@ test('a hint on the private space pulls right away: only shared spaces spread th
   withFakeTimers(async () => {
     const harness = await hinted();
     // No timer advances: a jitter timer would hold the pull back
-    for (let step = 0; step < 10; step += 1) await flush();
+    await settle();
     expect(harness.fetched).toHaveLength(1);
+    await caughtUp(harness);
+  }));
+
+/** Settles the promises a pull goes through (token, fetch, landing) without advancing the fake clock. */
+async function settle() {
+  for (let step = 0; step < 10; step += 1) await flush();
+}
+
+test('pulls toward a hint the cloud never reaches wait a doubling backoff between them', () =>
+  withFakeTimers(async () => {
+    // Jitter just under 1 makes retry n wait 999 × 2^n ms; each token takes a turn of the event loop, so pulls sent back to back show
+    const token = () => new Promise<string>((resolve) => setImmediate(() => resolve('valid')));
+    const { space, fetched, message, connection } = await linked({ random: () => 0.999, token });
+    message(JSON.stringify({ hint: { ...space.head(), version: space.head().version + 50 } }));
+    await settle();
+    const counts = [fetched.length];
+    for (const delay of [998, 1, 1997, 1, 3995, 1]) {
+      vi.advanceTimersByTime(delay);
+      await settle();
+      counts.push(fetched.length);
+    }
+    expect(counts).toEqual([1, 1, 2, 2, 3, 3, 4]);
+    connection.stop();
+  }));
+
+test('a hint at the version the device holds pulls once and settles at once: a pull landing where it started is no stall when not behind', () =>
+  withFakeTimers(async () => {
+    const { space, fetched, message, connection } = await linked({ random: () => 0.999 });
+    message(JSON.stringify({ hint: space.head() }));
+    await settle();
+    expect([fetched.length, connection.status().downloading]).toEqual([1, false]);
+    vi.advanceTimersByTime(1000);
+    await settle();
+    expect(fetched).toHaveLength(1);
+    connection.stop();
+  }));
+
+test('a hint arriving while the private space pulls keeps the link: only a stale shared space reconnects', () =>
+  withFakeTimers(async () => {
+    const { token } = hanging();
+    const harness = await hinted({ token });
+    const { space, sockets, message } = harness;
+    space.mutate((tx) => tx.insert(workbook, { id: 'w3', note: 'tile' }));
+    message(JSON.stringify({ hint: space.head() }));
+    await flush();
+    expect([sockets.length, sockets[0]?.closed]).toEqual([1, false]);
+    vi.advanceTimersByTime(receiveTimeout);
     await caughtUp(harness);
   }));
 
@@ -173,3 +220,30 @@ test.for([
       connection.stop();
     }),
 );
+
+test('a hint above every version the cloud serves keeps the device pulling only until it reconnects: the new link forgets the target', () =>
+  withFakeTimers(async () => {
+    const token = () => new Promise<string>((resolve) => setImmediate(() => resolve('valid')));
+    const harness = await linked({ random: () => 0.999, token });
+    const { space, device, connection, fetched, sockets, message } = harness;
+    // The cloud never reaches the version this hint names
+    message(JSON.stringify({ hint: { ...space.head(), version: space.head().version + 50 } }));
+    await settle();
+    vi.advanceTimersByTime(999);
+    await settle();
+    expect([fetched.length, connection.status().downloading]).toEqual([2, true]);
+    sockets[0]?.socket.onclose?.(new CloseEvent('close', { code: 1006 }));
+    await reconnect(harness);
+    await settle();
+    const pulls = fetched.length;
+    // Longer than the first two waits of the backoff a remembered target would pull with
+    vi.advanceTimersByTime(3000);
+    await settle();
+    expect([fetched.length, device.private.cookie(), connection.status().connected, connection.status().downloading]).toEqual([
+      pulls,
+      space.head(),
+      true,
+      false,
+    ]);
+    connection.stop();
+  }));

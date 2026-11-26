@@ -235,6 +235,8 @@ test('verifies at most checksumRowsPerDay rows per day: requested segment does n
     expect(await cycle(space, device)).toEqual([true]);
     const { next } = verified(storage) ?? {};
     expect(typeof next).toBe('string');
+    // Past the minute within which a request is not repeated anyway, so only the spent budget holds the next one off.
+    vi.setSystemTime(Date.now() + 60_000);
     expect(device.private.pullRequest()).not.toHaveProperty('checksum');
     vi.setSystemTime(Date.now() + 24 * 3600_000);
     expect(device.private.pullRequest()).toMatchObject({ checksum: next, checksumRows: 300 });

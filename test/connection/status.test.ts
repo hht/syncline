@@ -76,6 +76,18 @@ test('holds mutations that fail validation on cloud: advances lmid and clears pe
   connection.stop();
 });
 
+test('a held write confirmed together with an earlier write of the same client: onHeld delivers the held write, not the earlier one', async () => {
+  const { device, connection, run } = setup();
+  const held: unknown[] = [];
+  device.onHeld((writes) => held.push(...writes));
+  await write(device, (tx) => tx.insert(note).values({ id: 'n1' }));
+  await write(device, (tx) => tx.insert(draft).values({ id: 'd1' }));
+  connection.start();
+  await run();
+  expect(held).toEqual([{ reason: expect.stringContaining('draft'), changes: [{ op: 'put', table: 'draft', row: { id: 'd1' } }] }]);
+  connection.stop();
+});
+
 test('records uploadError and fails pending sync() when cloud push handler throws internal error (closing with 1011)', async () => {
   const { space, device, connection, serverErrors, run, events } = setup();
   connection.start();

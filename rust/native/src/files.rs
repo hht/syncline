@@ -124,4 +124,15 @@ mod tests {
         drop(other);
         remove(&path).unwrap();
     }
+
+    #[test]
+    fn removing_reports_a_file_that_cannot_be_deleted() {
+        let path = std::env::temp_dir().join(format!("syncline-files-undeletable-{}.db", std::process::id()));
+        // A directory where the WAL belongs: deleting it as a file fails, and not because it is missing.
+        let wal = path.with_extension("db-wal");
+        std::fs::create_dir_all(&wal).unwrap();
+        assert!(remove(&path).is_err());
+        assert!(wal.is_dir());
+        std::fs::remove_dir(&wal).unwrap();
+    }
 }

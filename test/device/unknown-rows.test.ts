@@ -60,6 +60,36 @@ test('incompatible row modified or deleted by cloud later: single writes and bat
   ]);
 });
 
+test('a chunked full pull replaces the retained rows of a table the device does not declare: rows the cloud no longer has are gone', async () => {
+  const tag = sqliteTable('tag', { id: text().primaryKey() });
+  const cloud = cloudStorage(createWorkbook, 'CREATE TABLE tag (id TEXT PRIMARY KEY)');
+  const space = new Space(cloud, [workbookWithRuns, tag]);
+  space.mutate((tx) => {
+    tx.insert(workbookWithRuns, { id: 'w1', note: 'stamp', runs: 1 });
+    tx.insert(tag, { id: 't1' });
+    tx.insert(tag, { id: 't2' });
+  });
+  const storage = deviceStorage(createWorkbook);
+  const device = new Device(storage, [workbookWithRuns]);
+  await device.private.receive(pulled(space, device));
+  const retained = () => storage.sql.exec('SELECT name, row FROM _syncline_unknown ORDER BY row').toArray();
+  expect(retained()).toEqual([
+    { name: 'tag', row: '{"id":"t1"}' },
+    { name: 'tag', row: '{"id":"t2"}' },
+  ]);
+  space.mutate((tx) => tx.delete(tag, { id: 't2' }));
+  await device.private.resync();
+  let chunks = 0;
+  for (let pulled = space.pull(device.private.pullRequest(), 1); ; pulled = space.pull(device.private.pullRequest(), 1)) {
+    expect(await device.private.receive(pulled)).toBe(true);
+    chunks += 1;
+    if ('cookie' in pulled) break;
+  }
+  expect(chunks).toBeGreaterThan(1);
+  expect(retained()).toEqual([{ name: 'tag', row: '{"id":"t1"}' }]);
+  expect(rows(storage, 'workbook')).toEqual([{ id: 'w1', note: 'stamp', runs: 1, _extra: null }]);
+});
+
 test('synced row receives incompatible cloud update: primary key exists in only one place, checksum matches without triggering redownload', async () => {
   const { cloud, space, storage, device } = seeded("INSERT INTO workbook VALUES ('w1', 'stamp', 3), ('w2', 'brick wall', 4)");
   captureReported();

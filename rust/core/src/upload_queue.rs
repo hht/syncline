@@ -292,6 +292,7 @@ mod tests {
         let db = database.connection();
         queue.add(db, &put("a"), b"1").unwrap();
         queue.add(db, &put("b"), b"2").unwrap();
+        assert!(!UploadQueue::is_empty(db).unwrap());
         let listed = UploadQueue::list(db, None).unwrap();
         assert_eq!(
             listed.iter().map(|m| (m.id, m.first)).collect::<Vec<_>>(),
@@ -319,6 +320,19 @@ mod tests {
         assert!(UploadQueue::is_empty(db).unwrap());
         assert_eq!(queue.clients(db).unwrap(), vec!["c-2".to_owned()]);
         assert_eq!(queue.earliest(db).unwrap(), BTreeMap::from([("c-2".to_owned(), 1)]));
+    }
+
+    #[test]
+    fn a_write_of_8_mib_is_recorded_and_one_byte_more_is_too_large() {
+        let (database, queue) = queue();
+        let db = database.connection();
+        // [{"op":"put","table":"t","row":{"id":"…"}}] takes 42 bytes around the id.
+        let limit = 8 * 1024 * 1024;
+        queue.add(db, &put(&"x".repeat(limit - 42)), b"").unwrap();
+        let Err(Error::Failed(message)) = queue.add(db, &put(&"x".repeat(limit - 41)), b"") else {
+            panic!("expected a write too large")
+        };
+        assert!(message.starts_with("local write is too large (8388609 bytes"), "{message}");
     }
 
     #[test]

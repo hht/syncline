@@ -7,6 +7,8 @@ use serde_json::{Value as Json, json};
 pub(super) struct Library {
     handle: Handle,
     pub(super) directory: std::path::PathBuf,
+    /// Last, so it outlives the join in dropping `handle`, and every handle the test declares after the library.
+    _watchdog: std::sync::mpsc::Sender<()>,
 }
 
 impl Library {
@@ -17,6 +19,7 @@ impl Library {
         Library {
             handle: Handle::start(directory.join("test.db")),
             directory,
+            _watchdog: crate::watchdog(),
         }
     }
 

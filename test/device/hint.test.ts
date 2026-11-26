@@ -2,9 +2,10 @@ import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk, Poke, Reset } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
-import { project, schema, viewer } from '../support/test-cabinet.ts';
+import { project, pullRest, schema, viewer } from '../support/test-cabinet.ts';
 import { Device } from '../support/test-device.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
+import { landedThenHinted } from './test-shared-mirror.ts';
 
 // How to pull after receiving a hint (a notification carrying only version without changes): caches behind the entry point store
 // by URL, next request from devices at the same version lands on the same URL.
@@ -43,4 +44,12 @@ test('first pull after hint carries hinted version as lower bound: reaches head 
     requests,
     `device sent ${requests.length} requests:\n${requests.map((request) => JSON.stringify(request)).join('\n')}`,
   ).toHaveLength(1);
+});
+
+test('a hinted target the device reached stays, as Receive in model/Shared.tla drops it only for another incarnation: after a reset, the full pull carries it as lower bound', async () => {
+  const { space, cabinet } = await landedThenHinted();
+  await pullRest(cabinet, space);
+  expect([cabinet.cookie(), cabinet.behind()]).toEqual([space.head(), false]);
+  expect(await cabinet.receive({ base: space.head(), reset: true })).toBe(true);
+  expect(cabinet.pullRequest()).toEqual({ cookie: null, atLeast: 2, incarnation: space.round(0).incarnation });
 });

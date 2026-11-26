@@ -332,10 +332,10 @@ mod tests {
         assert_eq!(result.unwrap(), (200, r#"{"changes":[]}"#.to_owned()));
     }
 
-    #[test]
-    fn decompressed_body_exceeding_byte_limit_errors_to_prevent_oom() {
+    /// The device's GET result for a server replying with `size` bytes of `x`, gzip compressed.
+    fn fetched_gzip(size: usize) -> Result<(u16, String), ureq::Error> {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-        encoder.write_all(&vec![b'x'; usize::try_from(BODY_BYTES).unwrap() + 1]).unwrap();
+        encoder.write_all(&vec![b'x'; size]).unwrap();
         let compressed = encoder.finish().unwrap();
         let mut response = format!(
             "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
@@ -343,7 +343,18 @@ mod tests {
         )
         .into_bytes();
         response.extend(compressed);
-        let (result, _) = fetched(response);
+        fetched(response).0
+    }
+
+    #[test]
+    fn decompressed_body_exceeding_byte_limit_errors_to_prevent_oom() {
+        let result = fetched_gzip(32 * 1024 * 1024 + 1);
         assert!(matches!(result, Err(ureq::Error::BodyExceedsLimit(BODY_BYTES))), "{result:?}");
+    }
+
+    #[test]
+    fn decompressed_body_of_exactly_the_byte_limit_reads_completely() {
+        let (status, read) = fetched_gzip(32 * 1024 * 1024).unwrap();
+        assert_eq!((status, read.len()), (200, 32 * 1024 * 1024));
     }
 }
