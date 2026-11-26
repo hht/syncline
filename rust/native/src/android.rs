@@ -22,10 +22,6 @@ unsafe fn handle<'a>(handle: jlong) -> &'a Handle {
     unsafe { &*(handle as *const Handle) }
 }
 
-fn text(env: &Env<'_>, text: &JString<'_>) -> jni::errors::Result<String> {
-    text.try_to_string(env)
-}
-
 /// Executes an entry point: catches errors and panics, throws a Kotlin `RuntimeException`, and returns default.
 fn guarded<'local, T: Default>(env: &mut EnvUnowned<'local>, body: impl FnOnce(&mut Env<'local>) -> jni::errors::Result<T>) -> T {
     env.with_env(body).resolve::<ThrowRuntimeExAndDefault>()
@@ -38,7 +34,7 @@ pub extern "system" fn Java_expo_modules_syncline_SynclineNative_start<'local>(
     path: JString<'local>,
 ) -> jlong {
     guarded(&mut env, |env| {
-        let path = PathBuf::from(text(env, &path)?);
+        let path = PathBuf::from(path.try_to_string(env)?);
         Ok(Box::into_raw(Box::new(Handle::start(path))) as jlong)
     })
 }
@@ -51,7 +47,7 @@ pub extern "system" fn Java_expo_modules_syncline_SynclineNative_send<'local>(
     call: JString<'local>,
 ) {
     guarded(&mut env, |env| {
-        let call = text(env, &call)?;
+        let call = call.try_to_string(env)?;
         unsafe { self::handle(handle) }.send(call);
         Ok(())
     });
@@ -101,7 +97,7 @@ pub extern "system" fn Java_expo_modules_syncline_SynclineNative_remove<'local>(
     path: JString<'local>,
 ) -> JObject<'local> {
     guarded(&mut env, |env| {
-        let path = PathBuf::from(text(env, &path)?);
+        let path = PathBuf::from(path.try_to_string(env)?);
         match remove(&path) {
             Ok(()) => Ok(JObject::null()),
             Err(error) => Ok(JString::from_str(env, error.to_string())?.into()),
