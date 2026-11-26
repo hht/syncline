@@ -315,4 +315,17 @@ mod tests {
         assert_eq!(count(&db, "SELECT count(*) FROM gone"), 0);
         assert_eq!(count(&db, "SELECT count(*) FROM _syncline_shadow_workbook"), 1);
     }
+
+    // A table that left sync for local-only keeps `_extra`; its rows are the app's own, and the owner switch empties it apart (with
+    // every local-only table), after which the app's triggers may have written to it again.
+    #[test]
+    fn wiping_orphans_leaves_local_only_tables_alone() {
+        let db = crate::internal::prepared_in_memory();
+        db.execute_batch("CREATE TABLE notes (id TEXT PRIMARY KEY, _extra TEXT); INSERT INTO notes (id) VALUES ('n1');")
+            .unwrap();
+        let mut effects = Effects::default();
+        wipe_orphans(&db, &mut effects, &["notes".to_owned()]).unwrap();
+        assert!(effects.touched.is_empty());
+        assert_eq!(count(&db, "SELECT count(*) FROM notes"), 1);
+    }
 }

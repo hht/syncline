@@ -151,4 +151,25 @@ mod tests {
             .sum();
         assert_eq!(keys, 1100);
     }
+
+    /// A parameter takes rows while it stays within the bound, so it is as long as the bound allows: rows of `["…"]` fill one exactly,
+    /// and one more character splits them.
+    #[test]
+    fn among_fills_each_parameter_up_to_its_bound() {
+        let columns = ["id".to_owned()];
+        let batches = |second: usize| {
+            let rows: Vec<Row> = [100, second]
+                .into_iter()
+                .map(|length| Row(vec![("id".to_owned(), Value::Text("k".repeat(length)))]))
+                .collect();
+            among(&columns, &rows)
+                .into_iter()
+                .map(|(_, values)| values.len())
+                .collect::<Vec<_>>()
+        };
+        // `[["k…"],["k…"]]`: 4 characters around each key, a comma, and 2 brackets
+        let second = VALUE_CHARS + 2 - (2 + 1 + 4 + 100 + 4);
+        assert_eq!(batches(second), [VALUE_CHARS + 2]);
+        assert_eq!(batches(second + 1).len(), 2);
+    }
 }

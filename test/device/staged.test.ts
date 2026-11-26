@@ -168,12 +168,12 @@ test('a poke with many changes lands each table in bulk, in statements that do n
   await device.private.receive({ base: null, cookie, lmids: {}, patch: [{ op: 'clear' }] });
   const changed: string[][] = [];
   device.onChange((tables) => changed.push([...tables]));
-  const many = Array.from({ length: 600 }, (_, n) => putWorkbook(`w${n}`, 'x'));
-  // Row by row, the 100th of its statements would fail.
+  // 500 changes, the fewest the core lands in bulk; row by row, the 100th statement would fail.
+  const many = Array.from({ length: 500 }, (_, n) => putWorkbook(`w${n}`, 'x'));
   arm(100);
   expect(await device.private.receive({ base: cookie, cookie: { version: 2, nonce: 1 }, lmids: {}, patch: many })).toBe(true);
   expect(disarm()).toBe(true);
-  expect(workbooks(storage)).toHaveLength(600);
+  expect(workbooks(storage)).toHaveLength(500);
   expect(changed).toEqual([['workbook']]);
 });
 

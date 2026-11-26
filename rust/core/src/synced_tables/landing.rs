@@ -11,7 +11,7 @@ use crate::stage::Stage;
 use crate::staged_write::write_table;
 use rusqlite::Connection;
 
-/// Bulk write in SQLite when operations exceed this threshold, faster than writing one by one; notifications typically contain only a few operations.
+/// Bulk write in SQLite when operations reach this threshold, faster than writing one by one; notifications typically contain only a few operations.
 const MANY_OPS: usize = 500;
 
 impl SyncedTables {

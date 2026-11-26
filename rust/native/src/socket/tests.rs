@@ -224,3 +224,46 @@ fn binary_frames_are_ignored_and_text_frames_after_them_still_arrive() {
     let (_socket, events) = opened(port);
     assert!(matches!(next(&events), Input::Message { socket: 7, data } if data == "after"));
 }
+
+/// A flush failing other than would-block ends the connection at once: a reset met while flushing closes it without reading the frames
+/// that arrived before the reset.
+#[test]
+fn a_reset_met_while_flushing_closes_without_reading_the_frames_before_it() {
+    // The frames wake the device as they arrive, so now and then it reads them before the reset follows: try again then.
+    let closed_first = (0..5).any(|_| {
+        let (port, _) = server(reset_after_frames);
+        let (socket, events) = opened(port);
+        socket.send("x".repeat(1 << 24));
+        match next(&events) {
+            Input::Closed { socket: 7, code, .. } => {
+                assert_eq!(code, 1006);
+                true
+            }
+            _ => false,
+        }
+    });
+    assert!(closed_first, "the device read frames that arrived before a reset every time");
+}
+
+/// Waits for the device to fill both socket buffers with a message this server never reads, then sends two frames and a reset.
+#[expect(unsafe_code, reason = "setsockopt is a C FFI call; the linger value outlives the call")]
+fn reset_after_frames(ws: &mut tungstenite::WebSocket<TcpStream>) {
+    use std::os::fd::AsRawFd;
+    std::thread::sleep(Duration::from_millis(300));
+    // Linger 0 makes closing send a reset; set first, so the frames and the reset leave back to back.
+    let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+    let size = libc::socklen_t::try_from(std::mem::size_of::<libc::linger>()).unwrap();
+    let set = unsafe {
+        libc::setsockopt(
+            ws.get_ref().as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const linger).cast(),
+            size,
+        )
+    };
+    assert_eq!(set, 0);
+    ws.write(Message::text("a")).unwrap();
+    ws.write(Message::text("b")).unwrap();
+    ws.flush().unwrap();
+}
