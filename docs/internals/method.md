@@ -21,7 +21,7 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 | Pre-commit (lefthook) | ≤ 2 min | `pnpm check --changed`; commit message gate | 30 s to 2 min |
 | Each change | ≤ 15 min | Full `pnpm check`: all gates, all tests, coverage thresholds | 1 to 2.5 min |
 | Protocol change | Estimated before running | `pnpm model` (configurations up to ~49 min each, stated in each `.cfg` header), `pnpm model:trace` | Total not measured |
-| Release | Estimated before running | Cloudflare probes, three-platform end-to-end check | Manual |
+| Release | Estimated before running | `pnpm e2e`, Cloudflare probes, three-platform end-to-end check | `pnpm e2e` about 10 s once the web wasm is built; the rest manual |
 
 ## Evidence by layer
 
@@ -34,7 +34,7 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 | 4 Boundaries | Can outside input break through? | Hostile values at every integrator, network, and storage boundary (`test/support/test-hostile.ts`, Core principle 4) | No script checks that every public entry point has such a test |
 | 5 Platform | Does the platform behave as assumed? | Workers runtime tests (`*.workerd.test.ts`), device tests on real SQLite, probes on Cloudflare (`probes/cloudflare/`), version-tagged `@see` (Core principle 6) | — |
 | 6 Tests catch wrong code | Does a wrong change fail a test? | Laws tested with fast-check through public interfaces | Nothing measures how much wrong code the tests catch |
-| 7 End to end | Do the parts work together? | Three-platform check of a fresh Expo app after each release | Manual; to be automated with Argent on the critical paths only |
+| 7 End to end | Do the parts work together? | `pnpm e2e`: Argent drives the web app in `e2e/web`, bundled by Metro through Syncline's Metro config from this checkout, checking that local databases keep their own files across a reload and that a site keeps at most 5; a three-platform check of a fresh Expo app after each release | iOS, Android, and sync are checked by hand; to be automated with Argent on the critical paths only |
 | 8 Cost and size | Did anything get slower, costlier, or bigger? | Exact statement and message byte counts on hot paths (`test/hot-paths.test.ts`); read-row bounds that do not grow with scale (`test/scale/`); a size budget for the web wasm (`test/web-wasm-size.test.ts`) | Byte counts cover one push and one pull; no size budget for the JavaScript bundle |
 | 9 Production | Do invariants hold on live data? | Online checksums comparing row content by range | — |
 

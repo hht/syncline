@@ -1,3 +1,6 @@
+# The web end-to-end app, a separate package so Expo serves it from the repository root, as it serves an app in a monorepo.
+packages:
+  - e2e/web
 allowBuilds:
   lefthook: true
   # Bundler and local runtime for wrangler: install scripts verify and place platform binaries

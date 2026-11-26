@@ -1,35 +1,42 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  // Building wasm before tests uses mise to locate its installed LLVM, not an npm package.
-  "ignoreBinaries": ["mise"],
-  // Platform tests run in workerd with test-worker.ts; live Cloudflare probes run from CLI (probes/cloudflare); vitest.workerd.config.ts include
-  // overrides knip's default test entries, so test/**/*.test.ts is explicitly listed as an entry.
-  "entry": [
-    "test/worker/test-worker.ts",
-    // Vitest setup file the full check enables through an environment variable.
-    "test/support/rust-coverage.ts",
-    // Local cloud the native Rust tests start with node.
-    "tools/dev/local-cloud.ts",
-    "test/**/*.test.ts",
-    "probes/cloudflare/worker.ts",
-    "probes/cloudflare/push-size.ts",
-    "probes/cloudflare/push-batch.ts",
-    "probes/cloudflare/kill.ts",
-    "probes/cloudflare/cascade.ts",
-    "probes/cloudflare/erase.ts",
-    "probes/cloudflare/shared-worker.ts",
-    "probes/cloudflare/shared-write.ts",
-    "probes/cloudflare/d1-batch.ts",
-    "probes/cloudflare/rowid.ts",
-    "probes/cloudflare/rowid-worker.ts",
-    "probes/cloudflare/d1-worker.ts",
-    // Example Worker and app code the guides and the API reference quote, with the Worker's tests and their setup file.
-    "examples/cloudflare/worker.ts",
-    "examples/cloudflare/*.test.ts",
-    "examples/cloudflare/setup.ts",
-    "examples/app/*.ts"
-  ],
-  "project": ["src/**/*.{ts,mjs}", "rust/wasm/build.mjs", "test/**/*.ts", "tools/**/*.ts", "probes/**/*.ts", "examples/**/*.ts"],
-  // Gates invoke these tools via node_modules/.bin paths undetected by knip; cloudflare:workers is a runtime built-in, not an npm package.
-  "ignoreDependencies": ["@biomejs/biome", "dependency-cruiser", "jscpd", "cloudflare"]
+  // Building wasm before tests uses mise to locate its installed LLVM, and pnpm e2e drives the browser with the globally installed Argent
+  // CLI; neither is an npm package of this repository.
+  "ignoreBinaries": ["mise", "argent"],
+  // The repository root, and the web end-to-end app, whose entries knip reads from its Expo configuration.
+  "workspaces": {
+    ".": {
+      // Platform tests run in workerd with test-worker.ts; live Cloudflare probes run from CLI (probes/cloudflare); vitest.workerd.config.ts include
+      // overrides knip's default test entries, so test/**/*.test.ts is explicitly listed as an entry.
+      "entry": [
+        "test/worker/test-worker.ts",
+        // Vitest setup file the full check enables through an environment variable.
+        "test/support/rust-coverage.ts",
+        // Local cloud the native Rust tests start with node.
+        "tools/dev/local-cloud.ts",
+        "test/**/*.test.ts",
+        "probes/cloudflare/worker.ts",
+        "probes/cloudflare/push-size.ts",
+        "probes/cloudflare/push-batch.ts",
+        "probes/cloudflare/kill.ts",
+        "probes/cloudflare/cascade.ts",
+        "probes/cloudflare/erase.ts",
+        "probes/cloudflare/shared-worker.ts",
+        "probes/cloudflare/shared-write.ts",
+        "probes/cloudflare/d1-batch.ts",
+        "probes/cloudflare/rowid.ts",
+        "probes/cloudflare/rowid-worker.ts",
+        "probes/cloudflare/d1-worker.ts",
+        // Example Worker and app code the guides and the API reference quote, with the Worker's tests and their setup file.
+        "examples/cloudflare/worker.ts",
+        "examples/cloudflare/*.test.ts",
+        "examples/cloudflare/setup.ts",
+        "examples/app/*.ts"
+      ],
+      "project": ["src/**/*.{ts,mjs}", "rust/wasm/build.mjs", "test/**/*.ts", "tools/**/*.ts", "probes/**/*.ts", "examples/**/*.ts"],
+      // Gates invoke these tools via node_modules/.bin paths undetected by knip; cloudflare:workers is a runtime built-in, not an npm package.
+      "ignoreDependencies": ["@biomejs/biome", "dependency-cruiser", "jscpd", "cloudflare"]
+    },
+    "e2e/web": {}
+  }
 }

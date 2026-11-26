@@ -31,7 +31,8 @@ model/          TLA+ protocol models and configurations
 probes/         Probes run against live Cloudflare
 docs/           guides/ and reference/ are integrator documentation; internals/ is architecture decisions and model notes
 examples/       Example Worker and app code the guides and the API reference quote, type-checked by the gates (the Worker also tested)
-tools/          Gates (check/) and model runner (dev/)
+e2e/            Web end-to-end app (a workspace package Metro bundles through Syncline's Metro config, from this checkout) and its Argent tests
+tools/          Gates (check/), model runner (dev/), and web end-to-end runner (e2e/)
 ```
 
 Dependency direction is enforced by gate `depcruise`; rules and rationale live in `.dependency-cruiser.json`.
@@ -67,6 +68,7 @@ The single check entrypoint is `pnpm check` (the local git hook runs it on chang
 - `pnpm check`: runs gates in two parallel batches (Rust-compiling gates finish first), printing only `file:line rule message` with full logs in `.check/<gate>.log`; `--changed` checks only files modified or untracked relative to `HEAD` (used by pre-commit); the full run also measures coverage against the thresholds in `tools/check/coverage.ts`, listing uncovered lines in `.check/test.log`.
 - `pnpm q <command>`: prints a concise summary with full logs in `.q/`.
 - `pnpm release <version>`: publishes a release; see Commits.
+- `pnpm e2e`: runs the web end-to-end tests outside `pnpm check`, before each release and on demand; needs the Argent CLI and Chrome, Edge, or Chromium installed (or `SYNCLINE_E2E_BROWSER`).
 - `pnpm postinstall`: regenerates Workers types from `test/worker/wrangler.jsonc`; runs automatically on install.
 - `pnpm model`, `pnpm model:setup`, `pnpm model:big`, `pnpm model:trace`: slow gates for protocol models, excluded from `pnpm check`; run `pnpm model` after changing model logic (comment-only changes skip it) and require it to be fully green before committing; see "How to run" in [Models and model checking](docs/internals/model.md) for when to run each. Estimate duration before long model runs and ask the user first if a run takes tens of minutes or longer.
 
