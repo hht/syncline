@@ -214,8 +214,8 @@ fn close_while_queued_to_open_fails_buffered_calls_as_closed_without_waiting() {
     let mut replies = Vec::new();
     while replies.len() < 3 {
         let batch = received
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("timed out waiting for replies while queued to open");
+            .recv_timeout(crate::HANG)
+            .expect("the replies while queued to open never came");
         replies.extend(batch.into_iter().filter(|it| it["type"] == "reply"));
     }
     let ids: Vec<_> = replies.iter().map(|it| it["id"].clone()).collect();
@@ -241,8 +241,8 @@ fn dropping_handle_while_queued_exits_immediately_and_next_turn_runs() {
         let _ = done.send(());
     });
     dropped
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("timed out dropping handle while queued to open");
+        .recv_timeout(crate::HANG)
+        .expect("dropping the handle while queued to open never returned");
     first.send(&json!({ "type": "close", "id": 2 }));
     first.reply(2);
     assert_eq!(replies(&third, 1)[0].get("error"), None);

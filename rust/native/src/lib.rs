@@ -98,6 +98,14 @@ impl Drop for Handle {
     }
 }
 
+/// How long a test waits for what must happen before failing it as a hang. Never a speed bound, which machine load and the
+/// platform stretch: the first certificate verification in a macOS process scans the directory holding the test executable
+/// (`CFBundleGetMainBundle` under `SecPolicyCreateSSL`), which took 11 s with 40 processes over 143,000 files in `target/debug/deps`.
+/// Below the [`watchdog`]'s 30 s, counted from the test's start, so a wait starting in the test's first 10 s fails with its own
+/// message naming what never came; one starting later still fails, by the watchdog.
+#[cfg(test)]
+const HANG: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Ends the test process, naming the calling test, unless the returned guard drops within 30 seconds: a wait that never ends,
 /// in the test or in a `Drop` that joins a thread, then fails `cargo test` instead of hanging it. Hold the guard where it drops
 /// after every handle of the test, such as the last field of a test helper.

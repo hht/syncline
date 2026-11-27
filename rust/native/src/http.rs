@@ -196,7 +196,7 @@ mod tests {
             let mut stream = loop {
                 match listener.accept() {
                     Ok((stream, _)) => break stream,
-                    Err(_) if started.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) if started.elapsed() < crate::HANG => std::thread::sleep(Duration::from_millis(10)),
                     Err(error) => panic!("the device never connected: {error}"),
                 }
             };
@@ -293,9 +293,9 @@ mod tests {
             |stream| {
                 // Under load the device may have given up before this is written.
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf");
-                // Keeps the connection open, sending nothing more, until the device gives up and closes it; closing it after 5 s
+                // Keeps the connection open, sending nothing more, until the device gives up and closes it; closing it after a hang
                 // fails a device still waiting instead of hanging the test.
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                stream.set_read_timeout(Some(crate::HANG)).unwrap();
                 let _ = stream.read(&mut [0; 64]);
             },
         );

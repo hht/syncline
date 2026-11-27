@@ -56,10 +56,7 @@ fn server_over<S: Read + Write + 'static>(
 }
 
 fn next(events: &Receiver<Event>) -> Input {
-    match events
-        .recv_timeout(Duration::from_secs(5))
-        .expect("timed out waiting for event within 5s")
-    {
+    match events.recv_timeout(crate::HANG).expect("no event came") {
         Event::Network(input) => input,
         _ => panic!("socket only delivers network events"),
     }
@@ -68,7 +65,7 @@ fn next(events: &Receiver<Event>) -> Input {
 /// Waits for thread termination: sender half of events channel dropped.
 fn ended(events: &Receiver<Event>) {
     assert!(matches!(
-        events.recv_timeout(Duration::from_secs(5)),
+        events.recv_timeout(crate::HANG),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
 }
@@ -143,9 +140,7 @@ fn terminates(end: impl FnOnce(Socket)) {
     });
     let (socket, events) = opened(port);
     end(socket);
-    finish
-        .recv_timeout(Duration::from_secs(5))
-        .expect("connection did not close within 5s");
+    finish.recv_timeout(crate::HANG).expect("the connection never closed");
     ended(&events);
 }
 
@@ -179,7 +174,7 @@ fn an_idle_connection_waits_without_returning_until_woken_and_then_drains_the_wa
     }
     assert!(returns.recv_timeout(Duration::from_millis(200)).is_err(), "returned while idle");
     wake.write_all(&[1, 1, 1]).unwrap();
-    returns.recv_timeout(Duration::from_secs(5)).expect("not woken within 5s");
+    returns.recv_timeout(crate::HANG).expect("never woken");
     assert_eq!((&mut &*woken).read(&mut [0; 8]).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 }
 

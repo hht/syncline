@@ -9,7 +9,6 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
-use std::time::Duration;
 use syncline::client::Input;
 
 // A test root and a leaf it issued for IP address 127.0.0.1, both P-256 and valid for 100 years, generated once with openssl.
@@ -53,7 +52,7 @@ fn a_server_whose_certificate_the_device_does_not_trust_gets_an_abnormal_close_a
     assert!(matches!(next(&events), Input::Closed { socket: 7, code: 1006, reason } if reason.contains("certificate")));
     // The server ended without receiving the upgrade request carrying the token.
     assert!(matches!(
-        seen.recv_timeout(Duration::from_secs(5)),
+        seen.recv_timeout(crate::HANG),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
 }
@@ -85,22 +84,27 @@ fn over_tls_messages_larger_than_the_socket_and_tls_buffers_flow_both_ways_while
 fn over_tls_flushing_reports_records_the_socket_cannot_take_yet_so_the_thread_waits_to_write_them() {
     let (release, released) = channel::<()>();
     let (port, _) = server_over(tls, move |ws| {
-        // Reads nothing until released, so the device's socket fills up.
-        let _ = released.recv_timeout(Duration::from_secs(5));
+        // Reads nothing until released, or until the test ends without releasing it, so the device's socket fills up.
+        let _ = released.recv();
         while ws.read().is_ok() {}
     });
     let url = format!("wss://127.0.0.1:{port}/sync");
-    let Ok(mut ws) = crate::socket::connect::connect(&url, &["syncline".to_owned()], &trusting().tls, Duration::from_secs(5)) else {
+    let Ok(mut ws) = crate::socket::connect::connect(&url, &["syncline".to_owned()], &trusting().tls, crate::HANG) else {
         panic!("the device did not connect");
     };
     let stream = ws.get_mut();
-    // Written beneath the WebSocket framing until the stream takes no more: the socket is full and rustls holds unsent records.
-    let error = loop {
-        if let Err(error) = stream.write(&[b'x'; 16 << 10]) {
-            break error;
-        }
-    };
-    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    assert_eq!(stream.flush().map_err(|error| error.kind()), Err(std::io::ErrorKind::WouldBlock));
+    // Written beneath the WebSocket framing until the stream takes no more: the socket is full and rustls holds unsent records. The
+    // kernel may still move bytes on to the peer's receive buffer, which grows, so a flush can find room; the peer reads nothing, so
+    // refilling the stream runs the buffers out within a bounded number of rounds.
+    let flushed = (0..1000).find_map(|_| {
+        let error = loop {
+            if let Err(error) = stream.write(&[b'x'; 16 << 10]) {
+                break error;
+            }
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        stream.flush().err()
+    });
+    assert_eq!(flushed.map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
     release.send(()).unwrap();
 }

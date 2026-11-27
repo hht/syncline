@@ -77,9 +77,9 @@ impl Link {
         }
     }
 
-    /// Waits until the link has seen what `seen` asks for, failing after 10 seconds.
+    /// Waits until the link has seen what `seen` asks for, failing as a hang.
     fn until(&self, seen: impl Fn(&Wire) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::HANG;
         while !seen(&self.wire.lock().unwrap()) {
             assert!(Instant::now() < deadline, "the expected connections never arrived");
             std::thread::sleep(Duration::from_millis(20));

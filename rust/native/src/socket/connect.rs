@@ -158,13 +158,13 @@ mod tests {
     use super::*;
 
     /// Starts a server that accepts one connection and never answers, keeping it open until the device closes it (closing it
-    /// after 5 s fails a device still waiting instead of hanging the test); returns its port.
+    /// after a hang fails a device still waiting instead of hanging the test); returns its port.
     fn silent() -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream.set_read_timeout(Some(crate::HANG)).unwrap();
             let mut heard = [0; 1024];
             while matches!(stream.read(&mut heard), Ok(read) if read > 0) {}
         });

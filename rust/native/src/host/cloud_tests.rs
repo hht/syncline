@@ -181,12 +181,9 @@ impl Device {
         }
     }
 
-    /// Takes the next delivered instruction, recording sync statuses, failing after 10 seconds without one.
+    /// Takes the next delivered instruction, recording sync statuses, failing as a hang without one.
     fn next(&self) -> Json {
-        let instruction = self
-            .delivered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("timed out waiting for an instruction");
+        let instruction = self.delivered.recv_timeout(crate::HANG).expect("no instruction came");
         if instruction["type"] == "status" {
             let channel = instruction["channel"].as_str().unwrap().to_owned();
             self.statuses.borrow_mut().insert(channel, instruction["status"].clone());
@@ -199,7 +196,7 @@ impl Device {
         self.statuses.borrow()[channel].clone()
     }
 
-    /// Waits until `channel` has synced and is connected live, failing after 10 seconds without news.
+    /// Waits until `channel` has synced and is connected live, failing as a hang without news.
     pub(super) fn until_live(&self, channel: &str) {
         let live = |status: Option<&Json>| status.is_some_and(|status| status["hasSynced"] == true && status["connected"] == true);
         while !live(self.statuses.borrow().get(channel)) {
@@ -211,9 +208,9 @@ impl Device {
         self.call(json!({ "type": "query", "sql": sql, "params": [] }))["value"].clone()
     }
 
-    /// Waits until `sql` reads `expected`, failing after 10 seconds.
+    /// Waits until `sql` reads `expected`, failing as a hang.
     pub(super) fn until(&self, sql: &str, expected: &Json) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::HANG;
         loop {
             let read = self.query(sql);
             if read == *expected {
