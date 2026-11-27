@@ -35,8 +35,6 @@ e2e/            Web end-to-end app (a workspace package Metro bundles through Sy
 tools/          Gates (check/), model runner (dev/), and web end-to-end runner (e2e/)
 ```
 
-Dependency direction is enforced by gate `depcruise`; rules and rationale live in `.dependency-cruiser.json`.
-
 ## Documentation
 
 | When | Read |
@@ -48,37 +46,33 @@ Dependency direction is enforced by gate `depcruise`; rules and rationale live i
 
 Code, tests, and models are the source of truth. Documentation records only user-approved decisions and rationale not visible from reading the code; implementation details and trial-and-error history belong in code, tests, and commit messages. Ask the user before changing a user-approved decision (presented as in Reporting), and update the architecture decisions once settled. Write integrator documentation ([README](README.md), `docs/guides/`, and `docs/reference/`) for usage: it may include numbers (numbers in `limits.md` are verified against code by tests), without history.
 
-Code standards not covered by automated gates and enforced by pre-commit review:
+Code standards no gate checks:
 - Write identifiers, file names, and branch names in simple English. Write all comments, strings, error messages, test names, and documentation in English, except the Chinese translations of integrator documentation (`README.zh-CN.md`, `docs/guides/zh-CN/`, `docs/reference/zh-CN/`), which change in the same commit as their English source.
 - Make names clear at the call site first and concise second; name by role, one word per concept ([Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)).
 - Use `/** */` on exports: open with one sentence stating what it does, followed by contracts callers must know; inline `//` comments state only why, written as fact.
 - Test real behavior with expected values from independent sources; test through public interfaces, preferring real implementations first, fakes second, and mocks only where neither can be wired in.
-- Adding a dependency requires explicit user approval.
 
 ## Environment
 
 - Always invoke cargo as `~/.cargo/bin/cargo` with `RUSTUP_TOOLCHAIN=` (empty); the toolchain version follows `rust/rust-toolchain.toml`.
-- Building web WebAssembly requires LLVM installed via mise (version in `rust/wasm/build.mjs`, which prints the install command when missing) and the `wasm-bindgen` CLI matching the `wasm-bindgen` version in `rust/Cargo.toml`; Android additionally requires `cargo-ndk`.
 - Test and hook timeouts (60 seconds) only catch hangs, not slowness: under high machine load, if a test still times out, wait for load to drop and re-run rather than changing the tests.
 
 ## Commands
 
 The single check entrypoint is `pnpm check` (the local git hook runs it on changed files; CI runs it in full, after auditing production dependencies for high and critical advisories); work is complete only when it is fully green.
 
-- `pnpm check`: runs gates in two parallel batches (Rust-compiling gates finish first), printing only `file:line rule message` with full logs in `.check/<gate>.log`; `--changed` checks only files modified or untracked relative to `HEAD` (used by pre-commit); the full run also measures coverage against the thresholds in `tools/check/coverage.ts`, listing uncovered lines in `.check/test.log`.
+- `pnpm check`: full logs in `.check/<gate>.log`, uncovered lines in `.check/test.log`; `--changed` checks only files changed relative to `HEAD`.
 - `pnpm q <command>`: prints a concise summary with full logs in `.q/`.
 - `pnpm release <version>`: publishes a release; see Commits.
-- `pnpm e2e`: runs the web end-to-end tests outside `pnpm check`, before each release and on demand; needs the Argent CLI and Chrome, Edge, or Chromium installed (or `SYNCLINE_E2E_BROWSER`).
-- `pnpm postinstall`: regenerates Workers types from `test/worker/wrangler.jsonc`; runs automatically on install.
-- `pnpm model`, `pnpm model:setup`, `pnpm model:big`, `pnpm model:trace`: slow gates for protocol models, excluded from `pnpm check`; run `pnpm model` after changing model logic (comment-only changes skip it) and require it to be fully green before committing; see "How to run" in [Models and model checking](docs/internals/model.md) for when to run each. Estimate duration before long model runs and ask the user first if a run takes tens of minutes or longer.
+- `pnpm e2e`: web end-to-end tests outside `pnpm check`, before each release and on demand.
+- `pnpm postinstall`: regenerates Workers types; runs on install.
+- `pnpm model`, `pnpm model:setup`, `pnpm model:big`, `pnpm model:trace` ([Models and model checking](docs/internals/model.md)): protocol model checks outside `pnpm check`; must be green before committing a change to model logic. Ask before a run taking tens of minutes.
 
 ## Commits
 
-- `commit` and `push` require explicit user instruction in the current turn; never `amend`, `force-push`, or modify git configuration.
 - Commit to `dev`; `main` takes only pull requests, opened by `pnpm release <version>`, which tags, pushes, publishes a GitHub Release, and merges the tag into `main` (outward-facing: run it only when the user asks).
 - Release in batches: propose a release once every change agreed for the batch is committed and the batch is useful to integrators. While the version is 0.x, a breaking change bumps the minor version and everything else the patch version.
-- Before committing, perform a line-by-line deletion-first review of the diff and list in your report what was deleted, what was changed, and any debatable lines kept along with their justification.
-- Before committing, run an **independent review**: dispatch a fresh read-only subagent (not a fork, without this session's context) to review the diff with the changes, related files, and target properties, looking for regressions, bugs, and discrepancies with documentation and models, citing a reproduction or `file:line` for each finding. Only "must-fix" findings block a commit: data loss or corruption, permanent stalls, security issues, or model discrepancies; after fixing, dispatch another fresh subagent to review the updated diff, for at most two rounds, stopping for user decision if must-fix findings remain after the second round. Fix minor findings in the same turn or note them in the report.
+- Before committing, review the diff line by line for what can be deleted, and have a fresh read-only subagent (not a fork) review it for regressions and discrepancies with documentation and models; only data loss, permanent stalls, security issues, and model discrepancies block the commit.
 - Each commit makes one self-contained change with its tests in the same commit; keep refactoring separate from features and fixes.
 - Follow Conventional Commits, with types restricted to `feat` `fix` `change` `refactor` `test` `docs` `deps` `chore`, no scope or `!`, in English: — gate `commit-message`
 
@@ -92,11 +86,9 @@ The single check entrypoint is `pnpm check` (the local git hook runs it on chang
 
 ## Reporting
 
-- Summarize first, then suggest next steps.
 - Every decision left to the user comes with a comparison table of the options (what each changes, its cost and risk, and which of the four properties it affects) and a recommendation with its reason.
 - Back every conclusion with hard evidence (source `file:line`, commit hash, official documentation link, or measurement). Without it, a claim is an open question: mark it "unknown" with the check that would settle it, never as a conclusion. Point out flawed premises directly.
-- Use `handoff` when switching sessions, writing the handoff to `HANDOFF.md` at the repository root (overwritten each time, never committed); its conclusions carry evidence the same way.
-- A session taking over, new or continuing after compaction, reads `HANDOFF.md` first and treats its conclusions and the compaction summary as hypotheses: re-check each one the next step relies on against the code or data with tools before acting, and correct `HANDOFF.md` on the spot when it is wrong.
+- Hand off through `HANDOFF.md` at the repository root (never committed). A session taking over reads it first and treats everything in it, next steps included, as hypotheses to check and re-judge before acting.
 
 ## Agent skills
 
