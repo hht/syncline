@@ -130,3 +130,17 @@ fn watchdog() -> Sender<()> {
     });
     guard
 }
+
+/// Makes an empty directory for the files of one test of this process, named after `name`, which no other test of the process may
+/// use. Emptied first: a test process the watchdog or a kill ends skips its cleanup, leaving its directory to the next process the
+/// system gives the same ID.
+#[cfg(test)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(format!("syncline-{name}-{}", std::process::id()));
+    match std::fs::remove_dir_all(&directory) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => panic!("cannot empty {}: {error}", directory.display()),
+        _ => {}
+    }
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}

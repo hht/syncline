@@ -14,8 +14,7 @@ pub(super) struct Library {
 impl Library {
     /// Starts a handle on a database file in a directory named after `name`, which no other test of the process may use.
     pub(super) fn start(name: &str) -> Library {
-        let directory = std::env::temp_dir().join(format!("syncline-host-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = crate::scratch(&format!("host-{name}"));
         Library {
             handle: Handle::start(directory.join("test.db")),
             directory,
@@ -49,6 +48,17 @@ impl Drop for Library {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
+}
+
+#[test]
+fn a_test_database_starts_empty_though_an_ended_process_with_the_same_id_left_one() {
+    // A test process the watchdog or a kill ends skips its cleanup, leaving its directory to the next process given the same ID.
+    let left = std::env::temp_dir().join(format!("syncline-host-left-{}", std::process::id()));
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("test.db"), "left behind").unwrap();
+    let library = Library::start("left");
+    assert_eq!(library.directory, left);
+    assert_ne!(std::fs::read(left.join("test.db")).ok().as_deref(), Some(b"left behind".as_slice()));
 }
 
 #[test]

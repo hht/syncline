@@ -81,8 +81,7 @@ impl Device {
     fn open_with(name: &str, space: &str, options: &Json) -> Device {
         // Every test opening a device syncs through the local cloud: started first, its startup does not count against the watchdog.
         cloud();
-        let directory = std::env::temp_dir().join(format!("syncline-cloud-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = crate::scratch(&format!("cloud-{name}"));
         let handle = Arc::new(Handle::start(directory.join("test.db")));
         let (deliver, delivered) = channel();
         let reader = {
