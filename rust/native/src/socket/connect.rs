@@ -1,7 +1,7 @@
 //! Establishes a WebSocket connection: resolves addresses, races IPv6 and IPv4 TCP connections, performs the TLS handshake (rustls with ring) and WebSocket handshake synchronously with a per-step timeout (`CONNECT_TIMEOUT` on devices), then switches the stream to non-blocking for the I/O loop.
 //! What it should not know: how frames are sent and received after connecting.
 
-use crate::race::race;
+use crate::race::{FALLBACK_DELAY, race};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use std::io::{ErrorKind, Read, Write};
@@ -97,7 +97,7 @@ pub(super) fn connect(
 /// of the handshakes that follow the same `timeout`
 fn tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
     let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(|error| error.to_string())?.collect();
-    let tcp = race(addresses, Instant::now() + timeout, |address, share| {
+    let tcp = race(addresses, Instant::now() + timeout, FALLBACK_DELAY, |address, share| {
         TcpStream::connect_timeout(&address, share)
     })
     .map_err(|error| error.map(|error| error.to_string()).unwrap_or_default())?;
@@ -184,7 +184,8 @@ mod tests {
             };
             assert_eq!(reason, "handshake timed out (300ms)", "{scheme}");
             let elapsed = started.elapsed();
-            assert!(elapsed >= timeout && elapsed < Duration::from_secs(10), "{scheme}: {elapsed:?}");
+            // Not CONNECT_TIMEOUT's 30 s.
+            assert!(elapsed >= timeout && elapsed < crate::HANG, "{scheme}: {elapsed:?}");
         }
         assert_eq!(format!("{CONNECT_TIMEOUT:?}"), "30s");
     }

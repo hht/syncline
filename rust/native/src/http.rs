@@ -9,7 +9,7 @@
 //! @see <https://docs.rs/ureq/3.5.0/ureq/config/struct.ConfigBuilder.html#method.timeout_resolve>
 
 use crate::host::Event;
-use crate::race::race;
+use crate::race::{FALLBACK_DELAY, race};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::mpsc::Sender;
@@ -114,7 +114,7 @@ impl<In: Transport> Connector<In> for Racing {
             TcpConnector::default().connect(&one, None::<()>)
         };
         // With no address tried, ureq reports what its own connector does.
-        let connected = race(details.addrs.to_vec(), deadline, connect).map_err(|error| {
+        let connected = race(details.addrs.to_vec(), deadline, FALLBACK_DELAY, connect).map_err(|error| {
             error.unwrap_or_else(|| ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "Connection refused")))
         })?;
         Ok(connected.map(Either::B))
@@ -271,7 +271,8 @@ mod tests {
             |stream| stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
         );
         assert_eq!(result.unwrap(), (200, "ok".to_owned()));
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        // Waiting the unanswered address out takes its 30 s.
+        assert!(started.elapsed() < crate::HANG, "{:?}", started.elapsed());
     }
 
     #[test]
@@ -301,7 +302,8 @@ mod tests {
         );
         assert!(matches!(result, Err(ureq::Error::Timeout(ureq::Timeout::PerRead))), "{result:?}");
         let elapsed = started.elapsed();
-        assert!(elapsed >= stall && elapsed < Duration::from_secs(10), "{elapsed:?}");
+        // Not the default per-read timeout's 30 s.
+        assert!(elapsed >= stall && elapsed < crate::HANG, "{elapsed:?}");
         assert_eq!(agent().config().timeout_per_read(), Some(Duration::from_secs(30)));
     }
 
