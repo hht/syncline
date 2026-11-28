@@ -1,160 +1,16 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { count, eq, sql } from 'drizzle-orm';
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
-import { offline, type SyncStatus } from '../../src/expo/status.ts';
-import { syncline } from '../../src/expo/syncline.ts';
 import { SynclineProvider, useQuery, useSyncStatus } from '../../src/react/index.ts';
-import { invalidateOnChange, queryOptions } from '../../src/react/query-cache.ts';
-import { Device } from '../support/test-device.ts';
-import { createWorkbook, tables, workbook } from '../support/test-schema.ts';
-import { deviceStorage } from '../support/test-storage.ts';
+import { queryOptions } from '../../src/react/query-cache.ts';
+import { workbook } from '../support/test-schema.ts';
+import { observe, open } from './test-react.ts';
 
-// Verifies TanStack Query integration: query key construction, table-based cache invalidation, and refetch behavior, and the hooks
-// rendered by React DOM as Expo web renders them.
-
-const tag = sqliteTable('tag', { id: text().primaryKey() });
-
-/** Creates a local database instance (offline) named name; invokes queried once a query has read its rows, which wait for it. */
-function open(name = 'app', queried: () => void | Promise<void> = () => undefined) {
-  const device = new Device(deviceStorage(createWorkbook, 'CREATE TABLE tag (id TEXT PRIMARY KEY)'), [...tables, tag]);
-  let status: SyncStatus = {
-    ...offline,
-    pending: 0,
-    hasSynced: false,
-    downloadError: undefined,
-    uploadError: undefined,
-    updateNeeded: false,
-  };
-  const listeners = new Set<(status: SyncStatus) => void>();
-  const channel = {
-    waitForReady: async () => undefined,
-    status: () => status,
-    onStatus: (listener: (status: SyncStatus) => void) => {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
-    sync: async () => undefined,
-    resync: async () => undefined,
-    reconnect: () => undefined,
-  };
-  const platform = { shared: () => channel, close: async () => undefined, delete: async () => undefined };
-  const local = {
-    query: async (sql: string, params: unknown[]) => {
-      const rows = device.query(sql, params);
-      await queried();
-      return rows;
-    },
-    tablesOf: async (sql: string) => device.tablesOf(sql),
-    write: <T>(body: (execute: (sql: string, params: unknown[]) => Promise<unknown[][]>) => Promise<T>) =>
-      device.write((execute) => body(async (sql, params) => execute(sql, params))),
-    onChange: (listener: (tables: ReadonlySet<string>) => void) => device.onChange(listener),
-    onHeld: () => () => undefined,
-  };
-  /** Changes the private space status as the core reports it, notifying subscribers. */
-  const report = (change: Partial<SyncStatus>) => {
-    status = { ...status, ...change };
-    for (const listener of listeners) listener(status);
-  };
-  return Object.assign(
-    syncline(name, local, channel, platform, async () => 'token'),
-    { report },
-  );
-}
-
-/** Mounts a query observer matching a useQuery subscriber, recording results over time. */
-function observe(client: QueryClient, sync: ReturnType<typeof open>) {
-  const observer = new QueryObserver(client, queryOptions(sync, sync.db.select().from(workbook)));
-  const results: { id: string }[][] = [];
-  const unsubscribe = observer.subscribe(({ data }) => {
-    if (data) results.push(data.map(({ id }) => ({ id })));
-  });
-  return { results, unsubscribe };
-}
-
-/** A hook for open's queried that holds the next query once it has read its rows, until released. */
-function holder() {
-  let hold: (() => Promise<void>) | undefined;
-  return {
-    queried: () => hold?.(),
-    /** Holds the next query; resolves once it has read its rows, with the function releasing it. */
-    next: () =>
-      new Promise<() => void>((reached) => {
-        hold = () => {
-          hold = undefined;
-          return new Promise<void>((release) => reached(release));
-        };
-      }),
-  };
-}
-
-test('a change arriving while the first run of a query reading its table is in flight runs it again, delivering the new rows', async () => {
-  const held = holder();
-  const sync = open('app', held.queried);
-  // Warms table dependency analysis so first query execution does not wait on query plan.
-  await new QueryClient().fetchQuery(queryOptions(sync, sync.db.select().from(workbook)));
-  const client = new QueryClient();
-  const stop = invalidateOnChange(client, sync);
-  const reading = held.next();
-  const { results, unsubscribe } = observe(client, sync);
-  // The first run has read no rows and waits; the write's change arrives before its rows reach TanStack.
-  const release = await reading;
-  await sync.write((tx) => tx.insert(workbook).values({ id: 'w1' }));
-  release();
-  await vi.waitFor(() => expect(results.at(-1)).toEqual([{ id: 'w1' }]));
-  unsubscribe();
-  stop();
-});
-
-test('a write runs again exactly the cached queries reading a table it changed, and lets the first run of the others finish', async () => {
-  const held = holder();
-  let runs = { workbook: 0, tag: 0, both: 0 };
-  const sync = open('app', held.queried);
-  const client = new QueryClient();
-  client.setQueryData(['app'], 'kept');
-  const stop = invalidateOnChange(client, sync);
-  const queries = {
-    workbook: sync.db.select({ id: workbook.id }).from(workbook),
-    tag: sync.db.select({ id: tag.id }).from(tag),
-    both: sync.db.select({ id: workbook.id }).from(workbook).innerJoin(tag, eq(tag.id, workbook.id)),
-  };
-  const observers = Object.entries(queries).map(([name, query]) => {
-    const observer = new QueryObserver(client, {
-      ...queryOptions(sync, query),
-      queryFn: async () => {
-        runs = { ...runs, [name]: runs[name as keyof typeof runs] + 1 };
-        return await queryOptions(sync, query).queryFn();
-      },
-    });
-    return observer.subscribe(() => undefined);
-  });
-  /** Waits for the runs to reach counts, then for every query to finish, and checks no further run started. */
-  const ranTo = async (counts: typeof runs) => {
-    await vi.waitFor(() => expect(runs).toEqual(counts));
-    await vi.waitFor(() => expect(client.getQueryCache().findAll({ fetchStatus: 'fetching' })).toEqual([]));
-    expect(runs).toEqual(counts);
-  };
-  await ranTo({ workbook: 1, tag: 1, both: 1 });
-  await sync.write((tx) => tx.insert(workbook).values({ id: 'w1' }));
-  await ranTo({ workbook: 2, tag: 1, both: 2 });
-  await sync.write((tx) => tx.insert(tag).values({ id: 'w1' }));
-  await ranTo({ workbook: 2, tag: 2, both: 3 });
-  // The first run of a query reading tag is in flight when a write to workbook arrives: it still delivers its rows.
-  const reading = held.next();
-  const fresh = new QueryObserver(client, queryOptions(sync, sync.db.select({ tag: tag.id }).from(tag)));
-  const results: unknown[] = [];
-  const unsubscribe = fresh.subscribe(({ data }) => data && results.push(data));
-  const release = await reading;
-  await sync.write((tx) => tx.insert(workbook).values({ id: 'w2' }));
-  release();
-  await vi.waitFor(() => expect(results).toEqual([[{ tag: 'w1' }]]));
-  expect(client.getQueryData(['app'])).toBe('kept');
-  for (const stopObserving of [...observers, unsubscribe]) stopObserving();
-  stop();
-});
+// Verifies TanStack Query integration: query keys and removal of cached queries, and the hooks rendered by React DOM as Expo web renders
+// them.
 
 test('generates distinct query keys for databases reopened under the same name across account switches', () => {
   const [first, second] = [open('app'), open('app')];
