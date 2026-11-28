@@ -222,6 +222,29 @@ test('composite foreign key modifies only one column (patch carries only changed
   });
   const poke = space.push([{ client: 'c1', id: 1, changes: [{ op: 'patch', table: 'child', row: { id: 'c', pb: 2 } }] }]);
   expect(poke?.held).toEqual([expect.objectContaining({ client: 'c1', id: 1, reason: expect.stringContaining('missing parent') })]);
+  // A reference holding a null column references nothing, as SQLite's MATCH SIMPLE has it; a patch of a missing row writes nothing.
+  space.push([
+    { client: 'c1', id: 2, changes: [{ op: 'patch', table: 'child', row: { id: 'c', pb: null } }] },
+    { client: 'c1', id: 3, changes: [{ op: 'patch', table: 'child', row: { id: 'gone', pb: 2 } }] },
+  ]);
+  expect(space.held().map(({ id }) => id)).toEqual([1]);
+});
+
+test('a foreign key must name every primary key column of its parent and target a synced table, or the cloud refuses the schema', () => {
+  const parent = sqliteTable('parent', { a: text(), b: text(), c: text() }, (table) => [primaryKey({ columns: [table.a, table.b] })]);
+  const child = sqliteTable('child', { id: text().primaryKey(), pa: text(), pc: text() }, (table) => [
+    foreignKey({ columns: [table.pa, table.pc], foreignColumns: [parent.a, parent.c] }),
+  ]);
+  const statements = [
+    'CREATE TABLE parent (a TEXT, b TEXT, c TEXT, PRIMARY KEY (a, b))',
+    'CREATE TABLE child (id TEXT PRIMARY KEY, pa TEXT, pc TEXT)',
+  ];
+  expect(() => new Space(cloudStorage(...statements), [parent, child])).toThrow(
+    'child.pa,pc references parent.a,c, which is not its primary key',
+  );
+  expect(() => new Space(cloudStorage(...statements), [child])).toThrow(
+    'Foreign key child.pa,pc references parent, which is not a synced table in this space',
+  );
 });
 
 test('local write, replay, and cloud share row mutation logic: deleting parent offline cascades locally immediately; referencing missing parent rejected and rolled back', async () => {

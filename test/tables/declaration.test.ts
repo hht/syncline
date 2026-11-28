@@ -1,6 +1,6 @@
-import { integer, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { foreignKey, integer, primaryKey, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { declare } from '../../src/tables/declaration.ts';
+import { declare, SchemaMismatch, schemaFingerprint, tableList, tablesOf } from '../../src/tables/declaration.ts';
 import { Device } from '../support/test-device.ts';
 import { deviceStorage } from '../support/test-storage.ts';
 
@@ -25,6 +25,37 @@ test('describes Drizzle table shapes: types, nullability, primary keys, and fore
     key: ['id'],
     references: ['project>project.id'],
   });
+});
+
+test('describes composite foreign keys column by column, and foreign keys in one order whatever order they are declared in', () => {
+  const pair = sqliteTable('pair', { a: text(), b: text() }, (table) => [primaryKey({ columns: [table.a, table.b] })]);
+  const linkOf = (order: 'forward' | 'backward') =>
+    sqliteTable('link', { id: text().primaryKey(), x: text(), y: text(), z: text() }, (table) => {
+      const keys = [
+        foreignKey({ columns: [table.x, table.y], foreignColumns: [pair.a, pair.b] }),
+        foreignKey({ columns: [table.z], foreignColumns: [project.id] }),
+      ];
+      return order === 'forward' ? keys : keys.toReversed();
+    });
+  const [forward, backward] = [declare([pair, linkOf('forward')]), declare([pair, linkOf('backward')])];
+  expect(forward.link?.references).toEqual(['x,y>pair.a,b', 'z>project.id']);
+  expect(backward).toEqual(forward);
+  expect(schemaFingerprint(backward)).toBe(schemaFingerprint(forward));
+});
+
+test('schema mismatches name every table and column involved and say what to do', () => {
+  const names = ['tag', 'workbook.notes'];
+  expect(new SchemaMismatch({ kind: 'retired', names }).message).toBe(
+    'Schema references retired tables or columns (tag, workbook.notes); update the application',
+  );
+  expect(new SchemaMismatch({ kind: 'ahead', names }).message).toBe(
+    'Schema references undeployed or mismatched tables or columns (tag, workbook.notes); wait for cloud deployment to complete',
+  );
+});
+
+test('table options refuse anything but Drizzle SQLite tables, naming the shape they take', () => {
+  expect(() => tablesOf([project], 'schema')).toThrow(new TypeError('schema must be a record of Drizzle SQLite tables'));
+  expect(() => tableList({ project }, 'readOnly')).toThrow(new TypeError('readOnly must be an array of Drizzle SQLite tables'));
 });
 
 test('treats device schemas with subsets of cloud tables and columns as compatible, as well as identical schemas', () => {

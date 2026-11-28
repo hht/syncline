@@ -16,6 +16,8 @@ test.for([
   [{ done: 2 }, 'must be 0 or 1'],
   [{ settings: '{"unit":' }, 'must be valid JSON'],
   [{ kind: 'ajar' }, 'must be one of: open, shut'],
+  [{ done: 'yes' }, 'Column entry.done must be a number'],
+  [{ kind: 5 }, 'Column entry.kind must be text'],
 ] as const)('a pushed row with %o is held, which %s, and the rest of the batch still runs', ([values, reason]) => {
   const storage = cloudStorage('CREATE TABLE entry (id TEXT PRIMARY KEY, done INTEGER, settings TEXT, kind TEXT)');
   const space = new Space(storage, [entry]);
@@ -26,6 +28,20 @@ test.for([
   expect(poke?.lmids).toEqual({ c1: 2 });
   expect(space.held()).toEqual([expect.objectContaining({ id: 1, reason: expect.stringContaining(reason) })]);
   expect(storage.sql.exec('SELECT id FROM entry').toArray()).toEqual([{ id: 'e2' }]);
+});
+
+test('pushed changes not naming a row by its primary key alone are held, saying why', () => {
+  const storage = cloudStorage('CREATE TABLE entry (id TEXT PRIMARY KEY, done INTEGER, settings TEXT, kind TEXT)');
+  const space = new Space(storage, [entry]);
+  space.push([
+    { client: 'c1', id: 1, changes: [{ op: 'put', table: 'entry', row: { done: 1 } }] },
+    { client: 'c1', id: 2, changes: [{ op: 'del', table: 'entry', key: { id: 'e1', done: 1 } }] },
+  ]);
+  expect(space.held().map(({ id, reason }) => ({ id, reason }))).toEqual([
+    { id: 1, reason: 'Table entry is missing primary key column id' },
+    { id: 2, reason: 'Delete operation on table entry must specify only primary key columns' },
+  ]);
+  expect(storage.sql.exec('SELECT id FROM entry').toArray()).toEqual([]);
 });
 
 test('a pushed row whose integrator validator throws something other than an Error is held, with that value as its reason', () => {

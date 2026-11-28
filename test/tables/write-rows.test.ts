@@ -78,6 +78,34 @@ test('executes batched cascade deletes in single operations per table rather tha
   expect(deletes).toHaveLength(3);
 });
 
+test('a cascade delete touching exactly the row limit, or primary keys of exactly the byte limit, runs; one row or byte more is refused', () => {
+  const deleteParent = (space: Space) => () => space.mutate((tx) => tx.delete(parent, { id: 'p1' }));
+  const rows = (children: number) => {
+    const cloud = cloudStorage(...schema);
+    fill(cloud, children);
+    return { cloud, delete: deleteParent(new Space(cloud, [parent, child])) };
+  };
+  expect(rows(writeRows).delete).toThrow(String(writeRows));
+  const atRows = rows(writeRows - 1);
+  atRows.delete();
+  expect(count(atRows.cloud, 'child')).toBe(0);
+  // The parent's key {"id":"p1"} takes 11 bytes and each child's {"id":"…"} 9 more than its id: 999 ids of 16,000 characters and one
+  // of the rest fill the limit exactly.
+  // The children's own child table, empty, is still looked into once the budget is spent to the byte.
+  const grandchild = sqliteTable('grandchild', { id: text().primaryKey(), child_id: text().references(() => child.id) });
+  const bytes = (extra: number) => {
+    const cloud = cloudStorage(...schema, 'CREATE TABLE grandchild (id TEXT PRIMARY KEY, child_id TEXT)');
+    fillLong(cloud, 999, 16_000);
+    const rest = writeKeyBytes - 11 - 999 * 16_009 - 9 + extra;
+    cloud.sql.exec(`INSERT INTO child (id, parent_id) VALUES (printf('%0${rest}d', 0), 'p1')`);
+    return { cloud, delete: deleteParent(new Space(cloud, [parent, child, grandchild])) };
+  };
+  expect(bytes(1).delete).toThrow(String(writeKeyBytes));
+  const atBytes = bytes(0);
+  atBytes.delete();
+  expect(count(atBytes.cloud, 'child')).toBe(0);
+});
+
 test('aborts and rolls back server writes exceeding shared space row limits, while allowing mutations at the limit', () => {
   const cloud = cloudStorage(...schema.slice(0, 1));
   const space = new Space(cloud, [parent], { shared: { buckets: { all: { parent: {} } } } });

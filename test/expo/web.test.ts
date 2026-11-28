@@ -124,6 +124,8 @@ test('queries on closed database fail with "Local database is closed"; new event
   await expect(first.db.select().from(note).all()).rejects.toMatchObject(closedError);
   expect(worker().posted).toHaveLength(posted);
   worker().deliver(secondInstance, { type: 'changed', tables: ['note'] });
+  // Events a Worker still sends for the closed instance reach no one.
+  worker().deliver(firstInstance, { type: 'changed', tables: ['note'] });
   expect(seen).toEqual(['new']);
 });
 

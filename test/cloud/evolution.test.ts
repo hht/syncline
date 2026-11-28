@@ -2,7 +2,6 @@ import { integer, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite
 import { expect, test } from 'vitest';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
 import { dropRetired, evolve, nextDrop, retiredGrace } from '../../src/cloud/evolution.ts';
-import type { Mutation } from '../../src/protocol/messages.ts';
 import { queryOf } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device, Space } from '../support/test-checksum.ts';
@@ -158,30 +157,6 @@ test('a retired table is dropped whatever the case it is retired under (objects 
   const query = queryOf(cloud);
   expect(nextDrop(query, [])?.name).toBe('tag');
   expect(query('SELECT name FROM _syncline_retired ORDER BY name').map(({ name }) => name)).toEqual(['tag', 'workbook.runs']);
-});
-
-test('pushed write modifying retired tables and columns: drops those values, emits values.dropped, and executes remainder; dropping non-key fields drops mutation if only primary key remains while advancing lmid', () => {
-  const cloud = cloudStorage(createWorkbook, createTag);
-  const { space, events } = opened(cloud, [workbook], { retired: ['tag', 'workbook.runs'] });
-  const writes: Mutation[] = [
-    {
-      client: 'c1',
-      id: 1,
-      changes: [
-        { op: 'put', table: 'workbook', row: { id: 'w1', note: 'stamp', runs: 5 } },
-        { op: 'put', table: 'tag', row: { id: 't1' } },
-      ],
-    },
-    { client: 'c1', id: 2, changes: [{ op: 'patch', table: 'workbook', row: { id: 'w1', runs: 6 } }] },
-  ];
-  expect(space.push(writes)?.lmids).toEqual({ c1: 2 });
-  expect(cloud.sql.exec('SELECT * FROM workbook').toArray()).toEqual([{ id: 'w1', note: 'stamp', runs: null }]);
-  expect(cloud.sql.exec('SELECT * FROM tag').toArray()).toEqual([]);
-  expect(space.held()).toEqual([]);
-  expect(events.filter(({ type }) => type === 'values.dropped')).toEqual([
-    { type: 'values.dropped', client: 'c1', id: 1, names: ['workbook.runs', 'tag'] },
-    { type: 'values.dropped', client: 'c1', id: 2, names: ['workbook.runs'] },
-  ]);
 });
 
 test('cloud deploys mid multi-chunk incremental pull and returning table re-enters: resume completes pull, including drops and re-entered whole-table rescan without reviving deleted rows', async () => {

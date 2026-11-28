@@ -1,6 +1,7 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import type { BucketRules } from '../../src/cloud/buckets.ts';
+import { readRows } from '../../src/cloud/limits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { type Cookie, chunkLimit, socketLimit } from '../../src/protocol/messages.ts';
 import { valueBytes, valueChars } from '../../src/sqlite/storage.ts';
@@ -98,12 +99,25 @@ test('incremental pull: large commits read in bounded batches not exceeding one 
   expect(read.chars).toBeLessThanOrEqual(chunkLimit + valueBytes);
 });
 
-// A commit's entries count toward a chunk's row budget, given or skipped: the bounds above have commits of one chunk's rows at most.
-test('incremental pull over one commit of 30,000 entries it skips: the first chunk stops within them, the second reaches the head', () => {
+/** A space holding one note, and the cookie of its head. */
+function withOneNote() {
   const { storage } = measuredStorage();
   const space = new Space(storage, [note, sized]);
   space.mutate((tx) => tx.insert(note, { id: 'n1' }));
-  const cookie = space.head();
+  return { storage, space, cookie: space.head() };
+}
+
+/** Asserts that pulling from cookie stops once without sending anything, and reaches the head the next time. */
+function expectTwoEmptyChunks(space: Space, cookie: Cookie) {
+  const first = space.pull({ cookie }, chunkLimit);
+  expect(first).toMatchObject({ patch: [], next: expect.any(String) });
+  const second = space.pull({ cookie, cursor: (first as { next: string }).next }, chunkLimit);
+  expect(second).toMatchObject({ patch: [], cookie: space.head() });
+}
+
+// A commit's entries count toward a chunk's row budget, given or skipped: the bounds above have commits of one chunk's rows at most.
+test('incremental pull over one commit of 30,000 entries it skips: the first chunk stops within them, the second reaches the head', () => {
+  const { storage, space, cookie } = withOneNote();
   // A commit that changed only rows of a table that has left sync since.
   const left = JSON.stringify(Array.from({ length: 30_000 }, (_, index) => ['archived', { id: `k${index}` }]));
   storage.sql.exec(
@@ -111,10 +125,18 @@ test('incremental pull over one commit of 30,000 entries it skips: the first chu
     left,
     left.length,
   );
-  const first = space.pull({ cookie }, chunkLimit);
-  expect(first).toMatchObject({ patch: [], next: expect.any(String) });
-  const second = space.pull({ cookie, cursor: (first as { next: string }).next }, chunkLimit);
-  expect(second).toMatchObject({ patch: [], cookie: space.head() });
+  expectTwoEmptyChunks(space, cookie);
+});
+
+// A held write records a commit changing no row: a chunk spent on rows stops before the next such commit too.
+test('incremental pull over more keyless commits than one chunk reads: the first chunk stops within them, the second reaches the head', () => {
+  const { storage, space, cookie } = withOneNote();
+  storage.sql.exec(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${(readRows / 4) * 3})
+     INSERT INTO _syncline_commit (version, nonce, keys, bytes) SELECT ? + i, 7, '[]', (SELECT max(bytes) FROM _syncline_commit) + 2 * i FROM n`,
+    cookie.version,
+  );
+  expectTwoEmptyChunks(space, cookie);
 });
 
 test('full pull: primary key column named bytes computes row byte sizes correctly without alias collision', () => {
