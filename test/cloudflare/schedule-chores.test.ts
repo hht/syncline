@@ -143,7 +143,9 @@ test('an upkeep step that keeps failing is tried again after a minute, then afte
   const { schedule, sql } = choreSchedule();
   const events: SynclineEvent[] = [];
   const query = (text: string, ...bindings: unknown[]) => sql.exec(text, ...(bindings as (string | number)[])).toArray();
-  const upkeep = new Upkeep(query, ['CREATE INDEX broken ON missing (id)'], [], schedule, (event) => events.push(event));
+  const upkeep = new Upkeep(query, ['CREATE INDEX broken ON missing (id)'], [], schedule, (event) => events.push(event), {
+    truncation: { commitsOverLimit: () => false, truncate: () => false },
+  });
   const waits: number[] = [];
   for (let failure = 0; failure < 8; failure += 1) {
     await schedule.run(

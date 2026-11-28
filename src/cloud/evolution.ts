@@ -32,13 +32,13 @@ import type { Events } from './events.ts';
  * Returns pull scope information from the scope table.
  *
  * since returns the commit version at which each table most recently entered sync (or had columns or bucket rules revised), defaulting to 0.
- * scanSet returns tables entering between from (exclusive, or -1 for full pulls) and to (inclusive), sorted by table name.
+ * scanSet returns tables entering between from (exclusive, or -1 for full pulls) and to (inclusive), in the order of tables.
  */
 export function scopeOf(query: Query, tables: string[]) {
   const recorded = new Map(query('SELECT tbl, since FROM _syncline_scope').map(({ tbl, since }) => [String(tbl), Number(since)]));
   const since = (table: string) => recorded.get(table) ?? 0;
   const scanSet = (from: Cookie | null, to: Cookie) =>
-    tables.filter((table) => (from?.version ?? -1) < since(table) && since(table) <= to.version).sort();
+    tables.filter((table) => (from?.version ?? -1) < since(table) && since(table) <= to.version);
   return { since, scanSet };
 }
 

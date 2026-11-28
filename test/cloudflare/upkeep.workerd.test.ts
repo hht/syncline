@@ -73,7 +73,7 @@ test('table names ignore case in Durable Object SQLite: another case is refused,
   });
 });
 
-type Make = (options?: ConstructorParameters<typeof Upkeep>[5], indexes?: string[]) => Upkeep;
+type Make = (options?: Partial<ConstructorParameters<typeof Upkeep>[5]>, indexes?: string[]) => Upkeep;
 type Query = (text: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
 /** Test helper running Upkeep scenarios in an isolated Durable Object, recording the events every Upkeep it makes reports. */
@@ -83,7 +83,10 @@ async function withUpkeep(run: (make: Make, timetable: Schedule, query: Query, e
     const timetable = new Schedule(state.storage);
     const query: Query = (text, ...bindings) => state.storage.sql.exec(text, ...bindings).toArray();
     const events: SynclineEvent[] = [];
-    const make: Make = (options, indexes = []) => new Upkeep(query, indexes, [], timetable, (event) => events.push(event), options);
+    // A commit log never over its limit, unless a test gives its own.
+    const idle = { commitsOverLimit: () => false, truncate: () => false };
+    const make: Make = (options, indexes = []) =>
+      new Upkeep(query, indexes, [], timetable, (event) => events.push(event), { truncation: idle, ...options });
     await run(make, timetable, query, events);
   });
 }
