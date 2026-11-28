@@ -1,6 +1,7 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import type { BucketRules } from '../../src/cloud/buckets.ts';
+import type { SynclineEvent } from '../../src/cloud/events.ts';
 import { readRows } from '../../src/cloud/limits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { type Cookie, chunkLimit, socketLimit } from '../../src/protocol/messages.ts';
@@ -244,4 +245,42 @@ test('core Space without checksum feature: requests with checksum omit checksum 
   const chunk = space.pull({ cookie: null, checksum: '' }, chunkLimit);
   expect(chunk).toHaveProperty('cookie');
   expect(chunk).not.toHaveProperty('checksum');
+});
+
+test('each chunk a pull returns is reported once with its rows, marked last only when it is the final chunk', () => {
+  const events: SynclineEvent[] = [];
+  const space = new Space(cloudStorage('CREATE TABLE note (id TEXT PRIMARY KEY, body TEXT)'), [note], {
+    events: (event) => events.push(event),
+  });
+  space.mutate((tx) => {
+    for (const id of ['a', 'b', 'c']) tx.insert(note, { id, body: 'x' });
+  });
+  // The least budget: one row a chunk.
+  const chunks = [space.pull({ cookie: null }, 1)];
+  for (let chunk = chunks[0]; chunk && !('cookie' in chunk); chunk = chunks.at(-1))
+    chunks.push(space.pull({ cookie: null, cursor: chunk.next }, 1));
+  expect(chunks.length).toBeGreaterThan(2);
+  expect(events.filter(({ type }) => type === 'chunk.pulled')).toEqual(
+    chunks.map((chunk, index) => ({
+      type: 'chunk.pulled',
+      space: 'private',
+      rows: chunk.patch.length,
+      chars: expect.any(Number),
+      last: index === chunks.length - 1,
+    })),
+  );
+});
+
+test('a full pull sends the rows of every table in name order, whatever the declaration order, a capitalized name included', () => {
+  const album = sqliteTable('Album', { id: text().primaryKey() });
+  const space = new Space(
+    cloudStorage('CREATE TABLE "Album" (id TEXT PRIMARY KEY)', 'CREATE TABLE note (id TEXT PRIMARY KEY, body TEXT)'),
+    [note, album],
+  );
+  space.mutate((tx) => {
+    tx.insert(album, { id: 'r' });
+    tx.insert(note, { id: 'r' });
+  });
+  const pulled = space.pull({ cookie: null }, 1_000_000);
+  expect(pulled.patch.filter(({ op }) => op === 'put').map((op) => 'table' in op && op.table)).toEqual(['Album', 'note']);
 });

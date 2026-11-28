@@ -169,6 +169,7 @@ test('reopening identical shared space returns open instance without reopening; 
   await flush();
   expect(worker().posted.filter(({ call }) => call.type === 'shared')).toHaveLength(1);
   expect(() => space.openShared('cabinet', { ...options, userID: 'u2' })).toThrow('already open');
+  expect(() => space.openShared('cabinet', { ...options, url: 'https://sync.test/other' })).toThrow('already open');
 });
 
 test('in-flight calls fail with "Local database is closed" when close reply arrives without waiting indefinitely', async () => {

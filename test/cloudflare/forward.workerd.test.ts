@@ -1,7 +1,7 @@
 import { exports } from 'cloudflare:workers';
 import { expect, test } from 'vitest';
 import { pullBytes } from '../../src/cloud/limits.ts';
-import { expiresHeader, forward, spaceHeader } from '../../src/cloudflare/forward.ts';
+import { forward, numberHeader } from '../../src/cloudflare/forward.ts';
 import { bearer, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion, versionMismatch } from '../../src/protocol/version.ts';
@@ -28,9 +28,12 @@ test('rejects mismatched protocol versions with 409 for HTTP and 4002 for WebSoc
     const pulled = await exports.default.fetch(target, { headers: { Authorization: 'Bearer nobody' } });
     expect(pulled.status).toBe(409);
     expect(await pulled.text()).toBe(String(protocolVersion));
-    const { webSocket: socket } = await exports.default.fetch(target, {
+    const upgraded = await exports.default.fetch(target, {
       headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}nobody` },
     });
+    // A browser fails a handshake answering none of the subprotocols it offered, before the close code reaches the device.
+    expect(upgraded.headers.get('Sec-WebSocket-Protocol')).toBe(subprotocol);
+    const socket = upgraded.webSocket;
     if (!socket) throw new Error('Expected WebSocket upgrade response');
     const closed = new Promise((resolve) => socket.addEventListener('close', ({ code, reason }) => resolve({ code, reason })));
     socket.accept();
@@ -93,6 +96,20 @@ test('returns 400 without forwarding to private space on malformed or spurious q
     }
   }
   expect(forwarded).toEqual([]);
+});
+
+test('verify sees only a token the request carries: none for a socket offering no token or no subprotocol, or another scheme', async () => {
+  const tokens: string[] = [];
+  const verify = async (token: string) => void tokens.push(token);
+  for (const headers of [
+    { Upgrade: 'websocket' },
+    { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': subprotocol },
+    { Authorization: 'Basic Bearer t' },
+  ]) {
+    const response = await forward(new Request(pullURL(url, { cookie: null }), { headers }), {} as never, verify);
+    expect(response.status).toBe(401);
+  }
+  expect(tokens).toEqual([]);
 });
 
 test('returns 401 without forwarding when verify callback resolves to null', async () => {
@@ -178,6 +195,8 @@ test('lets pages on any origin pull: answers the preflight, and every pull respo
     '*',
     'Authorization, Content-Type, Syncline-Schema',
   ]);
+  // Chromium caches a preflight for at most two hours.
+  expect(preflight.headers.get('Access-Control-Max-Age')).toBe('7200');
   // A real pull: the space's response has immutable headers, so allowing the origin must copy it.
   const pulled = await pullResponse(space(), null, undefined, { Origin: 'https://app.test' });
   const unknown = await exports.default.fetch(pullURL(url, { cookie: null }), { headers: { Origin: 'https://app.test' } });
@@ -229,7 +248,8 @@ test('forward routes to the space verify returns and carries it to the object un
       } else {
         expect(documented).toBe(true);
         expect(outcome).toEqual({ names: [space], headers: expect.anything() });
-        expect(outcome.headers?.get(spaceHeader)).toBe(space);
+        // By literal name: during a gradual deployment, entry Workers and objects of different versions read each other's headers.
+        expect(outcome.headers?.get('Syncline-Space')).toBe(space);
       }
     },
   );
@@ -244,7 +264,15 @@ test('forward carries the expiresAt verify returns to the object unchanged, or t
       expect(outcome).toContain('expiresAt');
     } else {
       expect(documented).toBe(true);
-      expect(Number(outcome.headers?.get(expiresHeader))).toBe(expiresAt);
+      expect(Number(outcome.headers?.get('Syncline-Expires'))).toBe(expiresAt);
     }
   });
+});
+
+test('an object reads a forwarded number header as the number it holds, or as missing when absent, blank, or not a finite number', () => {
+  const read = (value?: string) =>
+    numberHeader(new Request(url, value === undefined ? {} : { headers: { 'Syncline-Expires': value } }), 'Syncline-Expires');
+  // Headers drop leading and trailing spaces and tabs, but keep a no-break space, which Number reads as 0.
+  expect([undefined, '', ' ', '\xa0', '\xa0\t', 'x', 'NaN', 'Infinity', '1e400', '1 2'].map(read)).toEqual(Array(10).fill(undefined));
+  expect(['1', ' 2\t', '\xa01.5', '-3', '1e3', '9007199254740991'].map(read)).toEqual([1, 2, 1.5, -3, 1000, 9_007_199_254_740_991]);
 });

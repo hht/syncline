@@ -147,5 +147,11 @@ test('useSyncStatus renders the current status and re-renders when it changes', 
   await vi.waitFor(() => expect(rendered.text()).toBe('offline'));
   sync.report({ connected: true });
   await vi.waitFor(() => expect(rendered.text()).toBe('online'));
+  // Switching the provided database follows the status of the new one.
+  const next = open('app');
+  rendered.show(next);
+  await vi.waitFor(() => expect(rendered.text()).toBe('offline'));
+  next.report({ connected: true });
+  await vi.waitFor(() => expect(rendered.text()).toBe('online'));
   rendered.unmount();
 });

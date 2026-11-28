@@ -1,7 +1,7 @@
 import { integer, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
-import { dropRetired, evolve, nextDrop, retiredGrace } from '../../src/cloud/evolution.ts';
+import { dropRetired, evolve, nextDrop } from '../../src/cloud/evolution.ts';
 import { queryOf } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device, Space } from '../support/test-checksum.ts';
@@ -42,6 +42,16 @@ test('reopening space without declaration changes (wake from hibernation or depl
   const before = changes();
   new Space(cloud, [workbook, tag]);
   expect(changes() - before).toBe(0);
+});
+
+test('a deploy swapping a column for another, as many columns as before, is recorded once: the next open changes nothing', () => {
+  const cloud = cloudStorage('CREATE TABLE item (id TEXT PRIMARY KEY, a TEXT, b TEXT)');
+  const item = (column: 'a' | 'b') => sqliteTable('item', { id: text().primaryKey(), [column]: text() });
+  opened(cloud, [item('a')]).space.mutate((tx) => tx.insert(item('a'), { id: 'i1' }));
+  expect(opened(cloud, [item('b')], { retired: ['item.a'] }).events).toEqual([
+    { type: 'schema.changed', entered: ['item.b'], left: ['item.a'] },
+  ]);
+  expect(opened(cloud, [item('b')], { retired: ['item.a'] }).events).toEqual([]);
 });
 
 test('cloud-only table enters sync: records keyless commit without scaling by row count, device receives rows incrementally, and checksum verifies; undeclared devices store in _syncline_unknown', async () => {
@@ -138,6 +148,8 @@ test('retired synced tables past grace period are dropped physically by upkeep o
   cloud.transactionSync(() => evolve(query, [workbook], retired, false, record, at));
   const tables = () =>
     query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_syncline%' ORDER BY name").map(({ name }) => name);
+  // As the API reference documents: retired tables are dropped after 30 days.
+  const retiredGrace = 30 * 24 * 3_600_000;
   expect(nextDrop(query, ['note'])).toEqual({ name: 'memo', at: at + retiredGrace });
   dropRetired(query, ['note'], at + retiredGrace - 1);
   // Still opens normally and does not drop tables during space open even when grace period has passed.

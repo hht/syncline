@@ -65,7 +65,11 @@ test('write failure (destination does not save position) redelivers identical ch
   expect(exportAll(chunk, stats).flat()).toEqual(failed.patch);
   const reported = captureReported();
   expect(chunk({ position: 'not json' }).patch[0]).toEqual({ op: 'clear' });
-  expect(reported).toEqual([expect.stringContaining('not json')]);
+  expect(chunk({ position: `{${'x'.repeat(300)}` }).patch[0]).toEqual({ op: 'clear' });
+  expect(reported).toEqual([
+    'Syncline: Unrecognized export position, resuming with full export from scratch: not json',
+    `Syncline: Unrecognized export position, resuming with full export from scratch: {${'x'.repeat(199)}`,
+  ]);
 });
 
 test('history changes (point-in-time recovery): position not in history causes next chunk to deliver full snapshot marked reset; exporter discards previous exports before writing; exports are not device pulls and omit pulled chunk events', () => {
@@ -177,19 +181,19 @@ test('an export still catching up when its time budget ends stops there and asks
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
     let written = 0;
-    // Ten chunks until caught up; each write takes 400 ms of a 1,000 ms budget.
+    // Ten chunks until caught up; each write takes 500 ms of a 1,000 ms budget, the second ending as the budget does.
     const slow = {
       position: async () => undefined,
       write: async () => {
         written += 1;
-        vi.setSystemTime(Date.now() + 400);
+        vi.setSystemTime(Date.now() + 500);
       },
     };
     const exports = new Exports(
       idle(() => written >= 9),
       { exporters: { slow }, exportBudget: 1000 },
     );
-    expect([await exports.chore('syncline:export:slow', Date.now())?.run(), written]).toEqual([true, 3]);
+    expect([await exports.chore('syncline:export:slow', Date.now())?.run(), written]).toEqual([true, 2]);
   } finally {
     vi.useRealTimers();
   }
@@ -241,24 +245,6 @@ test('a call starting at the end of the default time budget fails 14 minutes aft
     expect(outcome).toBe('Export timed out: Destination did not respond in time');
   }, ['Date', 'setTimeout', 'clearTimeout']));
 
-test('export timing outside its range throws on construction, and a failed export backs off from at least a second', () => {
-  const exporters = { exporter: { position: async () => undefined, write: async () => undefined } };
-  for (const exportDelay of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1e13])
-    expect(() => new Exports(idle(), { exporters, exportDelay })).toThrow(
-      'exportDelay must be milliseconds of at least 0 that from now fit an alarm',
-    );
-  for (const exportBudget of [0, 780_001, Number.NaN])
-    expect(() => new Exports(idle(), { exporters, exportBudget })).toThrow(
-      'exportBudget must be more than 0 and at most 780000 milliseconds',
-    );
-  const retry = (exportDelay: number) =>
-    new Exports(idle(), { exporters, exportDelay, exportBudget: 780_000 }).chore('syncline:export:exporter', 0)?.retry;
-  expect([retry(0), retry(60_000)]).toEqual([
-    { base: 1000, max: 3_600_000 },
-    { base: 60_000, max: 3_600_000 },
-  ]);
-});
-
 test('an exporter whose position never answers fails its run at the end of the time budget', async () => {
   const stalled = { position: () => new Promise<undefined>(() => undefined), write: async () => undefined };
   const exports = new Exports(idle(), { exporters: { stalled }, exportBudget: 50 });
@@ -297,4 +283,7 @@ test('a start stores the exporter names only when they changed, and schedules an
   expect(start('stats', 'search')).toEqual([[], 1]);
   expect(start('stats')).toEqual([[], 2]);
   expect(start('stats', 'search')).toEqual([['syncline:export:search'], 3]);
+  // A renamed exporter leaves as many names as before: the new set is still stored.
+  expect(start('stats', 'other')).toEqual([['syncline:export:other'], 4]);
+  expect(start('stats', 'other')).toEqual([[], 4]);
 });

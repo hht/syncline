@@ -42,3 +42,13 @@ test.for([
       );
     }
 });
+
+test('a bound narrowed past the fixed columns lets SQLite search the key index from the bound, not scan the lane from its start', () => {
+  const fixed = new Map<string, unknown>([['org', 'b']]);
+  const narrowed = inRange(key.map(quote), { key, after: { org: 'b', team: 2, id: 'x' }, fixed });
+  const plan = storage.sql
+    .exec(`EXPLAIN QUERY PLAN SELECT id FROM member WHERE org = ? AND ${narrowed.where}`, 'b', ...narrowed.bindings)
+    .toArray()
+    .map(({ detail }) => detail);
+  expect(plan).toEqual(['SEARCH member USING PRIMARY KEY (org=? AND (team,id)>(?,?))']);
+});

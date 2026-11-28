@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { deserializeError, serializeError } from '../../src/expo/errors.ts';
+import { AccountMismatchError, deserializeError, PendingWritesError, serializeError } from '../../src/expo/errors.ts';
 
 // Reconstructs errors passed from Worker to page through postMessage structured cloning.
 
@@ -19,4 +19,19 @@ test('an error without a stack trace (stack is non-standard) serializes its mess
   const bare = new Error('Pull failed');
   delete bare.stack;
   expect(serializeError(bare)).toStrictEqual({ message: 'Pull failed' });
+});
+
+test('an account mismatch and pending writes of another user are errors named for what happened, saying what to do', () => {
+  expect(new AccountMismatchError('u1', 'u2')).toMatchObject({
+    name: 'AccountMismatchError',
+    message: 'Account mismatch: local database belongs to u1, but cloud is u2; sync stopped, reopen with current account',
+    stored: 'u1',
+    cloud: 'u2',
+  });
+  expect(new PendingWritesError('u0', 2)).toMatchObject({
+    name: 'PendingWritesError',
+    message: 'Previous user (u0) still has 2 pending writes waiting to upload',
+    userID: 'u0',
+    count: 2,
+  });
 });

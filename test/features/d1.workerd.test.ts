@@ -23,6 +23,9 @@ beforeAll(() =>
     db.prepare(
       'CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID',
     ),
+    db.prepare(
+      'CREATE TABLE "exported ""wide""" (space TEXT NOT NULL, id TEXT NOT NULL, text TEXT, rank INTEGER, PRIMARY KEY (space, id))',
+    ),
   ]),
 );
 
@@ -93,6 +96,39 @@ test('a dropped column is set to null for the space, and tables without a destin
   expect(await exporter.position()).toBe('p2');
   expect(await notes('s4')).toEqual([{ id: 'n1', text: null }]);
   expect(await notes('other4')).toEqual([{ id: 'kept', text: 'kept' }]);
+});
+
+test('a destination named with a double quote takes rows of several columns, updating each and clearing each one leaving sync', async () => {
+  const exporter = exporterOf('s10', { wide: 'exported "wide"' });
+  const wide = (id: string, text: string, rank: number) => ({ op: 'put' as const, table: 'wide', key: { id }, row: { id, text, rank } });
+  await send(exporter, 'p1', [wide('w1', 'one', 1), wide('w2', 'two', 2)]);
+  await send(exporter, 'p2', [wide('w1', 'uno', 10)]);
+  const rows = async () =>
+    (await db.prepare('SELECT id, text, rank FROM "exported ""wide""" WHERE space = ? ORDER BY id').bind('s10').all()).results;
+  expect(await rows()).toEqual([
+    { id: 'w1', text: 'uno', rank: 10 },
+    { id: 'w2', text: 'two', rank: 2 },
+  ]);
+  await send(exporter, 'p3', [{ op: 'drop', table: 'wide', columns: ['text', 'rank'] }]);
+  expect(await rows()).toEqual([
+    { id: 'w1', text: null, rank: null },
+    { id: 'w2', text: null, rank: null },
+  ]);
+});
+
+// A new release reading the text another way would export every space from scratch.
+test('the position row names the exported tables sorted by synced table name, however tables lists them', async () => {
+  await send(exporterOf('s11', { pair: 'exported_pair', note: 'exported_note' }), 'p1', []);
+  const [row] = (await db.prepare('SELECT tables FROM syncline_export_position WHERE space = ?').bind('s11').all()).results;
+  expect(row).toEqual({ tables: '[["note","exported_note"],["pair","exported_pair"]]' });
+});
+
+test('a chunk dropping a key range throws and writes nothing, as exports read every row', async () => {
+  const exporter = exporterOf('s12');
+  await send(exporter, 'p1', [put('n1', 'one')]);
+  const range = { op: 'drop' as const, table: 'note', range: { key: ['id'], after: { id: 'a' } } };
+  await expect(send(exporter, 'p2', [put('n2', 'two'), range])).rejects.toThrow('An export chunk dropped a key range of note');
+  expect([await exporter.position(), await notes('s12')]).toEqual(['p1', [{ id: 'n1', text: 'one' }]]);
 });
 
 test('a synced column named space, in any case, throws and writes nothing, as space holds the space name, until it leaves sync', async () => {

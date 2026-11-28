@@ -1,0 +1,77 @@
+import { customType, foreignKey, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { expect, test } from 'vitest';
+import { defineTables } from '../../src/tables/table-definitions.ts';
+import { cloudStorage } from '../support/test-storage.ts';
+
+// Cloud table definitions: which tables are STRICT, the defaults SQL holds exactly, which foreign keys need an index of their own, and
+// what an existing table refuses to change.
+
+const typed = (type: string) => customType<{ data: string }>({ dataType: () => type })();
+const strictOf = (storage: ReturnType<typeof cloudStorage>, table: string) =>
+  storage.sql.exec(`SELECT strict FROM pragma_table_list WHERE name = '${table}'`).toArray()[0]?.strict;
+
+// @see https://sqlite.org/stricttables.html
+test('a cloud table is STRICT when every column has a type STRICT tables allow, and not otherwise', () => {
+  for (const type of ['int', 'integer', 'real', 'text', 'blob', 'any']) {
+    const storage = cloudStorage();
+    defineTables(storage, [sqliteTable('audit', { id: text().primaryKey(), value: typed(type) })], []);
+    expect([type, strictOf(storage, 'audit')]).toEqual([type, 1]);
+  }
+  const storage = cloudStorage();
+  defineTables(storage, [sqliteTable('audit', { id: text().primaryKey(), value: typed('numeric') })], []);
+  expect(strictOf(storage, 'audit')).toBe(0);
+  // A synced real column is stored as REAL.
+  defineTables(storage, [sqliteTable('measure', { id: text().primaryKey(), weight: real() })]);
+  expect(strictOf(storage, 'measure')).toBe(1);
+});
+
+test('a bigint default is stored as the integer it is, beyond the range a number holds exactly', () => {
+  const wide = customType<{ data: bigint }>({ dataType: () => 'any', toDriver: (value) => value })();
+  const storage = cloudStorage();
+  defineTables(storage, [sqliteTable('audit', { id: text().primaryKey(), value: wide.default(2n ** 53n + 1n) })], []);
+  storage.sql.exec("INSERT INTO audit (id) VALUES ('a')");
+  expect(storage.sql.exec('SELECT typeof(value) AS type, CAST(value AS TEXT) AS value FROM audit').toArray()).toEqual([
+    { type: 'integer', value: '9007199254740993' },
+  ]);
+});
+
+test('a foreign key gets an index unless its columns lead the primary key, in order', () => {
+  const parent = sqliteTable('parent', { owner: text(), tag: text() }, (table) => [primaryKey({ columns: [table.owner, table.tag] })]);
+  const child = sqliteTable('child', { owner: text(), position: integer(), tag: text() }, (table) => [
+    primaryKey({ columns: [table.owner, table.position] }),
+    // Shares only the key's first column.
+    foreignKey({ columns: [table.owner, table.tag], foreignColumns: [parent.owner, parent.tag] }),
+    // Leads the key, but in another order.
+    foreignKey({ columns: [table.position, table.owner], foreignColumns: [parent.owner, parent.tag] }),
+    // Leads the key in order: the key's own index serves it.
+    foreignKey({ columns: [table.owner, table.position], foreignColumns: [parent.owner, parent.tag] }),
+  ]);
+  const storage = cloudStorage();
+  defineTables(storage, [parent, child], []);
+  const indexes = storage.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").toArray();
+  expect(indexes).toEqual([{ name: 'child.owner.tag' }, { name: 'child.position.owner' }]);
+});
+
+test('an existing table refuses another key order, another type for a cloud-only column, and a non-null column defaulting to null', () => {
+  const storage = cloudStorage();
+  const pair = (first: 'left' | 'right') =>
+    sqliteTable('pair', { left: text(), right: text() }, (table) => [
+      primaryKey({ columns: first === 'left' ? [table.left, table.right] : [table.right, table.left] }),
+    ]);
+  defineTables(storage, [pair('left')], []);
+  expect(() => defineTables(storage, [pair('right')], [])).toThrow(
+    'Primary key changed on table pair (database has left, right, schema declares right, left)',
+  );
+  defineTables(storage, [sqliteTable('audit', { id: text().primaryKey(), amount: typed('numeric') })], []);
+  expect(() => defineTables(storage, [sqliteTable('audit', { id: text().primaryKey(), amount: typed('blob') })], [])).toThrow(
+    'Table audit.amount type mismatch (numeric vs blob): cannot change type',
+  );
+  const withRank = sqliteTable('audit', {
+    id: text().primaryKey(),
+    amount: typed('numeric'),
+    rank: integer()
+      .notNull()
+      .default(null as never),
+  });
+  expect(() => defineTables(storage, [withRank], [])).toThrow('Column audit.rank is NOT NULL without a static default value');
+});

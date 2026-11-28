@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { afterAll, expect, test } from 'vitest';
 import { expiresHeader } from '../../src/cloudflare/forward.ts';
 import { subHeader, subscriptionHeader } from '../../src/cloudflare/shared-forward.ts';
-import { type Cookie, ping, subprotocol } from '../../src/protocol/messages.ts';
+import { type Cookie, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { fannedOut } from '../worker/test-shared.ts';
 import { inbox } from '../worker/test-socket.ts';
@@ -40,21 +40,29 @@ test('accepts when all three required headers are present, answering with the pr
   expect([response.status, response.headers.get('Sec-WebSocket-Protocol')]).toEqual([101, subprotocol]);
 });
 
-test('rejects when expiry header is missing or empty, or when subscription hash is missing', async () => {
+test('rejects when expiry header is missing or empty, or when the subscription or its hash is missing', async () => {
   for (const headers of [
     { ...subscription, ...sub },
     { ...expires, ...subscription },
+    { ...expires, ...sub },
     { [expiresHeader]: '', ...subscription, ...sub },
   ])
     await expect(upgrade(headers)).rejects.toThrow('WebSocket connection was not forwarded through the entry Worker');
 });
 
-// A message the shard reads closes the connection (below): the runtime answers pings without waking it.
-test('answers a ping with a pong', async () => {
+/** A device connected to a fresh shard, past the hint it receives on connecting. */
+async function listening() {
   const socket = await connect(env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`), Date.now() + 60_000);
   const next = inbox(socket);
   expect(await next()).toHaveProperty('message');
-  socket.send(ping);
+  return { socket, next };
+}
+
+// A message the shard reads closes the connection (below): the runtime answers pings without waking it.
+test('answers a ping with a pong', async () => {
+  const { socket, next } = await listening();
+  // By literal, as the device core sends it.
+  socket.send('ping');
   expect(await next()).toEqual({ pong: true });
 });
 
@@ -67,9 +75,7 @@ test('a request that is not a WebSocket upgrade is refused with 405', async () =
 });
 
 test('a device writing to its shard socket is closed with 1003: devices only listen to shards', async () => {
-  const socket = await connect(env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`), Date.now() + 60_000);
-  const next = inbox(socket);
-  expect(await next()).toHaveProperty('message');
+  const { socket, next } = await listening();
   socket.send('{}');
   expect(await next()).toEqual({ close: 1003 });
 });

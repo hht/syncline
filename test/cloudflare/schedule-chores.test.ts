@@ -96,6 +96,40 @@ test('a chore that resets the object three times in a row reports to its own fai
   expect(reported).toEqual([thrown]);
 });
 
+test('a chore no longer registered that reset the object three times waits a day, then leaves the schedule without running', async () => {
+  const { schedule, entries } = choreSchedule();
+  const run = () =>
+    schedule.run(
+      () => undefined,
+      () => undefined,
+    );
+  schedule.by(chore, Date.now());
+  // Registered while it ran: a run that never finishes stands for one a reset cut.
+  for (let cut = 0; cut < 3; cut++) {
+    void schedule.run(
+      () => ({ run: () => new Promise(() => undefined), retry: { base: 1000, max: 8000 }, failed: () => undefined }),
+      () => undefined,
+    );
+    await flush();
+    vi.setSystemTime(Date.now() + lease);
+  }
+  await run();
+  expect(entries()).toEqual([{ name: chore, at: Date.now() + 86_400_000, failures: 1 }]);
+  vi.setSystemTime(Date.now() + 86_400_000);
+  await run();
+  expect(entries()).toEqual([]);
+});
+
+test('disown removes the task named, and throws naming a name that is not a string or starts with syncline:, leaving its entry', () => {
+  const { schedule, entries } = choreSchedule();
+  schedule.by(chore, 1000);
+  schedule.own('task', 2000);
+  expect(() => schedule.disown(chore)).toThrow(`Schedule name must not start with syncline:: ${chore}`);
+  expect(() => schedule.disown(1 as unknown as string)).toThrow(new TypeError('Schedule name must be a string: 1'));
+  schedule.disown('task');
+  expect(entries()).toEqual([{ name: chore, at: 1000, failures: 0 }]);
+});
+
 test('of two tasks whose runs never finished, the one with fewer resets runs first, alone', async () => {
   const { schedule } = choreSchedule();
   // A run that never finishes stands for one a reset cut; the restart finds its entries leased and due once the lease ends.

@@ -12,7 +12,7 @@ import { cloudStorage, deviceStorage, failOnce, injectedError } from '../../supp
 
 test('row hash depends only on table name and non-null columns: column order and null columns (extra columns across schema differences) do not affect it; different values or table names produce different hashes', () => {
   const row = { id: 'w1', note: 'stamp', runs: 8 };
-  expect(rowHash('workbook', { runs: 8, id: 'w1', note: 'stamp', extra: null })).toBe(rowHash('workbook', row));
+  expect(rowHash('workbook', { runs: 8, id: 'w1', note: 'stamp', extra: null, unset: undefined })).toBe(rowHash('workbook', row));
   expect(rowHash('workbook', { ...row, runs: 9 })).not.toBe(rowHash('workbook', row));
   expect(rowHash('project', row)).not.toBe(rowHash('workbook', row));
 });

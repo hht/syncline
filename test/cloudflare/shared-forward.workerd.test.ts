@@ -141,6 +141,27 @@ test("routes each WebSocket to a random one of the definition's broadcast shards
   expect(shards).toEqual(['cabinet#0', 'cabinet#15', 'cabinet#1']);
 });
 
+// The headers are a contract between the entry and the space, which a gradual deployment may run at different versions.
+test('a WebSocket reaches its shard carrying its expiry, its subscription as JSON, and the hash of the subscription', async () => {
+  const forwarded: Request[] = [];
+  const route = {
+    entry: () => ({ fetch: async () => new Response('{}') }),
+    broadcast: { getByName: () => ({ fetch: async (request: Request) => forwarded.push(request) && new Response(null) }) },
+    space: 'cabinet',
+    definition: { schema: { project }, rules: { public: { project: {} } } },
+  };
+  const request = new Request(pullURL(url, { cookie: null }), {
+    headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },
+  });
+  await forwardShared(request, route as never, async () => ({ buckets: [['public']], expiresAt: 1234 }));
+  const headers = forwarded[0]?.headers;
+  expect([headers?.get('Syncline-Expires'), headers?.get('Syncline-Subscription'), headers?.get('Syncline-Sub')]).toEqual([
+    '1234',
+    JSON.stringify(['["public"]']),
+    await subscriptionHash(['["public"]']),
+  ]);
+});
+
 // The entry draws a shard below the count and the space fans out to as many: a count that is not a positive integer would route
 // devices to a shard that receives no rounds, or fan out to none, and one past 10,000 would fail every server write.
 test('a shard count that is not a positive integer of at most 10,000 throws in shardCount, which the entry routes by and the space fans out by', async () => {
@@ -211,6 +232,15 @@ test('forwardShared takes the route as documented, or throws naming the field', 
     expectTaken(await forwarding({ space }), typeof space === 'string' && space !== '' && space.isWellFormed(), 'space'),
   );
   await eachHostile([entry], async (value) => expectTaken(await forwarding({ entry: value }), value === entry, 'entry'));
+  // Checked on every request: a WebSocket never calls the entry, and an entry giving nothing has no fetch to call.
+  const upgrade = new Request(pullURL(url, { cookie: null }), {
+    headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },
+  });
+  const websocket = () =>
+    forwardShared(upgrade, { ...route, entry: 1 } as never, async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER }));
+  expect(await refusal(websocket)).toMatch('route entry must be ctx.exports');
+  expect(await forwarding({ entry: () => undefined })).toMatch('route entry must be ctx.exports');
+  expect(await forwarding({ definition: { ...definition, schema: 'x' } })).toMatch('schema must be a record of Drizzle SQLite tables');
   await eachHostile([route.broadcast], async (value) =>
     expectTaken(await forwarding({ broadcast: value }), value === route.broadcast, 'broadcast'),
   );

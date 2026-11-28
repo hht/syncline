@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { clientChars } from '../../src/protocol/limits.ts';
-import { parseMutations } from '../../src/protocol/parse.ts';
+import { parseCookie, parseMutations } from '../../src/protocol/parse.ts';
 
 // Cloud parses pushed batches at the trust boundary (the device core parses what the cloud sends).
 
@@ -44,7 +44,27 @@ test('pushed batches: valid identities always parse, and a mutation is held as m
         return;
       }
       const pushed = parseMutations(JSON.stringify(batch));
-      expect(pushed.map((mutation) => 'malformed' in mutation)).toEqual(batch.map(({ changes }) => !changes.every(executable)));
+      expect(pushed.map(({ client, id, first }) => ({ client, id, first }))).toEqual(
+        batch.map(({ client, id, first }) => ({ client, id, first })),
+      );
+      const reasons = batch.map(({ changes }) => {
+        const bad = changes.find((change) => !executable(change));
+        return bad && `Malformed Row change: ${JSON.stringify(bad).slice(0, 200)}`;
+      });
+      expect(pushed.map((mutation) => ('malformed' in mutation ? mutation.malformed : undefined))).toEqual(reasons);
     }),
   );
+});
+
+test('a push, a mutation, or a cookie refused names what is malformed and shows its value', () => {
+  for (const [text, message] of [
+    ['{}', 'Malformed Push: {}'],
+    ['[{"client":"c","id":-1,"changes":[]}]', 'Malformed Mutation: {"client":"c","id":-1,"changes":[]}'],
+    ['[{"client":"c","id":1,"first":false,"changes":[]}]', 'Malformed Mutation: {"client":"c","id":1,"first":false,"changes":[]}'],
+  ] as const)
+    expect(() => parseMutations(text)).toThrow(message);
+  // The digits are the whole text, on both sides of the dot.
+  for (const text of ['x1.2', '1.2x', '1.', '.2', '1.2.3'])
+    expect(() => parseCookie(text)).toThrow(`Malformed Cookie: ${JSON.stringify(text)}`);
+  expect(parseCookie('12.34')).toEqual({ version: 12, nonce: 34 });
 });

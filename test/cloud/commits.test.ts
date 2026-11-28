@@ -42,6 +42,24 @@ test('multi-segment write failure rolls back completely, and chunk boundaries co
   expect(boundaries()).toEqual([2]);
 });
 
+test('a shared space without chunkRows records a chunk boundary once 1,000 rows changed since the last', () => {
+  const storage = cloudStorage(createProject);
+  const space = new Space(storage, [project], { shared: { buckets: { all: { project: {} } } } });
+  const write = (from: number, to: number) =>
+    space.mutate((tx) => {
+      for (let index = from; index < to; index += 1) tx.insert(project, { id: `p${index}`, status: 'draft' });
+    });
+  const boundaries = () =>
+    storage.sql
+      .exec('SELECT version FROM _syncline_boundary')
+      .toArray()
+      .map((row) => Number(row.version));
+  write(0, 999);
+  expect(boundaries()).toEqual([]);
+  write(999, 1000);
+  expect(boundaries()).toEqual([space.head().version]);
+});
+
 /** A commit log in fresh storage, and its stored segments after version 0: how many entries each holds and the client it records. */
 function freshCommits() {
   const storage = cloudStorage();

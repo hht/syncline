@@ -149,6 +149,30 @@ test('a run stops before the rows left in the push budget, and the push stops af
   expect(space.push(batch.slice(2))?.lmids).toEqual({ a: 3 });
 });
 
+test('a write changing only rows the run already holds joins it even with no rows left in the push budget', () => {
+  const { space } = opened(2);
+  const before = version(space);
+  const batch = [write(1, putCard({ id: 'c2' })), write(2, putCard({ id: 'c3' })), write(3, patchCard({ id: 'c2', title: 'b' }))];
+  expect(space.push(batch)?.lmids).toEqual({ a: 3 });
+  expect(version(space)).toBe(before + 1);
+});
+
+test('a put covering every column patched before the row existed joins the run, ending as one by one', () => {
+  const { storage, space } = opened();
+  const before = version(space);
+  space.push([write(1, patchCard({ id: 'c9', title: 'lost' })), write(2, putCard({ id: 'c9', title: 'kept', done: 1 }))]);
+  expect(version(space)).toBe(before + 1);
+  expect(rows(storage).card).toContainEqual({ id: 'c9', folder_id: null, title: 'kept', done: 1 });
+});
+
+test('a write past a gap in its client IDs joins no run and is skipped, so lmid never confirms the missing write', () => {
+  const { storage, space, events } = opened();
+  const poke = space.push([write(1, patchCard({ id: 'c1', title: 'a' })), write(3, patchCard({ id: 'c1', title: 'c' }))]);
+  expect(poke?.lmids).toEqual({ a: 1 });
+  expect(rows(storage).card).toEqual([{ id: 'c1', folder_id: 'f1', title: 'a', done: null }]);
+  expect(events).toContainEqual({ type: 'write.skipped', client: 'a', id: 3, lmid: 1 });
+});
+
 test('writes of a run that failed run one at a time in later pushes too, so the run is not tried and billed again', () => {
   const { storage, space } = opened(4);
   const exec = storage.sql.exec;

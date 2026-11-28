@@ -1,7 +1,9 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
-import { tryIndex } from '../../src/sqlite/sql.ts';
+import { among, tryIndex } from '../../src/sqlite/sql.ts';
+import { valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled } from '../support/test-schema.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
@@ -55,4 +57,35 @@ test('tryIndex throws what SQLite throws running a filter in an index on a row o
   expect(run("status = 'a' AND date('now') > '2000'")).not.toThrow();
   expect(schema()).toEqual(before);
   expect(storage.sql.exec('SELECT id FROM project ORDER BY id').toArray()).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+});
+
+test('among batches each row once, in order, each batch within valueChars characters unless one longer value, ending only where the next value would cross it', () => {
+  // Lengths near the cap and its half, so batches end at it, one under, and one past.
+  const chars = fc.oneof(
+    fc.nat(10),
+    fc.integer({ min: valueChars / 2 - 8, max: valueChars / 2 + 8 }),
+    fc.integer({ min: valueChars - 8, max: valueChars + 8 }),
+  );
+  const rows = fc
+    .array(fc.tuple(chars, fc.nat(9)), { maxLength: 6 })
+    .map((sizes) => sizes.map(([length, n]) => ({ a: 'x'.repeat(length), n })));
+  // Each value ["x…",n] is 6 characters past its x's: two values and their comma reach the cap at 499,987 x's and pass it by one at 499,988.
+  const pair = (first: number, second: number) => [first, second].map((length) => ({ a: 'x'.repeat(length), n: 1 }));
+  const examples = [[], [{ a: 'x'.repeat(valueChars + 1), n: 1 }], pair(249_993, 249_994), pair(249_994, 249_994)].map(
+    (rows) => [rows] as [typeof rows],
+  );
+  fc.assert(
+    fc.property(rows, (rows) => {
+      const batches = among(['a', 'n'], rows).map(([, values]) => (JSON.parse(values) as unknown[]).map((value) => JSON.stringify(value)));
+      expect(batches.flat().map((value) => JSON.parse(value))).toEqual(rows.map(({ a, n }) => [a, n]));
+      for (const [index, batch] of batches.entries()) {
+        const span = batch.join(',').length;
+        expect(batch.length).toBeGreaterThan(0);
+        if (batch.length > 1) expect(span).toBeLessThanOrEqual(valueChars);
+        const next = batches[index + 1]?.[0];
+        if (next !== undefined) expect(span + 1 + next.length).toBeGreaterThan(valueChars);
+      }
+    }),
+    { examples, numRuns: 100 },
+  );
 });

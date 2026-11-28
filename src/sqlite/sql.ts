@@ -32,6 +32,8 @@ export const sizedBy = (columns: readonly string[]) => columns.map((column) => `
 /**
  * Generates batched SQL IN predicates matching composite column values using json_each.
  * Batches row values into JSON parameters bounded by valueChars to stay within SQL parameter and value limits.
+ * Laws: the batches' arrays, concatenated, hold each row's values once, in order; no batch is empty; a batch's values joined by commas
+ * span at most valueChars characters unless it holds a single longer value; a batch ends only where the next value would cross that.
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/
  */
 export function among(columns: string[], rows: Record<string, unknown>[]) {

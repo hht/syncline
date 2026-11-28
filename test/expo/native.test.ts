@@ -14,7 +14,14 @@ const native = await vi.hoisted(async () =>
     remove: async (name: string) => void removed.push(name),
   }),
 );
-vi.mock('expo', () => ({ requireNativeModule: () => native.module }));
+/** Names of the native modules required. */
+const loads = vi.hoisted((): string[] => []);
+vi.mock('expo', () => ({
+  requireNativeModule: (name: string) => {
+    loads.push(name);
+    return native.module;
+  },
+}));
 
 const open = (name = 'native-test') =>
   openSyncline({ name, userID: 'u1', schema: {}, url: 'https://sync.test/space', token: async () => 'valid' });
@@ -67,4 +74,10 @@ test('syncOnce opens without discardPending even when given it, so a background 
     type: 'open',
     options: expect.not.objectContaining({ discardPending: true }),
   });
+});
+
+test('the native module is required once, by the name the iOS and Android modules declare, however many databases open', () => {
+  open('native-first');
+  open('native-second');
+  expect(loads).toEqual(['Syncline']);
 });

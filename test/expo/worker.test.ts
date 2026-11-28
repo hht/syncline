@@ -8,8 +8,11 @@ const removed = vi.hoisted((): string[] => []);
 const freed = vi.hoisted(() => ({ count: 0 }));
 /** What mounting OPFS throws, if anything (another Worker holding the files), for how many more mounts, and how many mounts ran. */
 const mounting = vi.hoisted(() => ({ error: undefined as unknown, failures: Infinity, count: 0 }));
+/** What wasm initialization received, and every input the core received. */
+const inits = vi.hoisted((): unknown[] => []);
+const controls = vi.hoisted((): string[] => []);
 vi.mock('../../rust/target/web/syncline_wasm.js', () => ({
-  default: async () => undefined,
+  default: async (options: unknown) => void inits.push(options),
   Files: {
     install: async () => {
       mounting.count += 1;
@@ -25,7 +28,10 @@ vi.mock('../../rust/target/web/syncline_wasm.js', () => ({
           };
           return {
             open: traps,
-            control: traps,
+            control: (text: string) => {
+              controls.push(text);
+              return traps(text);
+            },
             free: () => {
               freed.count += 1;
               if (trapped) throw new Error('attempted to take ownership of Rust value while it was borrowed');
@@ -37,9 +43,15 @@ vi.mock('../../rust/target/web/syncline_wasm.js', () => ({
     },
   },
 }));
-vi.mock('../../rust/target/web/syncline_wasm_bg.wasm', () => ({ default: '' }));
+vi.mock('../../rust/target/web/syncline_wasm_bg.wasm', () => ({ default: 'bundled.wasm' }));
 const trapOn = vi.hoisted(() => (text: string) => {
   if (text.includes('panic')) throw new WebAssembly.RuntimeError('unreachable');
+  // A status for the page and a timer, as an open emits them.
+  if (text.includes('opening'))
+    return JSON.stringify([
+      { type: 'status', channel: '', status: { connected: false } },
+      { type: 'schedule', timer: 1, delay: 300 },
+    ]);
   // The core reports an open failure as Failure JSON.
   if (text.includes('switched'))
     throw new Error(JSON.stringify({ message: 'previous user (a) still has 2 pending writes', pending: { owner: 'a', count: 2 } }));
@@ -130,6 +142,26 @@ test('a call with no JSON form (a BigInt parameter) is answered with the error, 
   });
   expect(await call(10, { type: 'token', request: 1, token: 10n })).toEqual({ type: 'error', error });
   await call(10, { type: 'close', id: 3, name: 'worker-unserializable', remove: false });
+});
+
+test('the Worker loads the wasm from the URL the bundler gives, and an open replies, then delivers what its core emitted opening', async () => {
+  const before = posted.length;
+  await call(20, { type: 'open', id: 1, name: 'worker-opening', options: { opening: true } });
+  expect(inits.at(-1)).toEqual({ module_or_path: 'bundled.wasm' });
+  expect(posted.slice(before)).toEqual([
+    { instance: 20, received: [{ type: 'reply', id: 1 }] },
+    { instance: 20, received: [{ type: 'status', channel: '', status: { connected: false } }] },
+  ]);
+  await call(20, { type: 'close', id: 2, name: 'worker-opening', remove: false });
+});
+
+test('opening a database while another is open closes that one: it is freed and its timers never reach its core', async () => {
+  await call(21, { type: 'open', id: 1, name: 'worker-first', options: { opening: true } });
+  const [freedBefore, controlsBefore] = [freed.count, controls.length];
+  await call(22, { type: 'open', id: 1, name: 'worker-second', options: {} });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  expect([freed.count - freedBefore, controls.slice(controlsBefore)]).toEqual([1, [JSON.stringify({ type: 'close' })]]);
+  await call(22, { type: 'close', id: 2, name: 'worker-second', remove: false });
 });
 
 // A trap leaves the Worker broken (the page discards it), so this runs last.

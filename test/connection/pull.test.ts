@@ -118,6 +118,9 @@ test('chunked pulls provide progress ratio: downloaded is non-decreasing and bou
   const incremental = await pullRest(space, device);
   expect(incremental.length).toBeGreaterThan(1);
   expectProgress(incremental);
+  // Five commits of equal size after the cookie, two a chunk: an incremental pull counts only those.
+  const ratios = (incremental.slice(0, -1) as Chunk[]).map(({ progress }) => progress && progress.downloaded / progress.total);
+  expect(ratios).toEqual([2 / 5, 4 / 5]);
 });
 
 test('row modified across multiple commits in incremental pull: reads current row value only once per chunk', async () => {
