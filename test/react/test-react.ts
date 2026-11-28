@@ -11,8 +11,15 @@ import { deviceStorage } from '../support/test-storage.ts';
 
 export const tag = sqliteTable('tag', { id: text().primaryKey() });
 
-/** Creates a local database instance (offline) named name; invokes queried once a query has read its rows, which wait for it. */
-export function open(name = 'app', queried: () => void | Promise<void> = () => undefined) {
+/**
+ * Creates a local database instance (offline) named name; invokes queried once a query has read its rows, and analyzing before the
+ * tables a query reads are found, each waited for.
+ */
+export function open(
+  name = 'app',
+  queried: () => void | Promise<void> = () => undefined,
+  analyzing: () => void | Promise<void> = () => undefined,
+) {
   const device = new Device(deviceStorage(createWorkbook, 'CREATE TABLE tag (id TEXT PRIMARY KEY)'), [...tables, tag]);
   let status: SyncStatus = {
     ...offline,
@@ -41,7 +48,10 @@ export function open(name = 'app', queried: () => void | Promise<void> = () => u
       await queried();
       return rows;
     },
-    tablesOf: async (sql: string) => device.tablesOf(sql),
+    tablesOf: async (sql: string) => {
+      await analyzing();
+      return device.tablesOf(sql);
+    },
     write: <T>(body: (execute: (sql: string, params: unknown[]) => Promise<unknown[][]>) => Promise<T>) =>
       device.write((execute) => body(async (sql, params) => execute(sql, params))),
     onChange: (listener: (tables: ReadonlySet<string>) => void) => device.onChange(listener),

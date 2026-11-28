@@ -43,16 +43,23 @@ const isAffected = (tables: ReadonlySet<string> | undefined, changed: ReadonlySe
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.
  *
- * Cancels pending queries without data before invalidating to prevent TanStack from merging invalidation into an outdated running fetch.
+ * Cancels the running fetches of affected queries before invalidating, as each may have read rows from before the change: TanStack
+ * would merge the refetch of a query without data into its running fetch, and does not refetch a query no one observes, whose running
+ * fetch would then land and clear the invalidation.
  * @see https://github.com/TanStack/query/blob/v5.104.0/packages/query-core/src/query.ts
+ * @see https://github.com/TanStack/query/blob/v5.104.0/packages/query-core/src/queryClient.ts
  */
 export function invalidateOnChange(client: QueryClient, sync: Syncline) {
   return sync.onChange((changed) => {
-    const affected = ({ queryKey: [, , sql] }: Query) => isAffected(known(sync).get(String(sql)), changed);
     const queryKey = [scope, idOf(sync)];
-    void client
-      .cancelQueries({ queryKey, predicate: (query) => affected(query) && query.state.data === undefined })
-      .then(() => client.invalidateQueries({ queryKey, predicate: affected }));
+    // Chosen once: a query's tables may be found between the two calls, which would leave it cancelled and never run again.
+    const affected = new Set(
+      client
+        .getQueryCache()
+        .findAll({ queryKey, predicate: ({ queryKey: [, , sql] }) => isAffected(known(sync).get(String(sql)), changed) }),
+    );
+    const predicate = (query: Query) => affected.has(query);
+    void client.cancelQueries({ predicate }).then(() => client.invalidateQueries({ predicate }));
   });
 }
 
