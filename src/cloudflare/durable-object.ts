@@ -52,7 +52,7 @@ type ChoreContext = {
 /** Pluggable cloud features: checksum computes range verification digests; chores registers background maintenance tasks like exports. */
 export type Features = {
   checksum?: SpaceChecksum;
-  chores?: (context: ChoreContext) => {
+  chores: (context: ChoreContext) => {
     started(empty: boolean, kv: Pick<SyncKvStorage, 'get' | 'put'>): void;
     written(): void;
     chore(name: string, started: number): Chore | undefined;
@@ -89,7 +89,7 @@ async function textWithin(request: Request, limit: number) {
 export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   readonly #server: Server<WebSocket>;
   readonly #space: Space;
-  readonly #chores: ReturnType<NonNullable<Features['chores']>> | undefined;
+  readonly #chores: ReturnType<Features['chores']>;
   readonly #events: Events;
   readonly #upkeep: Upkeep;
 
@@ -104,7 +104,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     // Options of the server and of the chores are checked before storage is touched: a start refused after the space commits its
     // schema change would leave the next start blind to it, keeping connections that must pull the new scope.
     const limits = serverLimits({ quota: writeQuota, dailyWrites, connections });
-    this.#chores = chores?.({
+    this.#chores = chores({
       poll: (position, limit) => this.#space.poll(position, limit),
       by: (name, at) => this.timetable.by(name, at),
       reserved,
@@ -116,9 +116,9 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     const query = queryOf(storage);
     const keep = cloudDeclared.map(tableName);
     this.#upkeep = new Upkeep(query, indexes, keep, this.timetable, this.#events, { truncation: this.#space });
-    this.#chores?.started(this.#space.head().version === 0, ctx.storage.kv);
+    this.#chores.started(this.#space.head().version === 0, ctx.storage.kv);
     // Notifies chores when schema evolution commits on startup.
-    if (this.#space.evolvedFrom) this.#chores?.written();
+    if (this.#space.evolvedFrom) this.#chores.written();
     // Re-arms the alarm to recover scheduled times if the actor restarted before arming.
     void ctx.blockConcurrencyWhile(() => this.timetable.arm());
     // Automatically handles WebSocket ping/pong at the runtime layer without waking the actor.
@@ -178,7 +178,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
 
   /** Resubmits a held write after fixing data or code; defaults to the original changes if `changes` is omitted. Clears the held entry and notifies online devices on success, or throws if still unexecutable or no longer held. */
   protected readonly resubmit = (client: string, id: number, changes?: Change[]) =>
-    this.#afterWrite(() => this.#server.resubmit(client, id, ...(changes === undefined ? [] : [changes])));
+    this.#afterWrite(() => this.#server.resubmit(client, id, changes));
 
   /**
    * Executes due background upkeep chores, pluggable tasks, and integrator callbacks when an alarm fires.
@@ -187,7 +187,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   override async alarm() {
     const started = Date.now();
     await this.timetable.run(
-      (name) => this.#upkeep.chore(name) ?? this.#chores?.chore(name, started),
+      (name) => this.#upkeep.chore(name) ?? this.#chores.chore(name, started),
       (name) => this.scheduled(name),
     );
   }
@@ -249,7 +249,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       return write();
     } finally {
       if (this.#space.head().version !== before) {
-        this.#chores?.written();
+        this.#chores.written();
         this.#upkeep.written();
         void this.timetable.arm();
       }
