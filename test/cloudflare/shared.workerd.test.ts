@@ -172,8 +172,22 @@ test('bypasses cache with no-store when pull request specifies floor version not
   expect((await ask(last.cookie.version)).headers.get('Cache-Control')).toBe('public, max-age=5');
 });
 
+test('answers a pull whose cookie is off history with a reset cached 5 seconds, with a floor version or without', async () => {
+  const headers = await entryHeaders('public');
+  const cookie = { version: 1_000_000, nonce: 1 };
+  for (const floor of [{}, { atLeast: 1_000_000 }]) {
+    const response = await cabinet().fetch(new Request(pullURL(url, { cookie, ...floor }), { headers }));
+    expect([await response.json(), response.headers.get('Cache-Control')]).toEqual([
+      expect.objectContaining({ reset: true }),
+      'public, max-age=5',
+    ]);
+  }
+});
+
 test('the space serves only GET pulls forwarded by the entry Worker: other methods get 405, and a pull without subscription throws', async () => {
   const target = pullURL(url, { cookie: null });
+  const served = await cabinet().fetch(new Request(target, { headers: await entryHeaders('public') }));
+  expect(served.headers.get('Content-Type')).toBe('application/json');
   expect((await cabinet().fetch(new Request(target, { method: 'POST', headers: await entryHeaders('public') }))).status).toBe(405);
   await expect(cabinet().fetch(new Request(target))).rejects.toThrow('Pull request was not forwarded through the entry Worker');
 });

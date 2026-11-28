@@ -6,7 +6,8 @@ import { eachHostile } from '../support/test-hostile.ts';
 import { connect, object, online, pull, put, stamp } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
 
-// The local runtime has no point-in-time recovery, so a restore staged before the erase is checked on Cloudflare only, by a probe.
+// The local runtime has no point-in-time recovery: the bookmark calls are replaced on the object's storage to reach Cloudflare's answers,
+// and a restore staged before the erase is checked on Cloudflare by a probe.
 
 const notes = (name: string) =>
   runInDurableObject(object(name), (_: TestSpace, state) => state.storage.sql.exec('SELECT id FROM note ORDER BY id').toArray());
@@ -46,6 +47,36 @@ test('writes still pending on a device whose token is accepted upload again afte
   expect(await notes(name)).toEqual([{ id: 'n5' }]);
 });
 
+/** Replaces the bookmark calls of the object's storage: staging the erased state succeeds, or throws `refusal` when given. */
+const staging = (name: string, refusal?: string) =>
+  runInDurableObject(object(name), (_: TestSpace, state) => {
+    Object.assign(state.storage, {
+      getCurrentBookmark: async () => 'current',
+      onNextSessionRestoreBookmark: async () => {
+        if (refusal !== undefined) throw new Error(refusal);
+      },
+    });
+  });
+
+test.for([
+  { case: 'staged', refusal: undefined, outcome: undefined },
+  {
+    case: 'refused for a restore staged earlier',
+    refusal: 'A restore has already been scheduled for the next session',
+    outcome: 'Space not erased: a restore staged by restoreSpace applied instead',
+  },
+  { case: 'refused otherwise', refusal: 'Internal error', outcome: 'Space erase not confirmed: Internal error' },
+])('on point-in-time recovery, eraseSpace resolves only when staging the erased state succeeds: $case', async ({ refusal, outcome }) => {
+  const { name } = await online(1);
+  await staging(name, refusal);
+  const settled = await eraseSpace(env.SPACE, name).then(
+    () => undefined,
+    (error: unknown) => String(error),
+  );
+  if (outcome === undefined) expect(settled).toBeUndefined();
+  else expect(settled).toContain(outcome);
+});
+
 /** A namespace whose object rejects erase with error. */
 const erasing = (error: Error) => ({ getByName: () => ({ erase: () => Promise.reject(error) }) }) as never;
 const reset = (message: string) => Object.assign(new Error(message), { durableObjectReset: true });
@@ -73,10 +104,10 @@ function resetting() {
 
 test('eraseSpace and restoreSpace reach the space of any non-empty name, or throw naming the name without reaching any', async () => {
   await eachHostile(['s1', ' s1', 'a\nb', 'é', 'x'.repeat(2000)], async (name) => {
-    for (const call of [
-      (namespace: never) => eraseSpace(namespace, name as string),
-      (namespace: never) => restoreSpace(namespace, name as string, Date.now()),
-    ]) {
+    for (const [label, call] of [
+      ['eraseSpace', (namespace: never) => eraseSpace(namespace, name as string)],
+      ['restoreSpace', (namespace: never) => restoreSpace(namespace, name as string, Date.now())],
+    ] as const) {
       const { names, namespace } = resetting();
       // Escaped: a lone surrogate in the message would break the test runner's connection to workerd
       const refused = await call(namespace).then(
@@ -87,7 +118,7 @@ test('eraseSpace and restoreSpace reach the space of any non-empty name, or thro
         expect(refused).toBeUndefined();
         expect(names).toEqual([name]);
       } else {
-        expect(refused).toContain('space name, a non-empty string');
+        expect(refused).toContain(`${label} needs a space name, a non-empty string`);
         expect(names).toEqual([]);
       }
     }

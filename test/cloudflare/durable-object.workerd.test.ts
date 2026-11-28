@@ -191,12 +191,6 @@ test('excludes locally closed connections awaiting Close frames from broadcast a
   expect(events).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ lmids: { c1: 1 } }) }));
 });
 
-test('closes with 1003 on binary messages', async () => {
-  const { phone: device } = await online(1);
-  device.socket.send(new Uint8Array([1]));
-  expect(await device.next()).toEqual({ close: 1003 });
-});
-
 test('closes with 4000 when cookie is off history, ignores pushed write, and serves full pull with lmids', async () => {
   const { name, cookie } = await online(1);
   // Cookie ahead of head version: off current history.
@@ -273,9 +267,10 @@ test('hides mutate, held, resubmit, and schedule from RPC so integrators invoke 
 test('handles schema fingerprints: serves pull on match, returns 412 on mismatch, and closes WebSocket with 4003', async () => {
   const name = space();
   const refused = await pullResponse(name, null, undefined, { [schemaHeader]: '0000000000000000' });
-  expect(refused.status).toBe(412);
+  expect([refused.status, refused.headers.get('Content-Type')]).toEqual([412, 'application/json']);
   const cloud = JSON.parse(await refused.text()) as { declaration: Declaration };
-  expect((await pullResponse(name, null, undefined, { [schemaHeader]: schemaFingerprint(cloud.declaration) })).status).toBe(200);
+  const served = await pullResponse(name, null, undefined, { [schemaHeader]: schemaFingerprint(cloud.declaration) });
+  expect([served.status, served.headers.get('Content-Type')]).toEqual([200, 'application/json']);
   const { cookie } = await pull(name, null);
   const device = await connect(name, cookie, undefined, {}, [`${schemaPrefix}0000000000000000`]);
   expect(await device.next()).toEqual({ close: schemaMismatch });

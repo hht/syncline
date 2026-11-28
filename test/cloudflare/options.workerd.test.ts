@@ -64,6 +64,16 @@ test.for([
   },
 );
 
+test('SynclineSpace takes a schema of tables and refuses any other value with an error naming it', async () => {
+  await eachHostile([{ note }, namespaceOf({ note }), note], async (schema) =>
+    expectTaken(
+      await runInDurableObject(object(space()), (_: TestSpace, state) => refusal(() => new SynclineSpace(state, env, schema as never))),
+      isRecord(schema) && Object.values(schema).every((table) => table === note),
+      /schema/,
+    ),
+  );
+});
+
 test.for(['rate', 'burst'])(
   'SynclineSpace takes writeQuota.%s that is a positive finite number and refuses any other value',
   async (field) => {
@@ -99,7 +109,7 @@ test.for([
   { option: 'retired', legal: isRetired, edges: [['gone', 'gone.note']] },
   { option: 'validation', legal: (value: unknown) => value instanceof Map, edges: [new Map()] },
   { option: 'onEvent', legal: (value: unknown) => typeof value === 'function', edges: [] },
-  { option: 'broadcast', legal: () => false, edges: [] },
+  { option: 'broadcast', legal: () => false, edges: [], names: 'broadcast must be a function returning a Durable Object namespace' },
   { option: 'shards', legal: (value: unknown) => positiveInteger(value) && (value as number) <= 10_000, edges: [16, 10_000, 10_001] },
   { option: 'chunkRows', legal: positiveInteger, edges: [1000] },
   // A space without rules gives devices no rows.
@@ -142,14 +152,21 @@ test.for([
   },
 );
 
-/** Runs `body` in a fresh object, given a function starting a shared space there with rules, returning undefined or its refusal. */
-const inSharedObject = (body: (start: (rules: unknown) => Promise<string | undefined>, storage: DurableObjectStorage) => Promise<void>) =>
+/**
+ * Runs `body` in a fresh object, given a function starting a shared space there with rules, returning undefined or its refusal, and one
+ * starting it as is.
+ */
+const inSharedObject = (
+  body: (
+    start: (rules: unknown) => Promise<string | undefined>,
+    storage: DurableObjectStorage,
+    open: (rules: unknown) => unknown,
+  ) => Promise<void>,
+) =>
   runInDurableObject(object(`shared-options-${shared++}`), async (_: TestSpace, state) => {
     const broadcast = (bindings: Env) => bindings.CABINET_BROADCAST;
-    await body(
-      (rules) => refusal(() => new SynclineSharedSpace(state, env, { schema: { project }, rules, broadcast } as never)),
-      state.storage,
-    );
+    const open = (rules: unknown) => new SynclineSharedSpace(state, env, { schema: { project }, rules, broadcast } as never);
+    await body((rules) => refusal(() => open(rules)), state.storage, open);
     await state.storage.deleteAlarm();
   });
 
@@ -160,10 +177,14 @@ test.for([
   { where: 'unixepoch() > 0', error: 'non-deterministic use of unixepoch() in an index' },
   { where: `status LIKE '${'a'.repeat(51)}'`, error: 'LIKE or GLOB pattern too complex' },
 ])('a deploy adding the filter $where refuses the start, whether its table holds rows or not', async ({ where, error }) => {
-  await inSharedObject(async (start, storage) => {
+  await inSharedObject(async (start, storage, open) => {
     const tables = () => storage.sql.exec("SELECT name FROM sqlite_schema WHERE type IN ('table', 'index') ORDER BY name").toArray();
     const filtered = { all: { project: { where } } };
     expect(await start(filtered)).toMatch(`Bucket rule \\"all\\" filter on \\"project\\" fails in SQLite: Error: ${error}`);
+    // The error SQLite threw stays reachable as the cause
+    expect(() => open(filtered)).toThrow(
+      expect.objectContaining({ cause: expect.objectContaining({ message: expect.stringContaining(error) }) }),
+    );
     expect(await start(rules)).toBeUndefined();
     storage.sql.exec("INSERT INTO project VALUES ('p1', 'a')");
     const before = tables();
@@ -181,6 +202,53 @@ test('a start does not try the filter of a rule whose index is built', async () 
     const [index] = new Buckets([project], filtered).indexes('project');
     storage.sql.exec(`CREATE INDEX "${index?.name}" ON project (id)`);
     expect(await start(filtered)).toBeUndefined();
+  });
+});
+
+// Each filter alone fits an index, built when the start creates the table: the refusal must come before it, which the start would leave.
+test('rules failing in SQLite only once combined refuse the start before building any index', async () => {
+  await inSharedObject(async (start, storage) => {
+    const where = Array.from({ length: 97 }, (_, n) => `status = 's${n}'`).join(' OR ');
+    expect(await start({ all: { project: { where } } })).toMatch('Bucket rules covering \\"project\\" fail in SQLite once combined');
+    const built = storage.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'project' AND sql IS NOT NULL");
+    expect(built.toArray()).toEqual([]);
+  });
+});
+
+test('a shared space name fits when its longest shard name does, a two-digit shard suffix included', async () => {
+  const start = (name: string) =>
+    runInDurableObject(object(name), async (_: TestSpace, state) => {
+      const broadcast = (bindings: Env) => bindings.CABINET_BROADCAST;
+      const refused = await refusal(() => new SynclineSharedSpace(state, env, { schema: { project }, rules, broadcast, shards: 10 }));
+      await state.storage.deleteAlarm();
+      return refused;
+    });
+  // The last of 10 shards is "#9": 1,022 characters and the suffix fill the 1,024 bytes
+  expect(await start('t'.repeat(1022))).toBeUndefined();
+  expect(await start('u'.repeat(1023))).toMatch('(#9) it must fit in 1024 bytes');
+});
+
+test('a broadcast shard refusing a round is reported to onEvent as notice.failed, and a write changing no row sends it nothing', async () => {
+  const name = `shared-options-${shared++}`;
+  await env.CABINET_BROADCAST.getByName(`${name}#0`).broken(true);
+  await runInDurableObject(object(name), async (_: TestSpace, state) => {
+    const events: unknown[] = [];
+    const space = new (class extends SynclineSharedSpace<Env> {
+      publish = () => this.mutate((tx) => tx.upsert(project, { id: 'p1', status: 'a' }));
+      withdraw = () => this.mutate((tx) => tx.delete(project, { id: 'missing' }));
+    })(state, env, {
+      schema: { project },
+      rules,
+      broadcast: (bindings: Env) => bindings.CABINET_BROADCAST,
+      onEvent: (event) => events.push(event),
+    });
+    await space.publish();
+    const failed = { type: 'notice.failed', shard: `${name}#0`, reason: 'Error: Broadcast shard failed' };
+    expect(events.filter((event) => (event as { type: string }).type === 'notice.failed')).toEqual([failed]);
+    // The shard is still behind; the alarm retries it, not a write that commits nothing
+    await space.withdraw();
+    expect(events.filter((event) => (event as { type: string }).type === 'notice.failed')).toEqual([failed]);
+    await state.storage.deleteAlarm();
   });
 });
 

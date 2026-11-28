@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { afterAll, expect, test } from 'vitest';
 import { expiresHeader } from '../../src/cloudflare/forward.ts';
 import { subHeader, subscriptionHeader } from '../../src/cloudflare/shared-forward.ts';
-import { type Cookie, subprotocol } from '../../src/protocol/messages.ts';
+import { type Cookie, ping, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { fannedOut } from '../worker/test-shared.ts';
 import { inbox } from '../worker/test-socket.ts';
@@ -12,20 +12,12 @@ import { inbox } from '../worker/test-socket.ts';
 
 afterAll(() => fannedOut('cabinet'));
 
-/** Sends a direct WebSocket upgrade request to a broadcast shard with simulated forwarded headers. */
-async function accepted(headers: Record<string, string>) {
+/** Sends a direct WebSocket upgrade request to a fresh broadcast shard with simulated forwarded headers. */
+function upgrade(headers: Record<string, string>) {
   const cookie: Cookie = { version: 0, nonce: 0 };
-  try {
-    const response = await env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`).fetch(
-      pullURL('https://sync.test/cabinet', { cookie }),
-      { headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': subprotocol, ...headers } },
-    );
-    response.webSocket?.accept();
-    response.webSocket?.close();
-    return response.status === 101;
-  } catch {
-    return false;
-  }
+  return env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`).fetch(pullURL('https://sync.test/cabinet', { cookie }), {
+    headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': subprotocol, ...headers },
+  });
 }
 
 /** Connects directly to a broadcast shard with forwarded headers expiring at expiresAt epoch ms. */
@@ -41,20 +33,29 @@ const expires = { [expiresHeader]: String(Date.now() + 60_000) };
 const subscription = { [subscriptionHeader]: '["[\\"all\\"]"]' };
 const sub = { [subHeader]: 'h' };
 
-test('accepts when all three required headers are present', async () => {
-  expect(await accepted({ ...expires, ...subscription, ...sub })).toBe(true);
+test('accepts when all three required headers are present, answering with the protocol the device asked for', async () => {
+  const response = await upgrade({ ...expires, ...subscription, ...sub });
+  response.webSocket?.accept();
+  response.webSocket?.close();
+  expect([response.status, response.headers.get('Sec-WebSocket-Protocol')]).toEqual([101, subprotocol]);
 });
 
 test('rejects when expiry header is missing or empty, or when subscription hash is missing', async () => {
-  const cases = {
-    missingExpiry: { ...subscription, ...sub },
-    missingHash: { ...expires, ...subscription },
-    emptyExpiry: { [expiresHeader]: '', ...subscription, ...sub },
-  };
-  const outcomes = Object.fromEntries(
-    await Promise.all(Object.entries(cases).map(async ([label, headers]) => [label, await accepted(headers)])),
-  );
-  expect(outcomes).toEqual({ missingExpiry: false, missingHash: false, emptyExpiry: false });
+  for (const headers of [
+    { ...subscription, ...sub },
+    { ...expires, ...subscription },
+    { [expiresHeader]: '', ...subscription, ...sub },
+  ])
+    await expect(upgrade(headers)).rejects.toThrow('WebSocket connection was not forwarded through the entry Worker');
+});
+
+// A message the shard reads closes the connection (below): the runtime answers pings without waking it.
+test('answers a ping with a pong', async () => {
+  const socket = await connect(env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`), Date.now() + 60_000);
+  const next = inbox(socket);
+  expect(await next()).toHaveProperty('message');
+  socket.send(ping);
+  expect(await next()).toEqual({ pong: true });
 });
 
 test('a request that is not a WebSocket upgrade is refused with 405', async () => {
@@ -105,4 +106,26 @@ test('connections accepted at once by a shard that has not read its alarm yet le
   const soon = Date.now() + 120_000;
   await Promise.all([connect(shard, soon), connect(shard, soon + 480_000)]);
   expect(await runInDurableObject(shard, (_, state) => state.storage.getAlarm())).toBe(Math.ceil(soon / 60_000) * 60_000);
+});
+
+test('a connection expiring before the alarm moves it earlier, and one expiring after leaves it', async () => {
+  const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
+  const alarm = () => runInDurableObject(shard, (_, state) => state.storage.getAlarm());
+  const minute = (at: number) => Math.ceil(at / 60_000) * 60_000;
+  const later = Date.now() + 600_000;
+  await connect(shard, later);
+  const soon = Date.now() + 120_000;
+  await connect(shard, soon);
+  expect(await alarm()).toBe(minute(soon));
+  await connect(shard, later);
+  expect(await alarm()).toBe(minute(soon));
+});
+
+test('a shard keeps an alarm already stored, as by its instance before a restart, when a later connection arrives', async () => {
+  const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
+  const soon = Math.ceil((Date.now() + 120_000) / 60_000) * 60_000;
+  // Set without the shard's knowledge, as by the instance before a restart
+  await runInDurableObject(shard, (_, state) => state.storage.setAlarm(soon));
+  await connect(shard, Date.now() + 600_000);
+  expect(await runInDurableObject(shard, (_, state) => state.storage.getAlarm())).toBe(soon);
 });

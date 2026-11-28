@@ -7,12 +7,16 @@ import type { TestSpace } from '../worker/test-worker.ts';
 
 // The local runtime has no point-in-time recovery: the bookmark calls are replaced on the object's storage to reach the restart.
 
+/** Whether the device's connection stays open: an empty batch it sends gets no close frame. */
+async function stillOpen(phone: Awaited<ReturnType<typeof online>>['phone']) {
+  phone.socket.send(JSON.stringify([]));
+  return (await Promise.race([phone.next(), new Promise((resolve) => setTimeout(() => resolve('still open'), 200))])) === 'still open';
+}
+
 test('rejects when the runtime lacks point-in-time recovery, without restarting the object, leaving connections open', async () => {
   const { name, phone } = await online(1);
   await expect(restoreSpace(env.SPACE, name, Date.now() - 60_000)).rejects.toThrow(/point-in-time|bookmark/i);
-  phone.socket.send(JSON.stringify([]));
-  // Connection remains open: sends empty batch without receiving a close frame.
-  expect(await Promise.race([phone.next(), new Promise((resolve) => setTimeout(() => resolve('still open'), 200))])).toBe('still open');
+  expect(await stillOpen(phone)).toBe(true);
 });
 
 /** Replaces the bookmark calls of the object's storage: staging records the bookmark, or throws `refusal` when given. */
@@ -44,6 +48,13 @@ test('a restore staged earlier and never applied makes restoreSpace restart the 
   await stage(name, 'A restore has already been scheduled for the next session');
   await expect(restoreSpace(env.SPACE, name, 1_000)).rejects.toThrow('a restore staged earlier applied instead');
   expect(await phone.next()).toHaveProperty('close');
+});
+
+test('a refusal to stage other than a restore staged earlier rejects without restarting the object, leaving connections open', async () => {
+  const { name, phone } = await online(1);
+  await stage(name, 'Storage unavailable');
+  await expect(restoreSpace(env.SPACE, name, 1_000)).rejects.toThrow('Storage unavailable');
+  expect(await stillOpen(phone)).toBe(true);
 });
 
 /** A namespace whose object rejects its restore with error. */
