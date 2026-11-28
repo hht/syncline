@@ -1,6 +1,5 @@
 import { readOnlyOf, retiredOf, tableList, tablesOf } from '../tables/declaration.ts';
 import { deviceDefinitions, tableName } from '../tables/table-definitions.ts';
-import { checkDeclared } from '../tables/validation.ts';
 import type { OpenOptions, Schema } from './syncline.ts';
 
 /**
@@ -66,7 +65,6 @@ export function opening<S extends Schema>(options: OpenOptions<S>) {
   const localTables = tablesOf(options.localOnly === undefined ? {} : options.localOnly, 'localOnly');
   const readOnly = tableList(options.readOnly === undefined ? [] : options.readOnly, 'readOnly');
   const retired = retiredOf(options.retired === undefined ? [] : options.retired);
-  checkDeclared(tables);
   return {
     config: {
       synced: deviceDefinitions(tables),

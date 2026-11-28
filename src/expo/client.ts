@@ -1,7 +1,7 @@
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { notifyAll, report } from '../listeners.ts';
 import { deviceDefinitions } from '../tables/table-definitions.ts';
-import { checkDeclared, ValidationError, Validator } from '../tables/validation.ts';
+import { ValidationError, Validator } from '../tables/validation.ts';
 import { deserializeError, deserializeStatus } from './errors.ts';
 import { opening, sharing } from './opening.ts';
 import type { Delivered } from './shell.ts';
@@ -288,7 +288,6 @@ export class Client {
   ): Channel {
     const space: Space = { status: connecting(), listeners: new Set(), token };
     this.#spaces.set(name, space);
-    if (shared) checkDeclared(shared.tables);
     const share = shared && {
       type: 'shared',
       name,
