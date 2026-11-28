@@ -74,13 +74,14 @@ export function affinityOf(sqlType: string): 'integer' | 'real' | 'text' | undef
 }
 
 /**
- * Resolves the SQLite storage type for a declared Drizzle column.
+ * Resolves the SQLite storage type for a declared Drizzle column, checking first the length its type declares ({@link lengthOf}).
  * Only integer, real, and text storage types are supported in STRICT sync tables.
  * @see https://sqlite.org/datatype3.html#determination_of_column_affinity
  * @see https://sqlite.org/stricttables.html
  * @see https://docs.powersync.com/usage/sync-rules/types
  */
 export function storageTypeOf(table: string, column: SQLiteColumn): 'integer' | 'real' | 'text' {
+  lengthOf(table, column);
   if (column.dataType.startsWith('bigint'))
     throw new Error(`Column ${table}.${column.name} is bigint: integers beyond JavaScript safe range are not supported`);
   const upper = column.getSQLType().toUpperCase();
@@ -195,6 +196,19 @@ export function dateRangeOf(column: SQLiteColumn) {
   return (column as unknown as { mode: 'timestamp' | 'timestamp_ms' }).mode === 'timestamp' ? 8.64e12 : 8.64e15;
 }
 
+/**
+ * Most UTF-16 code units a text column holds, as `text({ length })` declares it, or undefined without one. Drizzle passes the option
+ * through unchecked, so this throws unless it is a positive integer a device holds: a usize, 32 bits on the web.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/column.ts
+ */
+export function lengthOf(table: string, column: SQLiteColumn) {
+  const { length } = column;
+  if (length === undefined) return undefined;
+  if (!(Number.isInteger(length) && length >= 1 && length <= 0xffff_ffff))
+    throw new Error(`Column ${table}.${column.name} length must be a positive integer of at most ${0xffff_ffff}: ${String(length)}`);
+  return length;
+}
+
 function checkOf(table: string, column: SQLiteColumn): Check {
   const affinity = storageTypeOf(table, column);
   if (affinity === 'integer') {
@@ -210,7 +224,7 @@ function checkOf(table: string, column: SQLiteColumn): Check {
   // SQLite stores infinity, but JSON serializes it as null: reject non-finite numbers to prevent silent corruption.
   if (affinity === 'real') return (value) => (Number.isFinite(value) ? undefined : 'must be a finite number');
   const { enumValues } = column;
-  const length = 'length' in column && typeof column.length === 'number' ? column.length : undefined;
+  const length = lengthOf(table, column);
   const json = column.columnType === 'SQLiteTextJson';
   return (value) => {
     if (typeof value !== 'string') return 'must be text';
