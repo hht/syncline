@@ -195,11 +195,10 @@ export class Buckets {
     const found = new Map<string, string[]>();
     for (const [table, entries] of Map.groupBy(rows, ([table]) => table)) {
       // Always found: rows come from a write to declared tables, or from a round, which stops at the commit recording a table's departure
-      const columns = this.#keys.get(table) ?? [];
-      for (const [condition, values] of among(
-        columns,
-        entries.map(([, key]) => key),
-      ))
+      const columns = this.#keys.get(table);
+      if (!columns) throw new Error(`Table ${table} is not a synced table of this shared space`);
+      const keys = entries.map(([, key]) => key);
+      for (const [condition, values] of among(columns, keys))
         for (const row of query(
           `SELECT ${quoteAll(columns)}, ${this.membership(table)} AS buckets FROM ${quote(table)} WHERE ${condition}`,
           values,
@@ -276,9 +275,10 @@ export class Buckets {
    * @see https://sqlite.org/partialindex.html
    */
   indexes(table: string) {
-    // Always found: the space asks only for the tables these rules were built from
-    const key = this.#keys.get(table) ?? [];
     return this.#on(table).flatMap(([name, member]) => {
+      // The space asks about cloud-only tables too, which no rule names; a table a rule names is a synced table, whose key is recorded.
+      const key = this.#keys.get(table);
+      if (!key) throw new Error(`Table ${table} is not a synced table of this shared space`);
       if (member.where === undefined && member.by.every((column, position) => key[position] === column)) return [];
       const definition = JSON.stringify([member.where ?? null, member.by]);
       return [

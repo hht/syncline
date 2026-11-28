@@ -177,7 +177,9 @@ function touchedSince(commits: Commits, base: Cookie) {
   for (let at = base.version; at < head; ) {
     const batch = commits.after(at);
     read += batch.read;
-    if (read > readRows || batch.commits.length === 0) return undefined;
+    if (read > readRows) return undefined;
+    // The head lies above at and is never truncated, and a commit batch holds at least one commit.
+    if (batch.commits.length === 0) throw new Error(`Commit log holds nothing after version ${at} below head ${head}`);
     for (const { cookie, keys } of batch.commits) {
       if (!merge(touched, keys)) return undefined;
       at = cookie.version;
@@ -189,9 +191,10 @@ function touchedSince(commits: Commits, base: Cookie) {
 /** Merges commit keys into touch map (accumulating touched buckets per row); returns false if commit is unkeyed or table left sync. */
 function merge(touched: Map<string, RoundTouch>, keys: Keys) {
   if (keys.length === 0) return false;
-  // Rows of shared space commits always carry names (withBuckets), so the default never applies.
-  for (const [table, key, names = []] of keys) {
+  for (const [table, key, names] of keys) {
     if (key === null) return false;
+    // Rows of shared space commits always carry their buckets (withBuckets).
+    if (!names) throw new Error(`Shared space commit records row ${rowId(table, key)} without its buckets`);
     const known = touched.get(rowId(table, key)) ?? { table, key, buckets: new Set<string>() };
     for (const bucket of names) known.buckets.add(bucket);
     touched.set(rowId(table, key), known);
@@ -237,9 +240,10 @@ export function sharedRound(commits: Commits, tables: TableReads, buckets: Bucke
 export function withBuckets(buckets: Buckets, query: Query, keys: Keys, tally: Tally): Keys {
   const now = buckets.now(query, changedRows(keys));
   return keys.map((entry) => {
-    // Never defaulted nor returned: shared spaces take only server writes, which record rows with their buckets before the write.
-    const [table, key, before = []] = entry;
+    const [table, key, before] = entry;
     if (!key) return entry;
+    // Shared spaces take only server writes, which record rows with their buckets before the write.
+    if (!before) throw new Error(`Shared space write records row ${rowId(table, key)} without its buckets before it`);
     const after = now(table, key);
     boundBuckets(table, after);
     tally.add(table, key, before, after);

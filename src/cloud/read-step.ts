@@ -208,8 +208,9 @@ export class Step {
       if (at.version >= this.#head.version) return true;
       const { commits, read } = this.#store.commits.after(at.version);
       this.#rows += read;
-      // Never true: head is above `at` and never truncated, and a commit batch holds at least one commit
-      if (commits.length === 0) return true;
+      // Head is above `at` and never truncated, and a commit batch holds at least one commit: reporting the head reached here would tell
+      // the device it holds commits it never received.
+      if (commits.length === 0) throw new Error(`Commit log holds nothing after version ${at.version} below head ${this.#head.version}`);
       for (const [order, { cookie: version, keys }] of commits.entries())
         if (!this.#commit(version, keys, order === 0 ? index : 0, scanned)) return false;
     }
@@ -236,8 +237,11 @@ export class Step {
     if (this.#skipped(version, table, scanned)) return;
     if (key === null) return this.#drop(table, names);
     if (!this.#store.tables.key(table) || this.#sent.has(rowId(table, key))) return;
-    // Shared spaces emit rows in subscribed buckets before or after change (carried on commit entry).
-    if (this.#visible && !names?.some((bucket) => this.#subscribed.has(bucket))) return;
+    // Shared spaces emit rows in subscribed buckets before or after change, which every keyed entry of theirs carries (withBuckets).
+    if (this.#visible) {
+      if (!names) throw new Error(`Shared space commit records row ${rowId(table, key)} without its buckets`);
+      if (!names.some((bucket) => this.#subscribed.has(bucket))) return;
+    }
     const visible = this.#visible && { buckets: this.#visible.buckets, subscribed: this.#subscribed };
     this.#give(this.#store.tables.current(table, key, visible), rowId(table, key));
   }
