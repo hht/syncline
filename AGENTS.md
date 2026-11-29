@@ -71,7 +71,7 @@ The single check entrypoint is `pnpm check` (the local git hook runs it on chang
 ## Commits
 
 - Commit to `dev`; `main` takes only pull requests, opened by `pnpm release <version>`, which tags, pushes, publishes a GitHub Release, and merges the tag into `main` (outward-facing: run it only when the user asks).
-- Release in batches: propose a release once every change agreed for the batch is committed and the batch is useful to integrators. While the version is 0.x, a breaking change bumps the minor version and everything else the patch version.
+- Release in batches: propose a release once every change agreed for the batch is committed, read-only subagents have reviewed by area what changed since the last release, and the batch is useful to integrators. While the version is 0.x, a breaking change bumps the minor version and everything else the patch version.
 - Before committing, review the diff line by line for what can be deleted, and have a fresh read-only subagent (not a fork) review it for regressions and discrepancies with documentation and models; only data loss, permanent stalls, security issues, and model discrepancies block the commit.
 - Each commit makes one self-contained change with its tests in the same commit; keep refactoring separate from features and fixes.
 - Follow Conventional Commits, with types restricted to `feat` `fix` `change` `refactor` `test` `docs` `deps` `chore`, no scope or `!`, in English: — gate `commit-message`
