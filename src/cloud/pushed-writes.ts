@@ -2,6 +2,7 @@ import type { Cookie } from '../protocol/messages.ts';
 import type { Pushed } from '../protocol/parse.ts';
 import { isTransient, Reject } from '../sqlite/storage.ts';
 import { type Declaration, readOnlyIn, withoutRetired } from '../tables/declaration.ts';
+import { rowId } from '../tables/keys.ts';
 import type { Changed } from '../tables/rows.ts';
 import { type CommitContext, commitWrite } from './commit-write.ts';
 import type { Used } from './commits.ts';
@@ -68,7 +69,10 @@ export class PushedWrites {
     return { head: daily.measure((used) => this.#apply(mutation, used, written)), decided: 1 };
   }
 
-  /** Changes of a write ready to join a run, or undefined if it cannot: malformed, or deleting rows or writing rows Rows rejects or read-only tables. */
+  /**
+   * Changes of a write ready to join a run, or undefined if it cannot: malformed, or deleting rows, writing rows Rows rejects or
+   * read-only tables, or naming a row more than once.
+   */
   #joinable(mutation: Pushed): Joinable | undefined {
     const { context, declaration, retired, readOnly } = this.#deps;
     if ('malformed' in mutation) return undefined;
@@ -81,7 +85,8 @@ export class PushedWrites {
       const key = context.rows.keyIn(change.table, change.row);
       return key ? [{ change, key }] : [];
     });
-    return keyed.length < changes.length ? undefined : { keyed, dropped };
+    const rows = new Set(keyed.map(({ change, key }) => rowId(change.table, key)));
+    return keyed.length < changes.length || rows.size < keyed.length ? undefined : { keyed, dropped };
   }
 
   /** Executes a single pushed client write, holding it on failure; used reports cumulative daily writes. Returns head cookie. */

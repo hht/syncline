@@ -4,7 +4,7 @@ import { writeKeyBytes } from '../protocol/limits.ts';
 import type { Change, Value } from '../protocol/messages.ts';
 import { among, quote, quoteAll, sizedBy, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
-import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
+import { keyBytesOf, keyColumns, keyOf, rowId } from './keys.ts';
 import { foreignKeysOf, tableName } from './table-definitions.ts';
 import { storageTypeOf } from './validation.ts';
 
@@ -113,9 +113,18 @@ export class Rows {
 
   /**
    * Writes changes inside the caller's transaction, reporting modified rows to changed.
-   * Applies upserts before deletes to prevent premature cascade deletion of moved child rows.
+   * Applies upserts before deletes to prevent premature cascade deletion of moved child rows, so it refuses changes naming a row more
+   * than once, which would end depending on that order; devices send one change per row.
    */
   write(query: Query, changes: Change[], changed: Changed) {
+    const rows = new Set<string>();
+    for (const change of changes) {
+      const key =
+        change.op === 'del' ? this.#keyOf(change.table, change.key) : keyOf(this.#table(change.table, change.row).key, change.row);
+      const id = rowId(change.table, key);
+      if (rows.has(id)) throw new Reject(`Changes name row ${change.table} ${JSON.stringify(key)} more than once`);
+      rows.add(id);
+    }
     const deleted = new Map<string, Record<string, Value>[]>();
     for (const change of changes) {
       if (change.op !== 'del') this.#upsert(query, change, changed);

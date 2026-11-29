@@ -382,6 +382,7 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 - the write is no longer held;
 - the changes, given or original, cannot be read, such as text with lone surrogates or a value of another type than its column;
 - the changes touch a read-only table;
+- the changes name a row more than once;
 - the changes touch a retired table or column. An upload drops such values, but a resubmit does not: pass `changes` without them.
 
 [Held writes](errors.md#held-writes) describes the whole procedure.
