@@ -7,7 +7,7 @@ import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion, versionMismatch } from '../../src/protocol/version.ts';
 import { schemaPrefix } from '../../src/tables/declaration.ts';
 import { eachHostile } from '../support/test-hostile.ts';
-import { pullResponse, recording, space, url } from '../worker/test-space.ts';
+import { pull, pullResponse, recording, space, url } from '../worker/test-space.ts';
 
 // Entry Worker forward: verifies protocol version, validates token, and forwards authenticated requests stripped of tokens.
 
@@ -278,4 +278,10 @@ test('an object reads a forwarded number header as the number it holds, or as mi
   // Headers drop leading and trailing spaces and tabs, but keep a no-break space, which Number reads as 0.
   expect([undefined, '', ' ', '\xa0', '\xa0\t', 'x', 'NaN', 'Infinity', '1e400', '1 2'].map(read)).toEqual(Array(10).fill(undefined));
   expect(['1', ' 2\t', '\xa01.5', '-3', '1e3', '9007199254740991'].map(read)).toEqual([1, 2, 1.5, -3, 1000, 9_007_199_254_740_991]);
+});
+
+// The space name crosses from the entry Worker to the object in a header: workerd keeps text past Latin-1 there, which fetch elsewhere
+// refuses to put in a header at all.
+test('a private space named past Latin-1 reaches its object and comes back in the pull unchanged', async () => {
+  for (const name of [`é-${space()}`, `😀-${space()}`, `χώρος-${space()}`]) expect((await pull(name, null)).space).toBe(name);
 });
