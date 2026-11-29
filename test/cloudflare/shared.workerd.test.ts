@@ -278,6 +278,9 @@ test('counts bucket rows in background alarm and updates counts incrementally on
   await space.publish('c3');
   expect(await query('SELECT tbl, bucket, rows FROM _syncline_bucket_rows ORDER BY bucket')).toEqual([
     { tbl: 'project', bucket: '["all"]', rows: 3 },
+    { tbl: 'project', bucket: '["one","c1"]', rows: 1 },
+    { tbl: 'project', bucket: '["one","c2"]', rows: 1 },
+    { tbl: 'project', bucket: '["one","c3"]', rows: 1 },
     { tbl: 'project', bucket: '["public"]', rows: 2 },
   ]);
 });

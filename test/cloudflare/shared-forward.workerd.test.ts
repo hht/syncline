@@ -3,13 +3,14 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { afterAll, expect, test, vi } from 'vitest';
 import { subscriptionHash } from '../../src/cloud/buckets.ts';
 import { landedAt } from '../../src/cloud/position.ts';
-import { forwardShared } from '../../src/cloudflare/shared.ts';
+import { forwardShared, type SharedIdentity } from '../../src/cloudflare/shared.ts';
 import { shardCount } from '../../src/cloudflare/shared-forward.ts';
-import { bearer, subprotocol } from '../../src/protocol/messages.ts';
+import { bearer, type Poke, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion } from '../../src/protocol/version.ts';
 import { eachHostile, expectTaken, refusal } from '../support/test-hostile.ts';
 import { fannedOut } from '../worker/test-shared.ts';
+import { inbox } from '../worker/test-socket.ts';
 import { recording } from '../worker/test-space.ts';
 
 // Shared space entry in entry Workers: canonicalizes URLs routed to cached entrypoints and rejects malformed queries with 400.
@@ -268,4 +269,31 @@ test('forwardShared takes the route as documented, or throws naming the field', 
   await eachHostile([route.broadcast], async (value) =>
     expectTaken(await forwarding({ broadcast: value }), value === route.broadcast, 'broadcast'),
   );
+});
+
+// The subscription crosses from the entry Worker to the shard and to the space in a header: workerd keeps text past Latin-1 there,
+// which fetch elsewhere refuses to put in a header at all.
+test('a subscription to buckets named past Latin-1 reaches the space and the shard unchanged', async () => {
+  const space = env.CABINET.getByName('cabinet');
+  const ids = ['é', '😀', 'χώρος'];
+  for (const id of ids) await space.publish(id);
+  const definition = { schema: { project }, rules: { one: { project: { by: ['id'] } } }, shards: 2 };
+  const route = { entry: exports.TestCabinetEntry, broadcast: env.CABINET_BROADCAST, space: 'cabinet', definition };
+  for (const id of ids) {
+    const verify = async (): Promise<SharedIdentity> => ({ buckets: [['one', id]], expiresAt: Number.MAX_SAFE_INTEGER });
+    const put = (status: string) => ({ op: 'put', table: 'project', key: { id }, row: { id, status } });
+    const pull = new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer t' } });
+    const pulled = (await (await forwardShared(pull, route, verify)).json()) as Poke;
+    expect(pulled.patch).toEqual([{ op: 'clear' }, put('published')]);
+    const upgrade = new Request(pullURL(url, { cookie: pulled.cookie }), {
+      headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },
+    });
+    const socket = (await forwardShared(upgrade, route, verify)).webSocket;
+    if (!socket) throw new Error('Expected WebSocket upgrade response');
+    const next = inbox(socket);
+    expect(await next()).toMatchObject({ message: { cookie: pulled.cookie, patch: [] } });
+    await space.publish(id, 'draft');
+    expect(await next()).toMatchObject({ message: { patch: [put('draft')] } });
+    socket.close();
+  }
 });

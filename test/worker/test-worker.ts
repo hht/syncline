@@ -171,10 +171,10 @@ const project = sqliteTable('project', { id: text().primaryKey(), status: text()
 /** Cloud-side project: adds the cloud-only reason a project was removed from the public bucket. */
 const cloudProject = sqliteTable('project', { id: text().primaryKey(), status: text().notNull(), removed: text() });
 
-/** Shared cabinet definition: public bucket filters for published projects not removed; 2 broadcast shards; chunk boundary every 2 rows. */
+const published = "status = 'published' AND removed IS NULL";
 const cabinet = {
   schema: { project },
-  rules: { public: { project: { where: "status = 'published' AND removed IS NULL" } }, all: { project: {} } },
+  rules: { public: { project: { where: published } }, all: { project: {} }, one: { project: { by: ['id'] } } },
   shards: 2,
   chunkRows: 2,
 } satisfies SharedDefinition;
