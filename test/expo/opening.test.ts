@@ -24,9 +24,18 @@ test('openSyncline refuses each option of the wrong type, naming the option, its
     [{ allowCleartext: 1 }, 'allowCleartext must be a boolean, got 1'],
     [{ discardPending: 'yes' }, 'discardPending must be a boolean, got "yes"'],
     [{ uploadDelay: 0 }, `uploadDelay must be a positive integer of milliseconds at most ${2 ** 31 - 1}, got 0`],
+    [{ uploadDelay: Number.NaN }, `uploadDelay must be a positive integer of milliseconds at most ${2 ** 31 - 1}, got NaN`],
     [{ checksumRowsPerDay: 1.5 }, 'checksumRowsPerDay must be a positive integer, got 1.5'],
+    [{ schema: [note] }, 'schema must be a record of Drizzle SQLite tables'],
+    [{ localOnly: [draft] }, 'localOnly must be a record of Drizzle SQLite tables'],
+    [{ readOnly: { label } }, 'readOnly must be an array of Drizzle SQLite tables'],
   ] as const)
     expect(() => open(options)).toThrow(new TypeError(message));
+});
+
+test('openSyncline takes counts at both ends of their range: an upload delay of 1 and of 2^31 - 1 milliseconds, and 1 checksum row a day', () => {
+  for (const uploadDelay of [1, 2 ** 31 - 1]) expect(() => open({ uploadDelay })).not.toThrow();
+  expect(open({ checksumRowsPerDay: 1 }).checksum).toEqual({ rowsPerDay: 1 });
 });
 
 test('openShared refuses each argument of the wrong type, naming it, its rule, and the value given', () => {
@@ -36,6 +45,7 @@ test('openShared refuses each argument of the wrong type, naming it, its rule, a
     ['s', { ...shared, url: 5 }, 'url must be a non-empty well-formed string, got 5'],
     ['s', { ...shared, token: 't' }, 'token must be a function, got "t"'],
     ['s', { ...shared, userID: '' }, 'userID must be a non-empty well-formed string, got ""'],
+    ['s', { ...shared, schema: [note] }, 'schema must be a record of Drizzle SQLite tables'],
   ] as const)
     expect(() => sharing(name, options)).toThrow(new TypeError(message));
   expect(sharing('s', shared)).toEqual([note]);
@@ -53,5 +63,6 @@ test('openSyncline sends the core its read-only tables, the tables validation na
   expect(opened.config).toMatchObject({ readOnly: ['label'], schemas: ['label', 'draft'] });
   expect(opened.checksum).toEqual({});
   expect(open({ checksumRowsPerDay: 500 }).checksum).toEqual({ rowsPerDay: 500 });
-  expect(open({}).config).toMatchObject({ readOnly: [], schemas: [] });
+  expect(open({}).config).toMatchObject({ readOnly: [], retired: [], schemas: [] });
+  expect(open({ retired: ['gone', 'note.old'] }).config).toMatchObject({ retired: ['gone', 'note.old'] });
 });

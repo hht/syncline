@@ -6,6 +6,8 @@ import type { HostMessage } from '../../src/expo/worker.ts';
 
 const removed = vi.hoisted((): string[] => []);
 const freed = vi.hoisted(() => ({ count: 0 }));
+/** The host each open gave the core: its client ID and jitter sources. */
+const hosts = vi.hoisted((): { randomUUID: () => unknown; random: () => number }[] => []);
 /** What mounting OPFS throws, if anything (another Worker holding the files), for how many more mounts, and how many mounts ran. */
 const mounting = vi.hoisted(() => ({ error: undefined as unknown, failures: Infinity, count: 0 }));
 /** What wasm initialization received, and every input the core received. */
@@ -27,7 +29,10 @@ vi.mock('../../rust/target/web/syncline_wasm.js', () => ({
             return trapOn(text);
           };
           return {
-            open: traps,
+            open: (text: string, host: (typeof hosts)[number]) => {
+              hosts.push(host);
+              return traps(text);
+            },
             control: (text: string) => {
               controls.push(text);
               return traps(text);
@@ -153,6 +158,16 @@ test('the Worker loads the wasm from the URL the bundler gives, and an open repl
     { instance: 20, received: [{ type: 'status', channel: '', status: { connected: false } }] },
   ]);
   await call(20, { type: 'close', id: 2, name: 'worker-opening', remove: false });
+});
+
+test('an open gives the core client IDs from crypto.randomUUID, a new one each time it asks', async () => {
+  await call(23, { type: 'open', id: 1, name: 'worker-host', options: {} });
+  const { randomUUID } = hosts.at(-1) ?? { randomUUID: () => undefined };
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const [first, second] = [randomUUID(), randomUUID()];
+  expect([first, second]).toEqual([expect.stringMatching(uuid), expect.stringMatching(uuid)]);
+  expect(first).not.toBe(second);
+  await call(23, { type: 'close', id: 2, name: 'worker-host', remove: false });
 });
 
 test('opening a database while another is open closes that one: it is freed and its timers never reach its core', async () => {

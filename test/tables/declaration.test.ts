@@ -1,6 +1,6 @@
 import { foreignKey, integer, primaryKey, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { declare, SchemaMismatch, schemaFingerprint, tableList, tablesOf } from '../../src/tables/declaration.ts';
+import { declare, retiredOf, SchemaMismatch, schemaFingerprint, tableList, tablesOf } from '../../src/tables/declaration.ts';
 import { Device } from '../support/test-device.ts';
 import { deviceStorage } from '../support/test-storage.ts';
 
@@ -56,6 +56,12 @@ test('schema mismatches name every table and column involved and say what to do'
 test('table options refuse anything but Drizzle SQLite tables, naming the shape they take', () => {
   expect(() => tablesOf([project], 'schema')).toThrow(new TypeError('schema must be a record of Drizzle SQLite tables'));
   expect(() => tableList({ project }, 'readOnly')).toThrow(new TypeError('readOnly must be an array of Drizzle SQLite tables'));
+});
+
+test('retired takes names only as strings: an array or object whose text reads as a name is refused', () => {
+  const message = new TypeError('retired must be an array of table and column names ("table" or "table.column")');
+  expect(retiredOf(['gone', 'project.old'])).toEqual(['gone', 'project.old']);
+  for (const name of [['gone'], { toString: () => 'gone' }]) expect(() => retiredOf([name])).toThrow(message);
 });
 
 test('treats device schemas with subsets of cloud tables and columns as compatible, as well as identical schemas', () => {
