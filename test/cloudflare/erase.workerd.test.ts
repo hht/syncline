@@ -93,11 +93,12 @@ test('eraseSpace resolves only on the reset of its own erase', async () => {
 /** A namespace whose objects reset as an erase or a restore does, recording the names reached. */
 function resetting() {
   const names: unknown[] = [];
-  const reset = (reason: string) => async () => {
+  const reset = async (reason: string) => {
     throw Object.assign(new Error(reason), { durableObjectReset: true });
   };
   const namespace = {
-    getByName: (name: unknown) => names.push(name) && { erase: reset('Space erased'), restore: reset('Point-in-time recovery') },
+    getByName: (name: unknown) =>
+      names.push(name) && { erase: () => reset('Space erased'), restore: (at: number) => reset(`Point-in-time recovery to ${at}`) },
   };
   return { names, namespace: namespace as never };
 }

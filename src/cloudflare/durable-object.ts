@@ -211,7 +211,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       if (error instanceof Error && error.message.includes('already been scheduled')) this.ctx.abort(stagedInstead);
       throw error;
     }
-    this.ctx.abort(restored);
+    this.ctx.abort(restored(at));
   }
 
   /**
@@ -266,15 +266,15 @@ function checkName(name: unknown, call: string) {
  * Restores a private space to a point in time within the last 30 days:
  * stages the bookmark and restarts the Durable Object actor in one call.
  * Disconnected devices reconnect, full-pull (refetch), and push preserved pending writes across the version jump.
- * Rejects when the restore may not have applied, such as when the call may not have reached the object or a restore an earlier call
- * staged applied instead; calling again restores to `at`.
+ * Rejects when the restore may not have applied, such as when the call may not have reached the object, or a restore staged by an
+ * earlier call, or by a concurrent call to another time, applied instead; calling again restores to `at`.
  */
 export async function restoreSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string, at: number) {
   checkName(name, 'restoreSpace');
   if (!(typeof at === 'number' && Number.isFinite(at) && at > 0))
     throw new Error(`restoreSpace got at ${String(at)}: at must be a positive finite number of epoch milliseconds`);
   // Only the restore's own reset: another one, such as a deploy, may have come before the restore was staged.
-  await untilReset(namespace.getByName(name).restore(at), restored);
+  await untilReset(namespace.getByName(name).restore(at), restored(at));
 }
 
 /**
@@ -292,7 +292,8 @@ export async function eraseSpace<T extends SpaceObject>(namespace: DurableObject
 
 /** Abort reasons of {@link SpaceObject.erase} and {@link SpaceObject.restore}, which the reset error carries as its message. */
 const erased = 'Space erased';
-const restored = 'Point-in-time recovery';
+// A restore's reason names its time: a call whose own restore never staged rejects on another call's reset, unless both asked one time.
+const restored = (at: number) => `Point-in-time recovery to ${at}`;
 const stagedInstead = 'Space not restored to the time asked: a restore staged earlier applied instead. Call restoreSpace again.';
 const restoredInstead = 'Space not erased: a restore staged by restoreSpace applied instead. Call eraseSpace again.';
 

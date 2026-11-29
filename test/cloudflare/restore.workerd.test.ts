@@ -1,6 +1,6 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { restoreSpace } from '../../src/cloudflare/durable-object.ts';
 import { object, online, put } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
@@ -62,7 +62,29 @@ const restoring = (error: Error) => ({ getByName: () => ({ restore: () => Promis
 
 test('restoreSpace resolves only on the reset its restore causes, and rejects when the call may not have reached the object', async () => {
   const reset = (message: string) => Object.assign(new Error(message), { durableObjectReset: true });
-  await expect(restoreSpace(restoring(reset('Point-in-time recovery')), 'space', 1_000)).resolves.toBeUndefined();
+  await expect(restoreSpace(restoring(reset('Point-in-time recovery to 1000')), 'space', 1_000)).resolves.toBeUndefined();
+  await expect(restoreSpace(restoring(reset('Point-in-time recovery to 2000')), 'space', 1_000)).rejects.toThrow('to 2000');
   await expect(restoreSpace(restoring(reset('Deployed')), 'space', 1_000)).rejects.toThrow('Deployed');
   await expect(restoreSpace(restoring(new Error('Network connection lost.')), 'space', 1_000)).rejects.toThrow('Network connection lost');
+});
+
+// Each call restores to its own time: a call whose bookmark is still on its way when another call's restore restarts the object never
+// staged its own, so it rejects, and calling again restores to its time.
+test('of two restores at once to different times, the one whose restore did not apply rejects', async () => {
+  const { name } = await online(1);
+  const asked: number[] = [];
+  const staged = await runInDurableObject(object(name), (_: TestSpace, state) => {
+    const staged: string[] = [];
+    Object.assign(state.storage, {
+      // The bookmark for the later time never arrives: the other call restarts the object first.
+      getBookmarkForTime: (at: number) =>
+        asked.push(at) && at === 2_000.5 ? new Promise(() => undefined) : Promise.resolve(`bookmark ${at}`),
+      onNextSessionRestoreBookmark: async (bookmark: string) => void staged.push(bookmark),
+    });
+    return staged;
+  });
+  const later = restoreSpace(env.SPACE, name, 2_000.5).then(() => 'resolved', String);
+  await vi.waitFor(() => expect(asked).toEqual([2_000.5]));
+  await restoreSpace(env.SPACE, name, 1_000.25);
+  expect([staged, await later]).toEqual([['bookmark 1000.25'], 'Error: Point-in-time recovery to 1000.25']);
 });
