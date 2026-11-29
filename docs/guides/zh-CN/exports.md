@@ -84,7 +84,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 
 导出器有两个方法：
 
-- `position()` 返回目的地上次保存的位置；第一次导出之前返回 `undefined`。
+- `position()` 返回目的地上次保存的位置；第一次导出之前返回 `undefined`。返回其他任何值（包括 `null`）都会让导出从头开始，并作为错误上报：此时第一块带有 `reset`，`from` 就是这个值。
 - `write({ from, next, reset, patch })` 写入一块改动，并把 `next` 保存为新位置。
 
 把行和 `next` 一起保存，且只在保存的位置仍等于 `from` 时保存。这样重试或重叠的调用不会改动任何东西。也可以像 `d1Exporter` 那样，在 `position()` 中认领目的地，只在这次认领仍是最新时写入。失败时抛错；Syncline 会从同一位置重新投递这一块。

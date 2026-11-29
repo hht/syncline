@@ -82,7 +82,7 @@ After `eraseSpace`, your destination keeps the space's rows until the space is w
 
 An exporter has two methods:
 
-- `position()` returns the position your destination stored last, or `undefined` before the first export.
+- `position()` returns the position your destination stored last, or `undefined` before the first export. Any other value, `null` included, restarts the export from scratch and is reported as an error: the first chunk then comes with `reset`, and with that value as `from`.
 - `write({ from, next, reset, patch })` writes one chunk of changes and stores `next` as the new position.
 
 Store the rows and `next` together, and only while the stored position still equals `from`. A retried or overlapping call then changes nothing. Alternatively, as `d1Exporter` does, claim the destination in `position()` and write only while that claim is the latest. Throw on failure; Syncline delivers the chunk from the same position again.

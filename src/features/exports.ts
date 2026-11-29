@@ -55,16 +55,20 @@ const minExportRetry = 1000;
 type ExportChunk = { from: string | undefined; next: string; reset: boolean; patch: Op[]; done: boolean };
 
 /**
- * Reads an export chunk resuming from from (position stored at destination).
- * If the stored value is not a valid position (corrupted at destination or returned invalidly by position()),
+ * Reads an export chunk resuming from from (position stored at destination, as position() returned it, of any type whatever Exporter declares).
+ * If the stored value is not a valid position (corrupted at destination, or returned invalidly by position(), null or another type included),
  * reports an error and falls back to a full export from scratch: throwing would cause the exporter to fail indefinitely.
+ * The chunk carries from back unchanged, so the destination's comparison with the value it stored still matches.
  */
-export function exportChunk(poll: Space['poll'], from: string | undefined, limit = exportChars): ExportChunk {
-  if (from !== undefined && !decodePosition(from))
-    report(new Error(`Syncline: Unrecognized export position, resuming with full export from scratch: ${from.slice(0, 200)}`));
-  const { ops, next, done } = poll(from, limit);
+export function exportChunk(poll: Space['poll'], from: unknown, limit = exportChars): ExportChunk {
+  const position = typeof from === 'string' ? from : undefined;
+  if (from !== undefined && !(position !== undefined && decodePosition(position))) {
+    const shown = position === undefined ? `not text (${from === null ? 'null' : typeof from})` : position.slice(0, 200);
+    report(new Error(`Syncline: Unrecognized export position, resuming with full export from scratch: ${shown}`));
+  }
+  const { ops, next, done } = poll(position, limit);
   // Destination has a stored position (previously exported or mid-snapshot) but receiving a fresh full snapshot (starting with clear): position is off current history (point-in-time recovery or log truncation) or unrecognized; invalidate previously exported state.
-  return { from, next, reset: from !== undefined && ops[0]?.op === 'clear', patch: ops, done };
+  return { from: from as string | undefined, next, reset: from !== undefined && ops[0]?.op === 'clear', patch: ops, done };
 }
 
 /**
