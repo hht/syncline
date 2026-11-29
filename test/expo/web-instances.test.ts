@@ -90,3 +90,17 @@ test.each([
 test('token() resolving to text, empty or holding a NUL, is passed on as given', async () => {
   for (const token of ['', 'a\0b', 'eyJ.x.y']) expect(await answered(async () => token)).toEqual({ type: 'token', request: 7, token });
 });
+
+test('a database that could not open closes itself, as on native, so it stops receiving and a later close() by the app resolves', async () => {
+  const space = open(async () => 'valid');
+  const { instance, call } = worker().last('open');
+  worker().deliver(instance, { type: 'reply', id: call.id ?? -1, error: { message: 'PendingWritesError' } });
+  await flush();
+  const close = worker().last('close');
+  expect([close.instance, close.call]).toEqual([instance, expect.objectContaining({ type: 'close', remove: false })]);
+  await closed(instance, space.close());
+  const seen: string[] = [];
+  space.onChange(() => seen.push('change'));
+  worker().deliver(instance, { type: 'changed', tables: ['note'] });
+  expect(seen).toEqual([]);
+});

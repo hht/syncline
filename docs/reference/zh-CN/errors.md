@@ -78,7 +78,7 @@ Syncline 会自行从网络和云端故障中恢复，待上传的写入会一�
 - `PendingWritesError` 或另一个标签页，见下文。
 - 无效的 `url`。
 
-在 iOS 和 Android 上，打开失败会关闭数据库，但无效 `url` 除外：再次打开前先调用 `close()`。
+打开失败会关闭数据库，但无效 `url` 除外：再次打开前先调用 `close()`。
 
 共享空间不同：`openShared()` 在后台创建它的表，所以声明不一致时，它的 `waitForReady()` 仍然 resolve。失败显示在它的 `downloadError` 中，同时它会重试。
 

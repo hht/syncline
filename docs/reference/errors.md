@@ -76,7 +76,7 @@ The database could not open. `downloadError` shows the same error, and `sync()` 
 - `PendingWritesError` or another tab, below.
 - An invalid `url`.
 
-On iOS and Android, a failed open closes the database, except after an invalid `url`: call `close()` before opening it again.
+A failed open closes the database, except after an invalid `url`: call `close()` before opening it again.
 
 A shared space differs: `openShared()` creates its tables in the background, so a declaration that does not match leaves its `waitForReady()` resolved. The failure shows in its `downloadError` while it retries.
 

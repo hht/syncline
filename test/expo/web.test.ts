@@ -128,7 +128,7 @@ test('marks downloadError on private space and shared spaces when open fails wit
     [space.waitForReady(), cabinet.waitForReady()].map((opening) => opening.catch((error: Error) => error.message)),
   );
   expect(reasons).toEqual(['Local database is open in another tab', 'Local database is open in another tab']);
-  expect(worker().posted.map(({ call }) => call.type)).toEqual(['open', 'shared']);
+  expect(worker().posted.map(({ call }) => call.type)).toEqual(['open', 'shared', 'close']);
 });
 
 test('opening a shared space reaches the core before queries issued after it, so a user switch clears rows before they are read', async () => {
