@@ -81,6 +81,9 @@ const byOrg = { org: { member: { by: ['org_id'] } } } satisfies BucketRules;
 /** Bucket rules whose column follows one that every row of a bucket holds at one value: each team belongs to one org. */
 const byTeam = { team: { member: { by: ['team_id'] } } } satisfies BucketRules;
 
+/** Bucket rules whose columns are the leading primary key columns in another order, which the primary key serves as well. */
+const byTeamInOrg = { pair: { member: { by: ['team_id', 'org_id'] } } } satisfies BucketRules;
+
 /** Rows each statement matching `statement` writes during `write`: the index rows it rewrites are billed with it. */
 function rowsWritten(storage: CloudStorage, statement: RegExp, write: () => void) {
   const exec = storage.sql.exec;
@@ -97,6 +100,7 @@ function rowsWritten(storage: CloudStorage, statement: RegExp, write: () => void
 test.for([
   { place: 'leading', buckets: byOrg, bucket: '["org","o1"]' },
   { place: 'after a column the bucket holds at one value in', buckets: byTeam, bucket: '["team","t1"]' },
+  { place: 'and the one before it, in the other order,', buckets: byTeamInOrg, bucket: '["pair","t1","o1"]' },
 ])('bucket column $place a composite primary key: chunk rowsRead stays bounded deep into the bucket', ({ buckets, bucket }) =>
   measured(env.SPACE.getByName(crypto.randomUUID()), ({ raw, storage, reads }) => {
     const space = memberSpace(storage, buckets);
@@ -113,12 +117,15 @@ test.for([
   }),
 );
 
-test('an insert into a table whose bucket columns lead its primary key writes one row (no bucket index)', () =>
-  measured(env.SPACE.getByName(crypto.randomUUID()), ({ storage }) => {
-    const space = memberSpace(storage, byOrg);
-    const insert = () => space.mutate((tx) => tx.insert(member, { org_id: 'o1', team_id: 't1', id: 'm1' }), 0);
-    expect(rowsWritten(storage, /^insert into "member"/, insert)).toEqual([1]);
-  }));
+test.for([byOrg, byTeamInOrg])(
+  'an insert into a table whose bucket columns lead its primary key, in any order, writes one row (no bucket index)',
+  (buckets) =>
+    measured(env.SPACE.getByName(crypto.randomUUID()), ({ storage }) => {
+      const space = memberSpace(storage, buckets);
+      const insert = () => space.mutate((tx) => tx.insert(member, { org_id: 'o1', team_id: 't1', id: 'm1' }), 0);
+      expect(rowsWritten(storage, /^insert into "member"/, insert)).toEqual([1]);
+    }),
+);
 
 /** count rules where rule i matches rows where status equals rule name. */
 const rules = (count: number) =>

@@ -474,7 +474,7 @@ export const shared = {
 | `chunkRows` | Modified rows between the saved points new devices start from, a positive integer, default 1,000; another value throws when the object starts. |
 
 - **`where`** is a static SQL predicate that reads columns of that table only.
-- **`by`** lists the bucket columns: synced columns of integer or text type.
+- **`by`** lists the bucket columns: synced columns of integer or text type, each once.
 - **A row belongs to bucket `[ruleName, ...byValues]`** when it satisfies `where` and none of its bucket columns is null.
 - **A rule needs a name and at least one table**, and its tables declare the same number of `by` columns, with the same types.
 

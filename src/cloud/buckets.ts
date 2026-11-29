@@ -267,8 +267,8 @@ export class Buckets {
 
   /**
    * Defines cloud SQLite indexes for table bucket rules: one index per rule with filters or bucket columns, indexed by bucket columns then primary key columns, partial on rule filter.
-   * A rule without a filter whose bucket columns lead the primary key gets none: the primary key already orders its rows that way, and
-   * each index costs a billed row write per insert.
+   * A rule without a filter whose bucket columns are the leading primary key columns, in any order, gets none: a bucket fixes each of
+   * them, so the primary key already orders its rows, and each index costs a billed row write per insert.
    * Index name embeds a fingerprint of the definition; rule changes generate new index names while stale indexes are purged in upkeep.
    * Each index names its `rule`.
    * @see https://sqlite.org/partialindex.html
@@ -278,7 +278,7 @@ export class Buckets {
       // The space asks about cloud-only tables too, which no rule names; a table a rule names is a synced table, whose key is recorded.
       const key = this.#keys.get(table);
       if (!key) throw new Error(`Table ${table} is not a synced table of this shared space`);
-      if (member.where === undefined && member.by.every((column, position) => key[position] === column)) return [];
+      if (member.where === undefined && member.by.every((column) => key.slice(0, member.by.length).includes(column))) return [];
       const definition = JSON.stringify([member.where ?? null, member.by]);
       return [
         {
@@ -338,6 +338,7 @@ function typesOf(name: string, table: string, by: string[], where: string | unde
   if (!known) throw new Error(`Bucket rule "${name}" table "${table}" is not a synced table in the shared space`);
   const elsewhere = where === undefined ? undefined : readsElsewhere(where);
   if (elsewhere) throw new Error(`Bucket rule "${name}" filter on "${table}" ${elsewhere}: "${where}"`);
+  if (new Set(by).size < by.length) throw new Error(`Bucket rule "${name}" names a bucket column of "${table}" twice`);
   return by.map((column) => {
     const type = known.get(column);
     if (!type) throw new Error(`Bucket rule "${name}" bucket column "${table}.${column}" does not exist`);

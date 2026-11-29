@@ -89,7 +89,7 @@ One write changes at most 10,000 rows, so publishing a document whose revisions 
 - Use opaque IDs, such as UUIDs, as parameters. Bucket parameters appear in download URLs, which show up wherever URLs are logged. Never use emails or names.
 - Use opaque primary keys in shared tables for the same reason.
 - One bucket takes at most 256 bytes as JSON.
-- `by` columns must be integer or text columns that devices receive. Only `where` may use cloud-only columns.
+- `by` columns must be integer or text columns that devices receive, each listed once. Only `where` may use cloud-only columns.
 
 ## Subscription size
 
@@ -104,7 +104,7 @@ Changing a rule moves existing rows into new buckets, with the costs below.
 
 ## Write cost
 
-Each rule with a `where` or `by` on a table adds one billed row write per insert into that table. It adds one more per update that changes a column the rule uses. A rule with neither, like `admin`, adds nothing, and neither does a rule whose only condition is bucket columns leading the primary key, like `by: ['org_id']` on a primary key `(org_id, id)`.
+Each rule with a `where` or `by` on a table adds one billed row write per insert into that table. It adds one more per update that changes a column the rule uses. A rule with neither, like `admin`, adds nothing, and neither does a rule whose only condition is bucket columns leading the primary key, in any order, like `by: ['org_id']` on a primary key `(org_id, id)`.
 
 ## Changing rules after launch
 

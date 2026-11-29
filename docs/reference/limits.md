@@ -135,7 +135,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
 - Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000. Every server write sends one billed request to each shard and waits for all of them.
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
-- Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key adds none.
+- Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key, in any order, adds none.
 - The SQL of the rules covering one table fits in one 100 KB statement: about 2,300 rules without a filter or bucket columns, fewer with them, with longer rule names, or with many or long column names. `SynclineSharedSpace` throws beyond that, and for rules whose combined SQL SQLite refuses to compile, such as a long chain of `OR` conditions nested too deep.
 - New devices start from the nearest saved point, recorded every 1,000 modified rows by default (`chunkRows`).
 - After a deploy changes which rows a rule covers, the cloud recounts the table in steps of up to 20,000 rows.

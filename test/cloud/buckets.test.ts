@@ -22,7 +22,7 @@ test('rejects real/float bucket columns when constructing rules (real string rep
   expect(() => new Buckets([scored], { r: { scored: { by: ['score'] } } })).toThrow('bucket columns must be integer or text');
 });
 
-test('rejects rules without a name or tables, or with bucket columns differing across tables', () => {
+test('rejects rules without a name or tables, with bucket columns differing across tables, or naming a bucket column twice', () => {
   expect(() => new Buckets([project], { '': { project: {} } })).toThrow('Bucket rule name must not be empty');
   for (const name of ['a\u0000b', 'a\uD800b'])
     expect(() => new Buckets([project], { [name]: { project: {} } })).toThrow('without a NUL or a lone surrogate');
@@ -33,6 +33,9 @@ test('rejects rules without a name or tables, or with bucket columns differing a
   expect(() => new Buckets([project, doc], { org: { doc: { by: ['project_id'] }, project: {} } })).toThrow(
     'table "project" has (none) while other tables have (text)',
   );
+  // A bucket of such a rule would need its parameters to agree
+  const twice = { org: { doc: { by: ['project_id', 'project_id'] } } };
+  expect(() => new Buckets([project, doc], twice)).toThrow('Bucket rule "org" names a bucket column of "doc" twice');
 });
 
 // Cloudflare runs at most 100 KB of SQL in a statement, so every statement reading a row's buckets must fit with the most rules accepted.
@@ -122,6 +125,7 @@ test('a rule whose bucket columns lead the primary key gets an index only when i
   const buckets = new Buckets([member], {
     org: { member: { by: ['org'] } },
     team: { member: { by: ['org', 'team'] } },
+    swapped: { member: { by: ['team', 'org'] } },
     open: { member: { by: ['org'], where: "id <> ''" } },
     other: { member: { by: ['team'] } },
   });
