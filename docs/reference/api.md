@@ -88,7 +88,7 @@ Each user has one private space: the `space` your cloud's `verify` returns for t
 Syncline calls `token` before each connection and, while connected, before each chunk it downloads. Cache the token if getting one is slow.
 
 - **Return a fresh token near expiration.** A device reconnects and calls `token` again between 1 and 4 minutes before its token expires. A token returned with 4 minutes or less left is [not renewed early](edge-cases.md#a-token-close-to-expiry-is-not-renewed-early).
-- **A failure is retried.** If `token` throws, resolves to `undefined` or `null`, or takes more than 30 seconds, `downloadError` is set and the device retries with backoff.
+- **A failure is retried.** If `token` throws, resolves to anything but text (such as `undefined` or `null`) or to text holding a lone surrogate, or takes more than 30 seconds, `downloadError` is set and the device retries with backoff.
 - **On sign-out, call `close()`.** Don't throw from `token`: the device would keep retrying.
 - **Return only tokens of the database's `userID`.** Before a first sync, the cloud's answer to another user's token records that user's space for the database, and the writes waiting upload to it.
 

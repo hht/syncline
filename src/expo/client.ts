@@ -3,7 +3,7 @@ import { notifyAll, report } from '../listeners.ts';
 import { deviceDefinitions } from '../tables/table-definitions.ts';
 import { ValidationError, Validator } from '../tables/validation.ts';
 import { deserializeError, deserializeStatus } from './errors.ts';
-import { opening, sharing } from './opening.ts';
+import { opening, sharing, tokenAnswer } from './opening.ts';
 import type { Delivered } from './shell.ts';
 import { offline, type SyncStatus } from './status.ts';
 import type { Channel, Held, LocalDatabase, OpenOptions, Schema } from './syncline.ts';
@@ -107,8 +107,8 @@ export async function localWrite<T>(write: number, call: (call: Call, id?: numbe
 
 /** Fetches token for a sync channel and sends token response, relaying thrown errors to core. */
 export function answerToken(token: () => Promise<string>, request: number, send: (call: Call) => void) {
-  new Promise<string>((resolve) => resolve(token())).then(
-    (value) => send({ type: 'token', request, token: value }),
+  new Promise<unknown>((resolve) => resolve(token())).then(
+    (value) => send({ type: 'token', request, ...tokenAnswer(value) }),
     (error: unknown) => send({ type: 'token', request, error: error instanceof Error ? error.message : String(error) }),
   );
 }

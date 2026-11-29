@@ -27,7 +27,7 @@ Sync goes on. Log these errors.
 | What happens | What the device does |
 |---|---|
 | Offline, or the connection drops or stalls | Retries with backoff and uploads pending writes once back |
-| `token` throws, returns `undefined` or `null`, or takes more than 30 seconds | Sets `downloadError` and retries with backoff |
+| `token` throws, returns anything but text (such as `undefined` or `null`) or text holding a lone surrogate, or takes more than 30 seconds | Sets `downloadError` and retries with backoff |
 | The cloud rejects the token (HTTP 401) | Sets `downloadError` and retries with backoff |
 | The token expires | Gets a new token and reconnects |
 | The cloud closes the connection | Depends on the code; see [Connection errors](#connection-errors) |

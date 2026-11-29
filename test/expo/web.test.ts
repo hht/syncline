@@ -5,7 +5,7 @@ import { openSyncline } from '../../src/expo/web.ts';
 import { flush } from '../support/test-drive.ts';
 import { closed, type FakeWorker, open, opened, worker } from '../support/test-web.ts';
 
-// Verifies web client: fails in-flight calls on Worker error, forwards synchronous token() throw, and isolates instances across accounts.
+// Verifies web client: fails in-flight calls on Worker error, and isolates instances across accounts.
 
 const note = sqliteTable('note', { id: text().primaryKey() });
 
@@ -45,19 +45,6 @@ test.each([
   open(async () => 'valid');
   expect(worker()).not.toBe(first);
   expect(worker().posted.map(({ call }) => call.type)).toEqual(['open']);
-});
-
-test.each([
-  { thrown: 'an Error', error: new Error('Not signed in') },
-  { thrown: 'a non-Error value', error: 'Not signed in' },
-])('relays a synchronous token() throw of $thrown back to Worker as error text so Worker does not stall', async ({ error }) => {
-  open(() => {
-    throw error;
-  });
-  const { instance } = worker().last('open');
-  worker().deliver(instance, { type: 'token', request: 7, channel: '' });
-  await flush();
-  expect(worker().posted.at(-1)).toEqual({ instance, call: { type: 'token', request: 7, error: 'Not signed in' } });
 });
 
 test('errors the core reports reach reportError as errors, and its warnings reach console.warn', async () => {

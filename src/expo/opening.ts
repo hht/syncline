@@ -3,9 +3,10 @@ import { deviceDefinitions, tableName } from '../tables/table-definitions.ts';
 import type { OpenOptions, Schema } from './syncline.ts';
 
 /**
- * What the core's open call receives from the options of openSyncline: tables encoded as metadata, the owner, and checksum settings;
- * refuses options that would reach the core or the database file wrong (JSON writes NaN and infinities as null, other types fail to
- * decode with no option named, and a name holding a path separator reaches another directory).
+ * What the core's open call receives from the options of openSyncline: tables encoded as metadata, the owner, and checksum settings,
+ * and what it receives from their token function; refuses options that would reach the core or the database file wrong (JSON writes
+ * NaN and infinities as null, other types fail to decode with no option named, and a name holding a path separator reaches another
+ * directory).
  * What this module must not know: how the call reaches the core or what the core does with it.
  */
 
@@ -22,6 +23,16 @@ const isText = (value: unknown): value is string => typeof value === 'string' &&
 const isOptional = (value: unknown, is: (value: unknown) => boolean) => value === undefined || is(value);
 const isBoolean = (value: unknown) => typeof value === 'boolean';
 const isCount = (value: unknown, max: number) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= max;
+
+/**
+ * What answers the core's token request: the text token() resolved to, or an error at once for anything else, which the core could
+ * not decode and would wait out until the token request times out. Names the value by its type, which reading never throws, unlike
+ * converting it or reading its Symbol.toStringTag, which a getter may throw from.
+ */
+export function tokenAnswer(value: unknown) {
+  if (typeof value === 'string' && value.isWellFormed()) return { token: value };
+  return { error: `token() must resolve to text without a lone surrogate, got ${value === null ? 'null' : typeof value}` };
+}
 
 /** Returns the tables of openShared's arguments, throwing naming any argument that is not as documented. */
 export function sharing(name: unknown, options: { schema: unknown; url: unknown; token?: unknown; userID?: unknown }) {

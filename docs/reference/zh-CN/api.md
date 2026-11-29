@@ -90,7 +90,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之前也会调用。如果获取 token 很慢，请缓存它。
 
 - **临近过期时返回新的 token。** 设备会在 token 过期前 1 到 4 分钟之间重新连接并再次调用 `token`。返回时剩余 4 分钟以内的 token [不会提前续期](edge-cases.md#快过期的-token-不会提前续期)。
-- **失败会重试。** 如果 `token` 抛错、解析为 `undefined` 或 `null`，或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。
+- **失败会重试。** 如果 `token` 抛错、解析为文本以外的值（如 `undefined` 或 `null`）或含孤立代理项的文本，或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。
 - **退出登录时调用 `close()`。** 不要从 `token` 抛错：设备会一直重试。
 - **只返回数据库所属 `userID` 的 token。** 首次同步之前，云端对另一个用户 token 的应答会把那个用户的空间记为这个数据库的空间，等待上传的写入也会传到那里。
 
