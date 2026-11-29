@@ -10,6 +10,7 @@ export async function openDatabase(userID: string, token: () => Promise<string>)
     name: 'app',
     userID,
     schema: { note, request, requestResult },
+    readOnly: [requestResult],
     url: 'https://api.example.com/sync',
     token,
   });

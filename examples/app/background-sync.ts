@@ -10,6 +10,13 @@ type Session = () => Promise<{ userID: string; token: () => Promise<string> } | 
 export function defineSync(session: Session) {
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note, request, requestResult }, url: 'https://api.example.com/sync', ...user };
+    if (!user) return undefined;
+    return {
+      name: 'app',
+      schema: { note, request, requestResult },
+      readOnly: [requestResult],
+      url: 'https://api.example.com/sync',
+      ...user,
+    };
   });
 }

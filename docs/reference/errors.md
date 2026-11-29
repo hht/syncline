@@ -54,7 +54,7 @@ The cloud closes a connection with codes such as these. Devices handle them on t
 
 `write()` rejects and nothing is saved. Causes:
 
-- `ValidationError`: a value breaks its column declaration (non-null, enum, length, JSON, a boolean other than 0 or 1, Infinity in a real column) or your `validation` schema, or the primary key is too long. `issues` lists the fields and reasons.
+- `ValidationError`: a value breaks its column declaration (non-null, enum, length, JSON, a boolean other than 0 or 1, an integer past ±(2^53 − 1), a timestamp outside the range of a `Date`, Infinity in a real column) or your `validation` schema, or the primary key is too long. `issues` lists the fields and reasons.
 - A value its column cannot hold, such as text that is not a number, or a fraction, in an integer column. SQLite refuses it, and Drizzle throws `DrizzleQueryError` with SQLite's error as its `cause`, not `ValidationError`.
 - A [value](limits.md#values) or [write](limits.md#size) past a limit, such as invalid text, NaN, or too many rows.
 - A row that references a missing row through a foreign key.
@@ -94,7 +94,7 @@ If `userID` already is the current user's, the database first synced with anothe
 
 ### `updateNeeded` is true
 
-The cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses. Ship an app update.
+The cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses. Ship an app update. Reopening the database tries again, such as after the cloud was rolled back; so does `resync()`, which also downloads the synced tables again.
 
 ### `downloadError` says to wait for cloud deployment
 

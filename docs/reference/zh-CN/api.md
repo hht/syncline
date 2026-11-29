@@ -32,6 +32,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
     name: 'app',
     userID,
     schema: { note, request, requestResult },
+    readOnly: [requestResult],
     url: 'https://api.example.com/sync',
     token,
   });
@@ -42,7 +43,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 
 | 选项 | 类型 | 说明 |
 |---|---|---|
-| `name` | `string` | 数据库名，不能含 `/`、`\` 或 NUL。文件是 `<name>.db`。每个应用用一个数据库。 |
+| `name` | `string` | 数据库名：非空文本，不能含 `/`、`\`、NUL 或孤立代理。文件是 `<name>.db`。每个应用用一个数据库。 |
 | `userID` | `string` | 已登录用户的 ID，非空字符串。只有一个用户的应用传一个常量。见[切换用户](#切换用户)。 |
 | `schema` | `{ tableName: drizzleTable }` | 同步表。打开时创建这些表并添加新列。[表结构](limits.md#表结构)列出表能声明什么。首次声明时已有数据的表，比如从 `localOnly` 移过来的表，会被清空并重新下载：见[表进出同步](edge-cases.md#表进出同步)。 |
 | `url` | `string` | 私有空间同步路由的地址：`https://`，不带查询参数或 `#`。设备连接它，也从它下载。 |
@@ -194,7 +195,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 它返回一个 `SharedSpace`，有自己的 `name`、`waitForReady`、`status`、`onStatus`、`sync`、`resync` 和 `reconnect`，用法与 `Syncline` 上的相同。共享空间没有待上传的写入，所以它的 `resync` 忽略 `discardPending`。
 
 - **再次调用会返回已打开的空间**，前提是 `name`、`url` 和 `userID` 相同；另传的 `token` 或 `schema` 会被忽略。`url` 或 `userID` 不同会抛错。
-- **它会抛错**：`name` 为空或含孤立代理时、参数类型不对时，以及遇到 `openSyncline` 会抛错的声明时。
+- **它会抛错**：`name`、`url` 或 `userID` 为空或含孤立代理时、参数类型不对时，以及遇到 `openSyncline` 会抛错的声明时。
 - **它的 `waitForReady()` 被拒绝**：声明被拒绝（表名已被另一个空间使用，或用了已退役的名字）、数据库打开失败，或 `url` 无效时。
 - **它的表在后台创建。** 如果创建失败，比如某列类型被改了，`waitForReady()` 仍会解析。失败显示在该空间的 `downloadError` 中，同时它会重试。
 - **每个空间各自重新连接。** `syncline.reconnect()` 只重新连接私有空间。见[权限变化时](../../guides/zh-CN/shared-spaces.md#权限变化时)。
@@ -214,7 +215,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 | `hasSynced` | 这个空间同步过一次后为 `true`，重启后保持。打开后第一次状态通过 `onStatus` 到达之前为 `false`。 |
 | `downloadError` | `Error \| undefined`：获取 token、下载、连接或打开失败的原因。下一块数据下载完成或追上进度后清除。 |
 | `uploadError` | `Error \| undefined`：云端执行失败或拒绝已上传写入的原因。之后的写入得到确认时清除。 |
-| `updateNeeded` | 云端比应用新，或应用使用了云端已退役的表或列时为 `true`。同步暂停，直到应用更新。 |
+| `updateNeeded` | 云端比应用新，或应用使用了云端已退役的表或列时为 `true`。同步暂停，直到应用更新。重新打开数据库或调用 `resync()` 会再试一次，情况未变时它会再次变为 `true`。 |
 
 ### `syncOnce(options, settings?)`
 
@@ -294,7 +295,14 @@ function useUnsynced() {
 ```ts
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note, request, requestResult }, url: 'https://api.example.com/sync', ...user };
+    if (!user) return undefined;
+    return {
+      name: 'app',
+      schema: { note, request, requestResult },
+      readOnly: [requestResult],
+      url: 'https://api.example.com/sync',
+      ...user,
+    };
   });
 ```
 

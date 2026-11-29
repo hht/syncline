@@ -34,12 +34,15 @@ Breaking a rule throws when the app opens the database, except a table name spel
 - A foreign key can point only at the primary key of a synced table in the same space.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
 - The primary key of a synced row takes at most 512 bytes encoded as JSON (UTF-8).
+- A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.
 
 An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A foreign key to another column fails opening the private space: `waitForReady()` and `sync()` reject, and `downloadError` is set. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A foreign key column of another storage type throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+
+A column listed twice in `primaryKey()` throws when the app opens the database. Key columns listed in an order other than the stored one fail opening the same way as a changed storage type; list them in the stored order. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw for both.
 
 A primary key that is too long fails the write with `ValidationError`.
 

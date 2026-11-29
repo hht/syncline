@@ -36,12 +36,15 @@
 - 外键只能指向同一空间内某张同步表的主键。
 - 外键列的存储类型必须与它指向的列相同，仅本地表也一样。
 - 一行同步数据的主键，按 JSON（UTF-8）编码后最多 512 字节。
+- 组合主键的列顺序就是 `primaryKey()` 列出的顺序，每列只能列一次。这个顺序随表一起保存，不能更改。
 
 向同步表插入时漏掉某个主键列，插入会失败，除非该列有默认值。同步表使用 `autoIncrement` 时，应用打开数据库时会抛错。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 
 外键指向其他列时，打开私有空间会失败：`waitForReady()` 和 `sync()` 被拒绝，`downloadError` 被设置。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 
 外键列的存储类型不同时，应用打开数据库时会抛错。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
+
+`primaryKey()` 里同一列列了两次时，应用打开数据库时会抛错。主键列的顺序与已保存的顺序不同时，会和改了存储类型一样让打开失败；请按已保存的顺序列出。两种情况下，云端的 `SynclineSpace` 和 `SynclineSharedSpace` 都会抛错。
 
 主键过长时，写入失败并抛出 `ValidationError`。
 

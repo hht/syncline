@@ -30,6 +30,7 @@ Opens the local database, creating it on first use, and starts syncing the signe
     name: 'app',
     userID,
     schema: { note, request, requestResult },
+    readOnly: [requestResult],
     url: 'https://api.example.com/sync',
     token,
   });
@@ -40,7 +41,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 
 | Option | Type | Description |
 |---|---|---|
-| `name` | `string` | Database name, without `/`, `\`, or NUL. The file is `<name>.db`. Use one database per app. |
+| `name` | `string` | Database name: non-empty text without `/`, `\`, NUL, or a lone surrogate. The file is `<name>.db`. Use one database per app. |
 | `userID` | `string` | ID of the signed-in user, a non-empty string. An app with one user passes a constant. See [Switching users](#switching-users). |
 | `schema` | `{ tableName: drizzleTable }` | Synced tables. Opening creates them and adds new columns. [Schema](limits.md#schema) lists what a table can declare. A table that already holds rows when first declared, such as one moved from `localOnly`, is wiped and downloaded: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). |
 | `url` | `string` | Address of the private space's sync route: `https://`, without query parameters or `#`. The device connects to it and downloads from it. |
@@ -192,7 +193,7 @@ Opens a shared space in the same database. Devices only read a shared space; que
 It returns a `SharedSpace` with its own `name`, `waitForReady`, `status`, `onStatus`, `sync`, `resync`, and `reconnect`, which work as on `Syncline`. A shared space has no pending writes, so its `resync` ignores `discardPending`.
 
 - **Calling it again returns the open space** when `name`, `url`, and `userID` are the same; another `token` or `schema` is ignored. A different `url` or `userID` throws.
-- **It throws** for a `name` that is empty or holds a lone surrogate, for an argument of another type, and for the declarations `openSyncline` throws for.
+- **It throws** for a `name`, `url`, or `userID` that is empty or holds a lone surrogate, for an argument of another type, and for the declarations `openSyncline` throws for.
 - **Its `waitForReady()` rejects** when the declaration is refused (a table name another space uses, or a retired name), the database failed to open, or the `url` is invalid.
 - **Its tables are created in the background.** If that fails, such as after a changed column type, `waitForReady()` still resolves. The failure shows in the space's `downloadError` while it retries.
 - **Each space reconnects on its own.** `syncline.reconnect()` reconnects only the private space. See [When permissions change](../guides/shared-spaces.md#when-permissions-change).
@@ -212,7 +213,7 @@ What `status()` returns and `onStatus` passes: a new object on each change.
 | `hasSynced` | `true` once this space has synced, kept across restarts. `false` until the first status after opening arrives through `onStatus`. |
 | `downloadError` | `Error \| undefined`: why getting a token, downloading, connecting, or opening failed. Cleared by the next downloaded chunk or once caught up. |
 | `uploadError` | `Error \| undefined`: why the cloud failed or refused uploaded writes. Cleared when later writes are confirmed. |
-| `updateNeeded` | `true` when the cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses until an app update. |
+| `updateNeeded` | `true` when the cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses until an app update. Reopening the database or calling `resync()` tries again, which sets it again while that still holds. |
 
 ### `syncOnce(options, settings?)`
 
@@ -292,7 +293,14 @@ It needs `expo-background-task` and `expo-task-manager`, in the versions under [
 ```ts
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note, request, requestResult }, url: 'https://api.example.com/sync', ...user };
+    if (!user) return undefined;
+    return {
+      name: 'app',
+      schema: { note, request, requestResult },
+      readOnly: [requestResult],
+      url: 'https://api.example.com/sync',
+      ...user,
+    };
   });
 ```
 
