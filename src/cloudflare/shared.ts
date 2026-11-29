@@ -18,6 +18,7 @@ import { tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader } from './forward.ts';
+import { isSocket } from './requests.ts';
 import { reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
 import { type SharedDefinition, shardCount, shardName, subscribedOf } from './shared-forward.ts';
@@ -253,7 +254,7 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
   }
 
   override async fetch(request: Request) {
-    if (request.headers.get('Upgrade') !== 'websocket') return new Response(null, { status: 405 });
+    if (!isSocket(request)) return new Response(null, { status: 405 });
     const expiresAt = numberHeader(request, expiresHeader);
     const subscribed = subscribedOf(request);
     if (expiresAt === undefined || !subscribed) throw new Error('WebSocket connection was not forwarded through the entry Worker');

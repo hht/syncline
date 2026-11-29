@@ -7,7 +7,7 @@ import { parsePullRequest, pullURL } from '../protocol/pull-url.ts';
 import { tablesOf } from '../tables/declaration.ts';
 import type { Schema } from '../tables/table-definitions.ts';
 import { admit, expiresHeader } from './forward.ts';
-import { withoutToken } from './requests.ts';
+import { isSocket, withoutToken } from './requests.ts';
 
 /**
  * Handles shared space requests in entry Workers:
@@ -93,7 +93,7 @@ export function forwardShared<Broadcast extends Rpc.DurableObjectBranded>(
 async function routed<Broadcast extends Rpc.DurableObjectBranded>(request: Request, route: Route<Broadcast>, identity: SharedIdentity) {
   const subscription = bucketsOf(route.definition).subscribe(identity.buckets);
   const subscribed = { subscription, sub: await subscriptionHash(subscription) };
-  if (request.headers.get('Upgrade') === 'websocket') {
+  if (isSocket(request)) {
     const forwarded = withoutToken(request);
     forwarded.headers.set(expiresHeader, String(identity.expiresAt));
     forwarded.headers.set(subscriptionHeader, JSON.stringify(subscription));
