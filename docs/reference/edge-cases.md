@@ -191,6 +191,10 @@ If a stored row makes it fail, these fail until a deploy changes the rule:
 
 Guard such a `where`, for example `json_valid(meta) AND json_extract(meta, '$.status') = 'published'`.
 
+### A broken view or trigger blocks new filters
+
+A shared space checks each new or changed `where` when it starts. The check fails if the Durable Object's storage holds a view or trigger that fails to resolve, such as one reading a table that was dropped. The error names the view or trigger, and the space does not start until you fix or drop it.
+
 ## Cloud
 
 ### A cloud-only column of an unusual type fails on existing tables

@@ -59,6 +59,33 @@ test('tryIndex throws what SQLite throws running a filter in an index on a row o
   expect(storage.sql.exec('SELECT id FROM project ORDER BY id').toArray()).toEqual([{ id: 'p1' }, { id: 'p2' }]);
 });
 
+// Every other query running a filter reads the table under its own name, so a filter may name its columns through it. The table steps
+// aside for the check, past what reads it: references, indexes, views, and triggers.
+test('tryIndex takes a filter naming columns through their table, and leaves storage as it was, whatever reads the table', () => {
+  const storage = cloudStorage(
+    'CREATE TABLE project (id TEXT PRIMARY KEY, status TEXT NOT NULL)',
+    'CREATE TABLE task (id TEXT PRIMARY KEY, project TEXT REFERENCES project (id))',
+  );
+  storage.sql.exec(`
+    CREATE INDEX open ON project (id) WHERE project.status = 'open';
+    CREATE VIEW statuses AS SELECT project.status FROM project;
+    CREATE TRIGGER touched AFTER UPDATE ON project BEGIN UPDATE task SET project = new.id WHERE project = old.id; END;
+    INSERT INTO project VALUES ('p1', 'open');
+    INSERT INTO task VALUES ('t1', 'p1');
+  `);
+  const state = () =>
+    ['SELECT * FROM sqlite_schema ORDER BY name', 'SELECT * FROM project', 'SELECT * FROM task'].map((sql) =>
+      storage.sql.exec(sql).toArray(),
+    );
+  const before = state();
+  for (const where of ["project.status = 'a'", `"project"."status" = 'a'`, "main.project.status = 'a'"])
+    expect(() => tryIndex(storage, 'project', ['id'], where), where).not.toThrow();
+  expect(() => tryIndex(storage, 'project', ['id'], "project.status = 'a' OR date('now') > '2000'")).toThrow(
+    'non-deterministic use of date() in an index',
+  );
+  expect(state()).toEqual(before);
+});
+
 test('among batches each row once, in order, each batch within valueChars characters unless one longer value, ending only where the next value would cross it', () => {
   // Lengths near the cap and its half, so batches end at it, one under, and one past.
   const chars = fc.oneof(

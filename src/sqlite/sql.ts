@@ -88,18 +88,23 @@ export const normalized = (condition: string) =>
  * SQLite throws there that a compiled query does not: an index refuses functions whose result changes between calls (`random()`,
  * `date('now')`), and limits such as the 50 bytes of a LIKE pattern apply only to a row evaluated. Unchecked: a part of `where` the row
  * of nulls skips, past a condition it fails, and failures depending on a row's values. Refused also: such a function past a condition
- * only the row of nulls passes, which no stored row may reach.
+ * only the row of nulls passes, which no stored row may reach. Refused too, whatever `where` holds: storage holding a view or trigger that
+ * fails to resolve, since renaming a table parses every one (Durable Object SQL keeps legacy_alter_table off).
  * @see https://sqlite.org/deterministic.html
  * @see https://sqlite.org/partialindex.html
+ * @see https://sqlite.org/lang_altertable.html (RENAME TO)
  */
 export function tryIndex(storage: Storage, table: string, columns: string[], where: string) {
   const query = queryOf(storage);
   const done = new Error('Rolled back');
   try {
     storage.transactionSync(() => {
-      query(`CREATE TABLE "_syncline_probe" AS SELECT * FROM ${quote(table)} LIMIT 0`);
-      query(`CREATE INDEX "_syncline_probe_index" ON "_syncline_probe" (${quoteAll(columns)}) WHERE ${where}`);
-      query('INSERT INTO "_syncline_probe" DEFAULT VALUES');
+      // The copy takes the table's name, so a filter naming columns through the table reads the copy's; Durable Object SQL refuses
+      // temporary tables, so the table steps aside under another name until the rollback.
+      query(`ALTER TABLE ${quote(table)} RENAME TO "_syncline_probe"`);
+      query(`CREATE TABLE ${quote(table)} AS SELECT * FROM "_syncline_probe" LIMIT 0`);
+      query(`CREATE INDEX "_syncline_probe_index" ON ${quote(table)} (${quoteAll(columns)}) WHERE ${where}`);
+      query(`INSERT INTO ${quote(table)} DEFAULT VALUES`);
       throw done;
     });
   } catch (error) {

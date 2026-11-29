@@ -193,6 +193,10 @@ Syncline 引擎 panic 属于 bug。调用会失败，`downloadError` 在 iOS 和
 
 请给这样的 `where` 加上保护，比如 `json_valid(meta) AND json_extract(meta, '$.status') = 'published'`。
 
+### 失效的视图或触发器会挡住新的过滤条件
+
+共享空间启动时会检查每个新增或修改的 `where`。如果 Durable Object 的存储里有无法解析的视图或触发器，比如读取一张已被删除的表，检查就会失败。报错会写出是哪个视图或触发器，修好或删掉它之前，空间不会启动。
+
 ## 云端
 
 ### 类型不常见的只在云端的列在已有的表上会失败
