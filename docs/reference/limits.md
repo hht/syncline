@@ -57,6 +57,7 @@ Breaking a rule throws when the app opens the database.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
 - Timestamp columns hold only times a `Date` can hold.
+- A `text({ length })` column holds at most that many UTF-16 code units. The length must be a whole number from 1 to 4,294,967,295, or the table throws when it is created.
 - A server write takes each value as its column declares it: text, a number, a boolean, or a `Date`, and any value JSON can encode for a JSON column. A value of another type, such as text for a number column or a number for a boolean column, is refused. To store a time as a number, declare a plain `integer()` column.
 - On the device, a value given to raw SQL must be a number, text, a boolean, null, or a `Uint8Array`. Others throw, such as a `bigint`, an array, or a `Date`. Values written to columns are converted by their column first.
 

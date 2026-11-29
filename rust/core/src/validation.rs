@@ -105,7 +105,7 @@ fn problem(column: &Column, value: &Value, valid_json: bool) -> Option<String> {
             if let Some(length) = column.length
                 && text.encode_utf16().count() > length
             {
-                return Some(format!("exceeds {length} characters"));
+                return Some(format!("exceeds {length} UTF-16 code units"));
             }
             if column.json && !valid_json {
                 return fails("must be valid JSON");
@@ -189,6 +189,18 @@ mod tests {
     }
 
     #[test]
+    fn text_length_counts_utf16_code_units() {
+        let db = opened("'w1', NULL, NULL, NULL, NULL, '😀a', '{}'");
+        let Err(Error::Invalid { issues, .. }) = check(&db, &table(), true, &key("w1")) else {
+            panic!("an emoji and a letter are 3 code units, past a length of 2, though 2 characters")
+        };
+        assert_eq!(
+            issues.into_iter().map(|issue| issue.message).collect::<Vec<_>>(),
+            ["exceeds 2 UTF-16 code units"]
+        );
+    }
+
+    #[test]
     fn reports_issues_for_each_column_with_field_path() {
         let db = opened("'w1', 1.5, 2, 1e999, 'running', 'abc', '{bad'");
         let Err(Error::Invalid { table: name, issues }) = check(&db, &table(), true, &key("w1")) else {
@@ -201,7 +213,7 @@ mod tests {
             ("doneField", "must be 0 or 1"),
             ("weightField", "must be a finite number"),
             ("kindField", "must be one of: standard, custom"),
-            ("codeField", "exceeds 2 characters"),
+            ("codeField", "exceeds 2 UTF-16 code units"),
             ("extraField", "must be valid JSON"),
         ];
         assert_eq!(

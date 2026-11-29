@@ -9,7 +9,15 @@ import { defaultRows } from '../src/cloud/shared.ts';
 import { Space } from '../src/cloud/space.ts';
 import { receiveTimeout as shellReceiveTimeout } from '../src/expo/shell.ts';
 import { defaultExportBudget, defaultExportDelay, maxExportDelay } from '../src/features/exports.ts';
-import { keyBytes, subscriptionBytes, tableNameChars, writeBytes, writeKeyBytes, writeRows } from '../src/protocol/limits.ts';
+import {
+  keyBytes,
+  maxTextLength,
+  subscriptionBytes,
+  tableNameChars,
+  writeBytes,
+  writeKeyBytes,
+  writeRows,
+} from '../src/protocol/limits.ts';
 import {
   expired,
   invalidPush,
@@ -158,6 +166,7 @@ const stated = [
   `up to about ${(writeBytes / slowestRate / 3600).toFixed(1)} hours for one ${mib(writeBytes)} write`,
   `in a bucket over ${count(bucketBytes)} bytes`,
   `Integer columns hold values within ±${count(safeInteger)}`,
+  `holds at most that many UTF-16 code units. The length must be a whole number from 1 to ${count(maxTextLength)}, or the table throws`,
   `between ${renewBefore / 60_000} and ${minutes(renewBefore + renewSpread)} before its token expires`,
   `only when the token had more than ${minutes(renewBefore + renewSpread)} left`,
   `closes the connection with code ${expired}, which shows in \`downloadError\``,

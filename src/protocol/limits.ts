@@ -20,6 +20,9 @@ export const keyBytes = 512;
  */
 export const tableNameChars = 64;
 
+/** Longest length `text({ length })` takes: the largest usize of a 32-bit web device, where the Rust core checks lengths. */
+export const maxTextLength = 0xffff_ffff;
+
 /**
  * Maximum length of a client ID in UTF-16 code units: devices generate UUIDs (36 characters).
  * Bounds lmid rows and live notices, which carry client IDs, against modified clients.

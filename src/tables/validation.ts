@@ -1,7 +1,7 @@
 import { getColumns } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { keyBytes, tableNameChars } from '../protocol/limits.ts';
+import { keyBytes, maxTextLength, tableNameChars } from '../protocol/limits.ts';
 import { foldCase, quote, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
 import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
@@ -198,14 +198,14 @@ export function dateRangeOf(column: SQLiteColumn) {
 
 /**
  * Most UTF-16 code units a text column holds, as `text({ length })` declares it, or undefined without one. Drizzle passes the option
- * through unchecked, so this throws unless it is a positive integer a device holds: a usize, 32 bits on the web.
+ * through unchecked, so this throws unless it is a positive integer of at most {@link maxTextLength}.
  * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/column.ts
  */
 export function lengthOf(table: string, column: SQLiteColumn) {
   const { length } = column;
   if (length === undefined) return undefined;
-  if (!(Number.isInteger(length) && length >= 1 && length <= 0xffff_ffff))
-    throw new Error(`Column ${table}.${column.name} length must be a positive integer of at most ${0xffff_ffff}: ${String(length)}`);
+  if (!(Number.isInteger(length) && length >= 1 && length <= maxTextLength))
+    throw new Error(`Column ${table}.${column.name} length must be a positive integer of at most ${maxTextLength}: ${String(length)}`);
   return length;
 }
 
@@ -229,7 +229,7 @@ function checkOf(table: string, column: SQLiteColumn): Check {
   return (value) => {
     if (typeof value !== 'string') return 'must be text';
     if (enumValues && !enumValues.includes(value)) return `must be one of: ${enumValues.join(', ')}`;
-    if (length !== undefined && value.length > length) return `exceeds ${length} characters`;
+    if (length !== undefined && value.length > length) return `exceeds ${length} UTF-16 code units`;
     if (json && !isJson(value)) return 'must be valid JSON';
     return undefined;
   };

@@ -32,9 +32,19 @@ test('a pushed row breaking column definitions is held, naming each column and w
   expect(poke?.held).toEqual([
     expect.objectContaining({
       reason:
-        'Table item row violates schema: title: must not be null; kind: must be one of: plain, fancy; code: exceeds 4 characters; ' +
+        'Table item row violates schema: title: must not be null; kind: must be one of: plain, fancy; code: exceeds 4 UTF-16 code units; ' +
         'body: must be valid JSON; runs: must be an integer; done: must be 0 or 1',
     }),
+  ]);
+});
+
+test('a text length counts UTF-16 code units: two emoji fill 4, and a letter more is refused though 3 characters', () => {
+  const space = spaceOf();
+  const pushed = (id: number, code: string) =>
+    space.push([{ client: 'c1', id, changes: [{ op: 'put', table: 'item', row: { id: code, title: 't', code } }] }])?.held ?? [];
+  expect([pushed(1, '😀😀'), pushed(2, '😀😀a')]).toEqual([
+    [],
+    [expect.objectContaining({ reason: expect.stringContaining('code: exceeds 4') })],
   ]);
 });
 
