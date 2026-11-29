@@ -3,7 +3,7 @@ import type { Op } from '../protocol/messages.ts';
 import { quote, quoteAll, sizedBy, whereKey } from '../sqlite/sql.ts';
 import type { Query } from '../sqlite/storage.ts';
 import { inRange, type Key, keyColumns, keyOf } from '../tables/keys.ts';
-import type { Buckets, Lane } from './buckets.ts';
+import { type Buckets, bucketsAs, type Lane } from './buckets.ts';
 import { batchRows, readBytes } from './limits.ts';
 
 /**
@@ -74,9 +74,6 @@ type TableRead = { columns: string; bytes: string; key: string[] };
 
 /** Single lane covering the whole table (private spaces). */
 export const wholeTable: Lane = { where: '1', bindings: [] };
-
-/** Column alias used when reading back bucket membership for a row (in current values or RETURNING on delete): quoted to avoid collisions with table column names (which contain only letters, numbers, and underscores). */
-export const bucketsAs = '"buckets';
 
 /**
  * Query helper for reading synced tables: reads rows along a lane in batches by primary key and fetches current row values, ordered by table name.

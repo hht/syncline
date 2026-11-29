@@ -1,8 +1,7 @@
 import { quote, quoteAll } from '../sqlite/sql.ts';
 import type { CloudStorage, Query } from '../sqlite/storage.ts';
 import { rowId } from '../tables/keys.ts';
-import { bucketsAs } from './batches.ts';
-import type { Buckets, Subscription } from './buckets.ts';
+import { type Buckets, bucketsAs, type Subscription } from './buckets.ts';
 import { readRows } from './limits.ts';
 
 /**

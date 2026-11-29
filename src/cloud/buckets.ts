@@ -9,6 +9,9 @@ import { keyColumns, keyOf, rowId } from '../tables/keys.ts';
 import { bucketIndexPrefix } from '../tables/table-definitions.ts';
 import { storageTypeOf } from '../tables/validation.ts';
 
+/** Column alias used when reading back bucket membership for a row (in current values or RETURNING on delete): quoted to avoid collisions with table column names (which contain only letters, numbers, and underscores). */
+export const bucketsAs = '"buckets';
+
 /**
  * Visibility scope for shared spaces: bucket rules define which buckets contain a row, while subscriptions define which buckets a device can observe.
  * A rule covers multiple tables, each with a static filter (using only columns from that table) and bucket columns (matching the rule parameter order);
@@ -197,14 +200,10 @@ export class Buckets {
       // Always found: rows come from a write to declared tables, or from a round, which stops at the commit recording a table's departure
       const columns = this.#keys.get(table);
       if (!columns) throw new Error(`Table ${table} is not a synced table of this shared space`);
+      const select = `SELECT ${quoteAll(columns)}, ${this.membership(table)} AS ${quote(bucketsAs)} FROM ${quote(table)} WHERE `;
       const keys = entries.map(([, key]) => key);
       for (const [condition, values] of among(columns, keys))
-        for (const row of query(
-          `SELECT ${quoteAll(columns)}, ${this.membership(table)} AS buckets FROM ${quote(table)} WHERE ${condition}`,
-          values,
-        )) {
-          found.set(rowId(table, keyOf(columns, row)), this.idsOf(row.buckets));
-        }
+        for (const row of query(select + condition, values)) found.set(rowId(table, keyOf(columns, row)), this.idsOf(row[bucketsAs]));
     }
     return (table: string, key: Record<string, unknown>) => found.get(rowId(table, key)) ?? [];
   }

@@ -201,6 +201,24 @@ test('bucket columns: row belongs to bucket defined by its bucket column value; 
   expect(contents([...twos, ...pullAll(space, two, landedRequest(twos))])).toEqual(['task/a', 'task/b']);
 });
 
+test('a key column named buckets, like the membership the space reads back, keeps its rows in incremental pulls', () => {
+  const tag = sqliteTable('tag', { id: text('buckets').primaryKey(), team: integer() });
+  const space = new Space(cloudStorage('CREATE TABLE tag (buckets TEXT PRIMARY KEY, team INTEGER)'), [tag], {
+    shared: { buckets: { team: { tag: { by: ['team'] } } } },
+  });
+  const one = subscribed(['team', 1]);
+  const first = pullAll(space, one, { cookie: null });
+  space.mutate((tx) => tx.insert(tag, { id: 'a', team: 1 }));
+  const inserted = pullAll(space, one, landedRequest(first));
+  space.mutate((tx) => tx.update(tag, { id: 'a', team: 2 }));
+  const moved = pullAll(space, one, landedRequest(inserted));
+  const ops = (chunks: (Poke | Chunk | Reset)[]) => chunks.flatMap((chunk) => ('patch' in chunk ? chunk.patch : []));
+  expect([ops(inserted), ops(moved)]).toEqual([
+    [{ op: 'put', table: 'tag', key: { buckets: 'a' }, row: { buckets: 'a', team: 1 } }],
+    [{ op: 'del', table: 'tag', key: { buckets: 'a' } }],
+  ]);
+});
+
 test('row entering bucket only in transient state within single write is excluded from that bucket (including primary key); pre-write state evaluates prior to transaction', () => {
   const task = sqliteTable('task', { id: text().primaryKey(), team: text() });
   const space = new Space(cloudStorage('CREATE TABLE task (id TEXT PRIMARY KEY, team TEXT)'), [task], {
