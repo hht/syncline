@@ -18,6 +18,14 @@ test('a device connecting without a cookie is closed as needing a pull, and a cl
   expect(shard().closeExpired()).toBe(at);
 });
 
+test('a device connecting with a token already expired is closed as expired at once, with no catch-up, as a private space does', async () => {
+  const { shard, events } = await setup();
+  const late = new RecordingSocket();
+  await shard().accept(late, { version: 1, nonce: 1 }, Date.now(), subscriptions.public);
+  expect([late.closed, late.sent]).toEqual([[expired], []]);
+  expect(events).toEqual([{ type: 'connection.closed', code: expired, reason: 'expired' }]);
+});
+
 test('an alarm closes a connection whose token expires at that very millisecond, as expired', async () => {
   const { shard, connect, events } = await setup();
   const at = Date.now() + 60_000;

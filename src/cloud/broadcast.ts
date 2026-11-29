@@ -133,6 +133,8 @@ export class Broadcast<S extends Socket> {
   async accept(socket: S, cookie: Cookie | null, expiresAt: number, subscribed: Subscribed) {
     this.#sockets.acceptWebSocket(socket);
     socket.serializeAttachment({ expiresAt, ...subscribed } satisfies Attachment);
+    // Rejects expired auth forwarded by the shared space without sending catch-up, as a private space does.
+    if (Date.now() >= expiresAt) return closeSocket(this.#events, socket, expired, 'expired');
     // Devices always connect with a cookie (connecting only after pulling).
     if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
     // Query failures (shared space error or overload) report normally and push hints at the shard's known point (subsequent notices chain onto it); if nothing is known, catch-up is skipped and subsequent rounds push hints.
