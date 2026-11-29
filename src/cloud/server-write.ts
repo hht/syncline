@@ -31,7 +31,11 @@ export function writeOnServer({ db, query, rows, bucketsBefore }: Context, write
   // Cascading deletes read pre-deletion buckets: rows modified earlier in this write use their state before the first modification.
   // names is always set when bucketsBefore is: rows.delete gets bucketsBefore.readback below, and reports each row's readback names.
   const deleted: Changed = Object.assign(
-    (table: string, key: Record<string, Value>, names?: string[]) => changed(table, key, bucketsBefore && firstOf(table, key, names ?? [])),
+    (table: string, key: Record<string, Value>, names?: string[]) => {
+      if (!bucketsBefore) return changed(table, key);
+      if (!names) throw new Error(`Deleted row ${rowId(table, key)} of a shared space came without its buckets`);
+      changed(table, key, firstOf(table, key, names));
+    },
     { room: changed.room, maxRows: changed.maxRows },
   );
   const { tx, flush, close } = transaction(db, {

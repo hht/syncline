@@ -1,6 +1,6 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { Commits } from '../../src/cloud/commits.ts';
+import { Commits, type Entry } from '../../src/cloud/commits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Op, Poke } from '../../src/protocol/messages.ts';
 import { queryOf } from '../../src/sqlite/storage.ts';
@@ -40,6 +40,64 @@ test('multi-segment write failure rolls back completely, and chunk boundaries co
     ['project', { id: 'c' }],
   ]);
   expect(boundaries()).toEqual([2]);
+});
+
+test('a shared space without chunkRows records a chunk boundary once 1,000 rows changed since the last', () => {
+  const storage = cloudStorage(createProject);
+  const space = new Space(storage, [project], { shared: { buckets: { all: { project: {} } } } });
+  const write = (from: number, to: number) =>
+    space.mutate((tx) => {
+      for (let index = from; index < to; index += 1) tx.insert(project, { id: `p${index}`, status: 'draft' });
+    });
+  const boundaries = () =>
+    storage.sql
+      .exec('SELECT version FROM _syncline_boundary')
+      .toArray()
+      .map((row) => Number(row.version));
+  write(0, 999);
+  expect(boundaries()).toEqual([]);
+  write(999, 1000);
+  expect(boundaries()).toEqual([space.head().version]);
+});
+
+/** A commit log in fresh storage, and its stored segments after version 0: how many entries each holds and the client it records. */
+function freshCommits() {
+  const storage = cloudStorage();
+  prepareInternalTables(storage);
+  const segments = () =>
+    storage.sql
+      .exec('SELECT json_array_length(keys) AS entries, client FROM _syncline_commit WHERE version > 0 ORDER BY version')
+      .toArray();
+  return { commits: new Commits(queryOf(storage)), segments };
+}
+
+test('a segment takes every entry whose keys fit in 1,000,000 bytes, counting a separator for each; only the last records the client', () => {
+  const { commits, segments } = freshCommits();
+  // 253 bytes of JSON per entry: 2 bytes of brackets and 3,937 entries with a separator each come to exactly 1,000,000.
+  const entry = (index: number): Entry => ['t', { id: String(index).padStart(238, '0') }];
+  expect(JSON.stringify(entry(0))).toHaveLength(253);
+  const recording = commits.begin('c1', 7);
+  for (let index = 0; index < 2 * 3937 + 5; index += 1) recording.add(entry(index));
+  recording.finish();
+  expect(segments()).toEqual([
+    { entries: 3937, client: null },
+    { entries: 3937, client: null },
+    { entries: 5, client: 'c1' },
+  ]);
+  expect(commits.lmid('c1')).toBe(7);
+});
+
+test('an entry past the segment limit alone gets a segment of its own, never one after an empty segment, which would read as unkeyed', () => {
+  const { commits, segments } = freshCommits();
+  // A row already in place may sit in a bucket of any size (bounded only when a write moves it in), so one entry can pass the limit.
+  const recording = commits.begin(null, 0);
+  recording.add(['t', { id: 'a' }, ['x'.repeat(1_000_000)]]);
+  recording.add(['t', { id: 'b' }]);
+  recording.finish();
+  expect(segments()).toEqual([
+    { entries: 1, client: null },
+    { entries: 1, client: null },
+  ]);
 });
 
 test('shared space multi-segment write where same row leaves public bucket then deletes: public subscriber receives deletion without unviewed drafts', () => {

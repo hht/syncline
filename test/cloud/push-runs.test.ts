@@ -5,7 +5,7 @@ import { Space } from '../../src/cloud/space.ts';
 import type { Change, Cookie, Mutation } from '../../src/protocol/messages.ts';
 import type { Pushed } from '../../src/protocol/parse.ts';
 import { random } from '../support/test-random.ts';
-import { cloudStorage } from '../support/test-storage.ts';
+import { cloudStorage, countStatements } from '../support/test-storage.ts';
 
 // Runs (Process in TLA+ models): consecutive put and patch writes of one client with contiguous IDs in a push commit as one write,
 // writing each row once with lmid at the last; a run whose final rows fail falls back to one write at a time.
@@ -125,15 +125,20 @@ test('a storage error in a run commits none of its writes, so the client pushes 
   expect(() => space.push(batch)).toThrow('disk I/O error');
   storage.sql.exec = exec;
   expect([rows(storage).card.length, space.held()]).toEqual([1, []]);
+  // The run did not fail for a reason of its own, so it is tried again as one commit.
+  const before = version(space);
   expect(space.push(batch)?.lmids).toEqual({ a: 2 });
+  expect(version(space)).toBe(before + 1);
 });
 
-test('retired values dropped from writes of a run are reported once per write', () => {
+test('retired values dropped from writes of a run, or of a write alone, are reported once per write', () => {
   const { space, events } = opened();
   space.push([write(1, patchCard({ id: 'c1', gone: 'x' })), write(2, patchCard({ id: 'c1', title: 't', gone: 'y' }))]);
+  space.push([write(3, patchCard({ id: 'c1', gone: 'z' }))]);
   expect(events.filter(({ type }) => type === 'values.dropped')).toEqual([
     { type: 'values.dropped', client: 'a', id: 1, names: ['card.gone'] },
     { type: 'values.dropped', client: 'a', id: 2, names: ['card.gone'] },
+    { type: 'values.dropped', client: 'a', id: 3, names: ['card.gone'] },
   ]);
 });
 
@@ -142,6 +147,30 @@ test('a run stops before the rows left in the push budget, and the push stops af
   const batch = [write(1, putCard({ id: 'c2' })), write(2, putCard({ id: 'c3' })), write(3, putCard({ id: 'c4' }))];
   expect(space.push(batch)?.lmids).toEqual({ a: 2 });
   expect(space.push(batch.slice(2))?.lmids).toEqual({ a: 3 });
+});
+
+test('a write changing only rows the run already holds joins it even with no rows left in the push budget', () => {
+  const { space } = opened(2);
+  const before = version(space);
+  const batch = [write(1, putCard({ id: 'c2' })), write(2, putCard({ id: 'c3' })), write(3, patchCard({ id: 'c2', title: 'b' }))];
+  expect(space.push(batch)?.lmids).toEqual({ a: 3 });
+  expect(version(space)).toBe(before + 1);
+});
+
+test('a put covering every column patched before the row existed joins the run, ending as one by one', () => {
+  const { storage, space } = opened();
+  const before = version(space);
+  space.push([write(1, patchCard({ id: 'c9', title: 'lost' })), write(2, putCard({ id: 'c9', title: 'kept', done: 1 }))]);
+  expect(version(space)).toBe(before + 1);
+  expect(rows(storage).card).toContainEqual({ id: 'c9', folder_id: null, title: 'kept', done: 1 });
+});
+
+test('a write past a gap in its client IDs joins no run and is skipped, so lmid never confirms the missing write', () => {
+  const { storage, space, events } = opened();
+  const poke = space.push([write(1, patchCard({ id: 'c1', title: 'a' })), write(3, patchCard({ id: 'c1', title: 'c' }))]);
+  expect(poke?.lmids).toEqual({ a: 1 });
+  expect(rows(storage).card).toEqual([{ id: 'c1', folder_id: 'f1', title: 'a', done: null }]);
+  expect(events).toContainEqual({ type: 'write.skipped', client: 'a', id: 3, lmid: 1 });
 });
 
 test('writes of a run that failed run one at a time in later pushes too, so the run is not tried and billed again', () => {
@@ -157,6 +186,50 @@ test('writes of a run that failed run one at a time in later pushes too, so the 
   inserts = 0;
   expect(space.push(batch.slice(1))?.lmids).toEqual({ a: 3 });
   expect([inserts, space.held().map(({ id }) => id)]).toEqual([2, [3]]);
+});
+
+test('writes up to the last of a failed run run one at a time, and the writes after it form runs again', () => {
+  // Each push stops after the write that spends its budget of 3 rows, and the first run takes the 3 writes the budget allows.
+  const { space } = opened(3);
+  const batch = [1, 2, 3, 4, 5].map((id) => write(id, putCard({ id: `c${id + 1}`, folder_id: id === 2 ? 'f9' : 'f1' })));
+  const pushed = (from: number) => {
+    const before = version(space);
+    const lmid = space.push(batch.slice(from - 1))?.lmids.a;
+    return [lmid, version(space) - before];
+  };
+  expect(pushed(1)).toEqual([1, 1]);
+  expect(pushed(2)).toEqual([2, 1]);
+  expect(pushed(3)).toEqual([3, 1]);
+  expect(pushed(4)).toEqual([5, 1]);
+  expect(space.held().map(({ id }) => id)).toEqual([2]);
+});
+
+test('the last write of a failed run still runs alone when a storage error interrupted it alone, so the push retrying it does not join it to the next', () => {
+  const { storage, space } = opened();
+  const exec = storage.sql.exec;
+  let inserts = 0;
+  storage.sql.exec = (sql: string, ...bindings: unknown[]) => {
+    // The run writes c4 first; the second time is write 3 alone.
+    if (sql.startsWith('INSERT INTO "card"') && bindings.includes('c4') && ++inserts === 2) throw new Error('SQLITE_IOERR: disk I/O error');
+    return exec(sql, ...bindings);
+  };
+  const batch = [write(1, putCard({ id: 'c2' })), write(2, putCard({ id: 'c3', folder_id: 'f9' })), write(3, putCard({ id: 'c4' }))];
+  expect(() => space.push(batch)).toThrow('disk I/O error');
+  storage.sql.exec = exec;
+  expect(space.held().map(({ id }) => id)).toEqual([2]);
+  const before = version(space);
+  expect(space.push([batch[2] as Mutation, write(4, putCard({ id: 'c5' }))])?.lmids).toEqual({ a: 4 });
+  expect(version(space) - before).toBe(2);
+});
+
+test('a pushed write, alone or in a run, reads the parent each of its rows references once', () => {
+  const { storage, space } = opened();
+  const statements = countStatements(storage);
+  const parentReads = () => statements.take().filter((sql) => sql.startsWith('SELECT 1 FROM "folder"')).length;
+  space.push([write(1, putCard({ id: 'c2', folder_id: 'f1' }))]);
+  expect(parentReads()).toBe(1);
+  space.push([write(2, putCard({ id: 'c3', folder_id: 'f1' })), write(3, putCard({ id: 'c4', folder_id: 'f1' }))]);
+  expect(parentReads()).toBe(2);
 });
 
 /** Random write over folders f1, f2 and cards c1, c2: put, patch, or delete of a column subset, at times malformed, read-only, undeclared, or retired. */

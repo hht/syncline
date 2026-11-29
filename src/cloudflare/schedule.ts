@@ -1,3 +1,4 @@
+import { lease, maxAlarm } from '../cloud/limits.ts';
 import { report } from '../listeners.ts';
 
 /**
@@ -72,6 +73,10 @@ export class Schedule {
     this.#check(name);
     // SQLite stores a lone surrogate as-is and reads it back replaced, so the entry would never match its own row again.
     if (!name.isWellFormed()) throw new Error(`Schedule name must be well-formed text (no lone surrogates): ${name}`);
+    // Cloudflare refuses an alarm before 1, which it truncates to whole milliseconds, or past 2262: stored, the time would fail arming the
+    // alarm on every start of the object.
+    if (!(typeof at === 'number' && at >= 1 && at <= maxAlarm))
+      throw new Error(`Schedule time must be epoch milliseconds of at least 1 and at most ${maxAlarm}: ${String(at)}`);
     this.by(name, at);
     void this.arm();
   }
@@ -84,6 +89,7 @@ export class Schedule {
   }
 
   #check(name: string) {
+    if (typeof name !== 'string') throw new TypeError(`Schedule name must be a string: ${String(name)}`);
     if (name.startsWith(reserved)) throw new Error(`Schedule name must not start with ${reserved}: ${name}`);
   }
 
@@ -179,13 +185,6 @@ export class Schedule {
     } else if (current !== at) await this.#storage.setAlarm(at);
   }
 }
-
-/**
- * How long a running entry stays leased: an alarm invocation cannot run longer (15-minute wall-time limit), so a leased entry is
- * never run twice at once, and an entry orphaned by a reset runs again at most this long after its run started.
- * @see https://developers.cloudflare.com/durable-objects/platform/limits/
- */
-export const lease = 15 * 60_000;
 
 /** Failure count marking a leased entry (a running entry, or one orphaned by a reset mid-run). */
 const leased = -1;

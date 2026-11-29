@@ -1,9 +1,10 @@
-import { type Query, valueChars } from './storage.ts';
+import { type Query, queryOf, type Storage, valueChars } from './storage.ts';
 
 /**
  * Shared SQL building helpers.
  * Identifiers (table, column, index names) are escaped via quote; string literals via literal.
- * Provides parameterized key predicates, batched IN clauses via json_each, row byte length expressions, and schema introspection.
+ * Provides parameterized key predicates, batched IN clauses via json_each, row byte length expressions, and schema introspection, and
+ * reads integrators' conditions: whether they read another table, whether an index can run them, and their canonical spelling.
  * @see https://sqlite.org/lang_keywords.html
  */
 
@@ -31,6 +32,8 @@ export const sizedBy = (columns: readonly string[]) => columns.map((column) => `
 /**
  * Generates batched SQL IN predicates matching composite column values using json_each.
  * Batches row values into JSON parameters bounded by valueChars to stay within SQL parameter and value limits.
+ * Laws: the batches' arrays, concatenated, hold each row's values once, in order; no batch is empty; a batch's values joined by commas
+ * span at most valueChars characters unless it holds a single longer value; a batch ends only where the next value would cross that.
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/
  */
 export function among(columns: string[], rows: Record<string, unknown>[]) {
@@ -50,4 +53,61 @@ export function among(columns: string[], rows: Record<string, unknown>[]) {
   }
   if (part.length > 0) batches.push([condition, `[${part.join(',')}]`]);
   return batches;
+}
+
+/**
+ * String literals, quoted identifiers, and comments, as SQLite's tokenizer reads them: matched from the left, so a quote inside a comment
+ * opens no string; a comment runs to its end or the input's.
+ * @see https://sqlite.org/lang_comment.html
+ * @see https://sqlite.org/lang_keywords.html (quoted identifiers)
+ */
+const quoted = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*/g;
+
+/**
+ * How a condition reads another table, if it does: a subquery (select), or IN followed by a table name rather than a parenthesized list.
+ * Literals and comments become a space and quoted identifiers a name, keeping the words on either side apart as they did (select"a"from).
+ */
+export function readsElsewhere(condition: string) {
+  const bare = condition.replace(quoted, (token) => (/^["`[]/.test(token) ? ' _ ' : ' '));
+  // SQLite counts $ and every character past ASCII as part of a name, which \b does not.
+  if (/(?<![\w$\u0080-\uffff])select(?![\w$\u0080-\uffff])/i.test(bare)) return 'contains a subquery';
+  if (/(?<![\w$\u0080-\uffff])in(?![\w$\u0080-\uffff])\s*(?![\s(])/i.test(bare)) return 'reads another table through IN';
+  return undefined;
+}
+
+/** Conservative condition normalization: collapses whitespace outside string literals and lowercases SQL tokens; identical semantics avoid marking rules changed. */
+export const normalized = (condition: string) =>
+  condition
+    .split(/('(?:[^']|'')*')/)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ').toLowerCase()))
+    .join('')
+    .trim();
+
+/**
+ * Builds an index on `columns` filtered by `where` over a copy of `table`'s columns taking a row of nulls, then rolls back, throwing what
+ * SQLite throws there that a compiled query does not: an index refuses functions whose result changes between calls (`random()`,
+ * `date('now')`), and limits such as the 50 bytes of a LIKE pattern apply only to a row evaluated. Unchecked: a part of `where` the row
+ * of nulls skips, past a condition it fails, and failures depending on a row's values. Refused also: such a function past a condition
+ * only the row of nulls passes, which no stored row may reach. Refused too, whatever `where` holds: storage holding a view or trigger that
+ * fails to resolve, since renaming a table parses every one (Durable Object SQL keeps legacy_alter_table off).
+ * @see https://sqlite.org/deterministic.html
+ * @see https://sqlite.org/partialindex.html
+ * @see https://sqlite.org/lang_altertable.html (RENAME TO)
+ */
+export function tryIndex(storage: Storage, table: string, columns: string[], where: string) {
+  const query = queryOf(storage);
+  const done = new Error('Rolled back');
+  try {
+    storage.transactionSync(() => {
+      // The copy takes the table's name, so a filter naming columns through the table reads the copy's; Durable Object SQL refuses
+      // temporary tables, so the table steps aside under another name until the rollback.
+      query(`ALTER TABLE ${quote(table)} RENAME TO "_syncline_probe"`);
+      query(`CREATE TABLE ${quote(table)} AS SELECT * FROM "_syncline_probe" LIMIT 0`);
+      query(`CREATE INDEX "_syncline_probe_index" ON ${quote(table)} (${quoteAll(columns)}) WHERE ${where}`);
+      query(`INSERT INTO ${quote(table)} DEFAULT VALUES`);
+      throw done;
+    });
+  } catch (error) {
+    if (error !== done) throw error;
+  }
 }

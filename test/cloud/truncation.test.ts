@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import { Commits, rowOverhead } from '../../src/cloud/commits.ts';
+import { truncateBytes } from '../../src/cloud/limits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk } from '../../src/protocol/messages.ts';
+import { prepareInternalTables } from '../../src/tables/internal-tables.ts';
 import { doc, project, rules, schema } from '../support/test-cabinet.ts';
 import { Device } from '../support/test-device.ts';
 import { createWorkbook, install, pulled, tables, upload, workbook, workbooks, write } from '../support/test-schema.ts';
@@ -145,10 +147,39 @@ test('truncation step cuts at exact version reaching target without exceeding it
   expect(commits.bytes()).toBe(left(low));
   expect(commits.truncate(0, target)).toBe(false);
   expect(Number(sql('SELECT version FROM _syncline_low')[0]?.version)).toBe(low);
+  // A log exactly at its target is within it; a cut exactly reaching the target leaves nothing more to cut.
+  expect(commits.truncate(0, left(low))).toBe(false);
+  expect(Number(sql('SELECT version FROM _syncline_low')[0]?.version)).toBe(low);
+  expect(commits.truncate(0, left(low + 5))).toBe(false);
+  expect(Number(sql('SELECT version FROM _syncline_low')[0]?.version)).toBe(low + 5);
   expect(commits.truncate(0, 0)).toBe(false);
   expect(sql('SELECT version FROM _syncline_commit')).toEqual([{ version: head }]);
   expect(Number(sql('SELECT version FROM _syncline_low')[0]?.version)).toBe(head - 1);
   expect(commits.truncate(0, 0)).toBe(false);
+});
+
+/** A log whose commits after version 0 hold these cumulative key bytes, standing for logs too large to write in a test. */
+function commitsOf(...bytes: number[]) {
+  const cloud = cloudStorage();
+  prepareInternalTables(cloud);
+  const sql = (text: string, ...bindings: unknown[]) => cloud.sql.exec(text, ...bindings).toArray();
+  for (const [index, total] of bytes.entries())
+    sql("INSERT INTO _syncline_commit (version, nonce, keys, bytes) VALUES (?, ?, '[]', ?)", index + 1, index + 1, total);
+  return { commits: new Commits(sql), low: () => Number(sql('SELECT version FROM _syncline_low')[0]?.version) };
+}
+
+test('a truncation step cuts at most 64 MiB of keys, before the first commit past the budget, and at least one commit', () => {
+  const budget = truncateBytes;
+  const stopped = commitsOf(1, 2, budget + 10, budget + 20, budget + 30);
+  expect(stopped.commits.truncate(0, 0)).toBe(true);
+  expect(stopped.low()).toBe(2);
+  const first = commitsOf(2 * budget, 2 * budget + 1, 2 * budget + 2);
+  expect(first.commits.truncate(0, 0)).toBe(true);
+  expect(first.low()).toBe(1);
+  // Version 2 reaches the target (its bytes plus 2 rows of overhead come to the head's minus 172) holding exactly the budget.
+  const exact = commitsOf(1, budget, budget + 100);
+  expect(exact.commits.truncate(0, 172)).toBe(false);
+  expect(exact.low()).toBe(2);
 });
 
 // In the tests above a quarter of the data always exceeds the reduced floor, so the floor never decides the cap.
@@ -172,12 +203,20 @@ test('a log up to its floor is within the limit however small the data, and one 
 test('a shared write split across commits records the byte size of each segment as stored, after buckets are added to its keys', () => {
   const cloud = cloudStorage(...schema);
   const space = new Space(cloud, [project, doc], { shared: { buckets: rules } });
+  const id = (index: number) => `${'k'.repeat(400)}${index}`;
   space.mutate((tx) => {
-    for (let index = 0; index < 9000; index += 1) tx.upsert(project, { id: `${'k'.repeat(400)}${index}`, status: 'published' });
+    for (let index = 0; index < 6000; index += 1) tx.insert(project, { id: id(index), status: 'draft' });
+  });
+  const firstWrite = space.head().version;
+  // The first 1,000 rows enter the public bucket, growing the first segment; the second segment's rows stay in their buckets, so its keys
+  // stay as written while its cumulative bytes must still grow with the first.
+  space.mutate((tx) => {
+    for (let index = 0; index < 6000; index += 1) tx.update(project, { id: id(index), status: index < 1000 ? 'published' : 'archived' });
   });
   const rows = query(cloud, 'SELECT bytes, length(CAST(keys AS BLOB)) AS stored FROM _syncline_commit WHERE version > 0 ORDER BY version');
-  // More than two segments: growth from earlier segments must carry into every later one.
-  expect(rows.length).toBeGreaterThan(2);
+  // More than two segments in each write: growth from earlier segments must carry into every later one.
+  expect(firstWrite).toBeGreaterThan(2);
+  expect(rows.length - firstWrite).toBeGreaterThan(2);
   let total = 0;
   expect(rows.map(({ bytes }) => Number(bytes))).toEqual(rows.map(({ stored }) => (total += Number(stored))));
 });

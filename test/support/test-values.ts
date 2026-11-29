@@ -4,7 +4,7 @@ import fc from 'fast-check';
 // Value fixtures for property tests: a table with every supported column mode, key-only tables, value generators, and the oracle
 // (what Drizzle reads back from SQLite after writing a value, and why a write must be refused under the documented limits).
 
-const kinds = ['standard', 'custom'] as const;
+export const kinds = ['standard', 'custom'] as const;
 
 export const item = sqliteTable('item', {
   id: text().primaryKey(),
@@ -97,7 +97,8 @@ const dateValue = fc.oneof(
 );
 const jsonValue = fc.jsonValue({ maxDepth: 3, stringUnit: fc.oneof(char, lone) });
 
-const columns = {
+/** Values of each item column other than the key, of the column's type; some break the declaration. */
+export const columns = {
   label: fc.option(anyText),
   count: fc.option(integerValue),
   ratio: fc.option(realValue),
@@ -115,6 +116,9 @@ const columns = {
   ),
   status: fc.option(anyText, { freq: 20 }),
 };
+
+/** Names of the item columns other than the key. */
+export const itemNames = Object.keys(columns) as (keyof typeof columns)[];
 
 /** Text primary keys: mostly short, sometimes around the 512-byte limit, rarely with a lone surrogate. */
 const textKey = fc.oneof(
@@ -148,7 +152,7 @@ export function readBack(row: ItemWrite): Item {
   };
 }
 
-const utf8 = (text: string) => new TextEncoder().encode(text).length;
+export const utf8 = (text: string) => new TextEncoder().encode(text).length;
 
 /** Reasons the documented limits and the declaration give for refusing a row; empty when the write must succeed. */
 export function problems(row: ItemWrite): string[] {

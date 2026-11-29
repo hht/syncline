@@ -24,7 +24,7 @@ Your app reads and writes a local SQLite database. Syncline keeps it in sync wit
 - **Several people editing the same text.** When two devices change the same column, the write reaching the cloud last wins. Use a CRDT such as [Yjs](https://yjs.dev) for that.
 - **Files and binary data.** BLOB columns are not supported, and rows have a size limit.
 - **A backend other than Cloudflare.** The cloud side runs only on Durable Objects.
-- **Devices writing shared data.** Devices only read shared spaces; the cloud writes them.
+- **Devices writing shared data directly.** Devices only read shared spaces; the cloud writes them. A device can [send a request](docs/guides/requests.md) that the cloud applies later.
 - **Expo Go.** Syncline needs a development build.
 
 See [Limits](docs/reference/limits.md) for the full list.
@@ -190,6 +190,7 @@ Guides:
 - [Bulk writes](docs/guides/bulk-writes.md): import large amounts of data into a shared space.
 - [Testing](docs/guides/testing.md): test the cloud side with Vitest.
 - [Exports](docs/guides/exports.md): copy private spaces into another database.
+- [Requests from devices](docs/guides/requests.md): let devices ask the cloud to change shared data.
 - [Upgrading the cloud](docs/guides/upgrading.md): what carries over between releases, and how to rebuild a space.
 
 Reference:

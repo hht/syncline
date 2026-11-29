@@ -83,3 +83,12 @@ test('a second syncOnce sharing the background instance resolves when the foregr
   databases.open('app', () => fake(databases, 'app'));
   await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
 });
+
+test('closing an instance again after its name was reopened leaves the newer instance open', () => {
+  const databases = new OpenDatabases<Fake>();
+  const first = databases.open('db', () => fake(databases, 'db'));
+  void first.close();
+  databases.open('db', () => fake(databases, 'db'));
+  void first.close();
+  expect(() => databases.open('db', () => fake(databases, 'db'))).toThrow('Local database db is already open');
+});

@@ -17,7 +17,7 @@ pub use crate::sync::error::Failure;
 pub use crate::sync::instructions::Instruction;
 use crate::sync::instructions::{Out, Timer, Work};
 use crate::sync::{Context, Job};
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 mod input;
@@ -128,10 +128,7 @@ impl Client {
     fn dispatch(&mut self, input: Input, jobs: &mut Vec<Job>, now: f64) {
         match input {
             Input::Query { id, sql, params } => self.enqueue(Task::Query { id, sql, params }),
-            Input::TablesOf { id, sql } => {
-                let tables = self.tables_of(&sql).map(|tables| json!(tables));
-                self.reply(id, tables);
-            }
+            Input::TablesOf { id, sql } => self.enqueue(Task::TablesOf { id, sql }),
             Input::Begin { id } => self.enqueue(Task::Begin { id }),
             Input::Execute { id, write, sql, params } => {
                 let rows = self.execute(write, &sql, &params);
@@ -178,7 +175,7 @@ impl Client {
         while let Some(Queued { task, stuck }) = self.queue.pop_front() {
             self.out.cancel(stuck);
             match task {
-                Task::Query { id, .. } | Task::Begin { id } => self.reply(id, closed()),
+                Task::Query { id, .. } | Task::TablesOf { id, .. } | Task::Begin { id } => self.reply(id, closed()),
                 #[cfg(feature = "testing")]
                 Task::Test { id, .. } => self.reply(id, closed()),
                 Task::OpenShared { .. } | Task::Job(_) | Task::Verify | Task::Shrink => {}

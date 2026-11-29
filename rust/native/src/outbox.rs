@@ -20,11 +20,8 @@ struct State {
 impl Outbox {
     pub fn push(&self, instructions: impl IntoIterator<Item = String>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = state.waiting.len();
         state.waiting.extend(instructions);
-        if state.waiting.len() > before {
-            self.ready.notify_one();
-        }
+        self.ready.notify_one();
     }
 
     pub fn finish(&self) {
@@ -52,6 +49,7 @@ mod tests {
 
     #[test]
     fn combines_accumulated_batches_into_one_array_and_returns_none_after_draining_finished_queue() {
+        let _watchdog = crate::watchdog();
         let outbox = Outbox::default();
         outbox.push(["{\"a\":1}".to_owned()]);
         outbox.push(["{\"b\":2}".to_owned(), "{\"c\":3}".to_owned()]);
@@ -62,6 +60,7 @@ mod tests {
 
     #[test]
     fn blocks_when_empty_and_wakes_on_push() {
+        let _watchdog = crate::watchdog();
         let outbox = Arc::new(Outbox::default());
         let reader = {
             let outbox = outbox.clone();

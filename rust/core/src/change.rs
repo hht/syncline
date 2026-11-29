@@ -155,8 +155,9 @@ fn shortest(number: f64) -> (String, i32) {
     };
     let (digits, exponent) = parts(&format!("{number:e}"));
     // Two equally close k-digit strings both read back only if their spacing (at least the number times 10^-k) is within the spacing of
-    // normal doubles (the number times at most 2^-52), so ties need 16 digits; subnormals are spaced wider and are checked whatever k is.
-    if digits.len() < 16 && number >= f64::MIN_POSITIVE {
+    // normal doubles (the number times at most 2^-52), so ties need 16 digits. Subnormals are spaced wider, but a tie below 10^-307 needs
+    // 5^308 to divide 2N + 1 (see below), while N has fewer than 16 digits.
+    if digits.len() < 16 {
         return (digits, exponent);
     }
     // A double's exact decimal expansion has at most 767 significant digits.
@@ -300,6 +301,10 @@ mod tests {
             (562_949_953_421_312.0 + 0.25, "562949953421312.2"),
             (562_949_953_421_313.0 + 0.75, "562949953421313.8"),
             (999_999_999_999_999.0 + 0.25, "999999999999999.2"),
+            // Shortest digits that are the whole exact expansion, ending in 5: no tie, nothing to round.
+            (3_000_000_000_000_000.0 + 0.5, "3000000000000000.5"),
+            // A tie whose truncated digits end in 7 rounds up to 8, though the odd digits below (…36) also read back.
+            (200_000_000_000_000.0 + 0.375, "200000000000000.38"),
             // A tie whose even digits (5.960464477539062e-8) lie below the power of two and read back as the double under it.
             (2f64.powi(-24), "5.960464477539063e-8"),
         ] {
@@ -332,6 +337,22 @@ mod tests {
         assert_eq!(row.get("runs"), Some(&Value::Integer(5)));
         assert_eq!(serde_json::to_string(&changes).unwrap(), text);
         assert_eq!(changes_json(&changes), text);
+    }
+
+    // The serde message names what was expected, so a refused value reads as a usable error.
+    #[test]
+    fn values_and_rows_of_another_type_are_refused_naming_what_was_expected() {
+        let refused = |text: &str| serde_json::from_str::<Row>(text).unwrap_err().to_string();
+        assert!(
+            refused(r#"{"a":true}"#).contains("expected number, text, or null"),
+            "{}",
+            refused(r#"{"a":true}"#)
+        );
+        assert!(
+            refused("[1]").contains("expected map of column names to values"),
+            "{}",
+            refused("[1]")
+        );
     }
 
     #[test]

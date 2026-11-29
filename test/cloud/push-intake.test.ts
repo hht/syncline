@@ -138,14 +138,20 @@ test('unrecognized mutation envelope (not an array, exceeding item count, or mis
   }
 });
 
-test('resubmitting held write with unparseable changes: throws and remains held if no replacement changes provided; executes normally when valid changes supplied', () => {
-  const { space } = serving();
+test('resubmitting held write with unparseable changes: throws and remains held if no replacement changes provided; executes normally when valid changes supplied, reaching connections', () => {
+  const { space, server, phone } = serving();
   space.push(parseMutations(JSON.stringify([{ client: 'c1', id: 1, changes: 'x' }])));
   expect(space.held()).toMatchObject([{ id: 1, changes: 'x' }]);
-  expect(() => space.resubmit('c1', 1)).toThrow('Malformed');
+  expect(() => server.resubmit('c1', 1)).toThrow('Malformed');
   expect(space.held()).toHaveLength(1);
-  space.resubmit('c1', 1, put(1).changes);
+  server.resubmit('c1', 1, put(1).changes);
   expect(space.held()).toEqual([]);
+  expect(phone.sent.map((text) => JSON.parse(text))).toEqual([
+    expect.objectContaining({
+      cookie: space.head(),
+      patch: [{ op: 'put', table: 'note', key: { id: 'n1' }, row: { id: 'n1', body: null } }],
+    }),
+  ]);
 });
 
 test('a server write touching no synced row makes no version and sends connections nothing, while one that does reaches them', () => {
@@ -163,4 +169,21 @@ test('a push arriving on a socket the cloud closed on accept is not executed: a 
   expect(phone.closed).toEqual([pullNeeded]);
   server.receive(phone, JSON.stringify([put(1)]));
   expect(rows(cloud)).toEqual([]);
+});
+
+// A device sends its writes again when an ack is lost: each is already confirmed, and reading the client's lmid once per batch keeps the
+// rows a push reads (which Cloudflare bills) from growing with the batch.
+test("a batch sent again reads its client's last confirmed write once, however many writes it holds", () => {
+  const cloud = cloudStorage(createNote);
+  const space = new Space(cloud, [note]);
+  const batch = Array.from({ length: 20 }, (_, index) => put(index + 1));
+  space.push(batch);
+  const exec = cloud.sql.exec;
+  let lookups = 0;
+  cloud.sql.exec = (sql: string, ...bindings: unknown[]) => {
+    if (sql.startsWith('SELECT lmid FROM _syncline_client')) lookups += 1;
+    return exec(sql, ...bindings);
+  };
+  space.push(batch);
+  expect(lookups).toBe(1);
 });

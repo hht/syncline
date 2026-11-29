@@ -191,6 +191,59 @@ fn parsed(text: &str) -> Result<Row, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::unknown_rows::UnknownRows;
+
+    fn id(id: &str) -> Row {
+        Row(vec![("id".to_owned(), Value::Text(id.to_owned()))])
+    }
+
+    /// Synced table workbook holds w1 to w3, with w4 retained as an unknown row; undeclared table later has one retained row.
+    fn database() -> Connection {
+        let db = crate::internal::prepared_in_memory();
+        db.execute_batch(
+            "CREATE TABLE workbook (id TEXT PRIMARY KEY, _extra TEXT); INSERT INTO workbook (id) VALUES ('w1'), ('w2'), ('w3')",
+        )
+        .unwrap();
+        let unknown = UnknownRows::new("");
+        unknown.put(&db, "workbook", &id("w4"), &id("w4")).unwrap();
+        unknown.put(&db, "later", &id("l1"), &id("l1")).unwrap();
+        db
+    }
+
+    fn whole(table: &str, key: &[&str]) -> ChecksumPart {
+        ChecksumPart {
+            table: table.to_owned(),
+            range: KeyRange {
+                key: key.iter().map(|column| (*column).to_owned()).collect(),
+                after: None,
+                until: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_batch_shorter_than_full_moves_on_without_reading_again() {
+        let db = database();
+        let keys = HashMap::from([("workbook".to_owned(), vec!["id".to_owned()])]);
+        let part = whole("workbook", &["id"]);
+        let (_, next) = step(&db, &keys, &part, None).unwrap();
+        assert!(matches!(next, Some(Position::Seq(0))), "{next:?}");
+        let (_, next) = step(&db, &keys, &part, next.as_ref()).unwrap();
+        assert!(next.is_none(), "{next:?}");
+    }
+
+    #[test]
+    fn tables_held_locally_but_missing_from_the_cloud_list_are_checked_whole() {
+        let db = database();
+        let keys = HashMap::from([
+            ("workbook".to_owned(), vec!["id".to_owned()]),
+            ("plan".to_owned(), vec!["id".to_owned()]),
+        ]);
+        assert_eq!(
+            others(&db, &keys, &["workbook".to_owned()]).unwrap(),
+            vec![whole("later", &[]), whole("plan", &["id"])]
+        );
+    }
 
     #[test]
     fn row_hash_matches_js_calculation() {

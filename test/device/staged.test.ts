@@ -3,8 +3,8 @@ import { expect, test, vi } from 'vitest';
 import type { Op } from '../../src/protocol/messages.ts';
 import { Device } from '../support/test-device.ts';
 import { captureReported } from '../support/test-errors.ts';
-import { createWorkbook, putWorkbook, tables, workbooks } from '../support/test-schema.ts';
-import { deviceStorage, failOnce, injectedError } from '../support/test-storage.ts';
+import { createWorkbook, putWorkbook, tables, workbook, workbooks, write } from '../support/test-schema.ts';
+import { deviceStorage, failOnce, faultable, injectedError } from '../support/test-storage.ts';
 
 // Chunked pull lands in SQLite in a single transaction: result must match writing one by one in arrival order.
 
@@ -137,9 +137,9 @@ test('error shrinking database file (disk full, etc.): reported once as usual, s
   await vi.waitFor(() => expect(free()).toBe(0));
 });
 
-test('full table replacement applied: single write transaction in SQLite, statement count does not scale with row count; table changes prior to drop discarded, other tables unaffected', async () => {
+test('full table replacement applied: statement count does not scale with row count; table changes prior to drop discarded, other tables unaffected', async () => {
   const rows = Array.from({ length: 2000 }, (_, index) => putWorkbook(`w${String(index).padStart(4, '0')}`, 'replacement'));
-  const storage = deviceStorage(createWorkbook, 'CREATE TABLE plan (id TEXT PRIMARY KEY)');
+  const { storage, arm, disarm } = faultable(deviceStorage(createWorkbook, 'CREATE TABLE plan (id TEXT PRIMARY KEY)'));
   const device = new Device(storage, tables);
   const cookie = { version: 1, nonce: 1 };
   await device.private.receive({ base: null, cookie, lmids: {}, patch: [{ op: 'clear' }, putWorkbook('old', 'old')] });
@@ -149,13 +149,32 @@ test('full table replacement applied: single write transaction in SQLite, statem
     patch: [putWorkbook('stale', 'invalidated'), later('l1'), { op: 'drop', table: 'workbook' }],
   });
   await device.private.receive({ base: cookie, cursor: 'n1', next: 'n2', patch: rows.slice(0, 1000) });
-  const exec = vi.spyOn(storage.sql, 'exec');
-  await device.private.receive({ base: cookie, cursor: 'n2', cookie: { version: 2, nonce: 2 }, lmids: {}, patch: rows.slice(1000) });
-  expect(exec.mock.calls.length).toBeLessThan(200);
-  exec.mockRestore();
+  // The last chunk lands its 1,000 rows in a fixed number of statements; row by row, the 200th statement would fail.
+  arm(200);
+  expect(
+    await device.private.receive({ base: cookie, cursor: 'n2', cookie: { version: 2, nonce: 2 }, lmids: {}, patch: rows.slice(1000) }),
+  ).toBe(true);
+  expect(disarm()).toBe(true);
   expect(workbooks(storage)).toHaveLength(2000);
   expect(workbooks(storage).some(({ id }) => id === 'old' || id === 'stale')).toBe(false);
   expect(storage.sql.exec("SELECT name FROM _syncline_unknown WHERE name = 'later'").toArray()).toHaveLength(1);
+});
+
+test('a poke with many changes lands each table in bulk, in statements that do not scale with its rows, and reports only the tables it wrote', async () => {
+  const plan = sqliteTable('plan', { id: text().primaryKey() });
+  const { storage, arm, disarm } = faultable(deviceStorage(createWorkbook, 'CREATE TABLE plan (id TEXT PRIMARY KEY)'));
+  const device = new Device(storage, [workbook, plan]);
+  const cookie = { version: 1, nonce: 1 };
+  await device.private.receive({ base: null, cookie, lmids: {}, patch: [{ op: 'clear' }] });
+  const changed: string[][] = [];
+  device.onChange((tables) => changed.push([...tables]));
+  // 500 changes, the fewest the core lands in bulk; row by row, the 100th statement would fail.
+  const many = Array.from({ length: 500 }, (_, n) => putWorkbook(`w${n}`, 'x'));
+  arm(100);
+  expect(await device.private.receive({ base: cookie, cookie: { version: 2, nonce: 1 }, lmids: {}, patch: many })).toBe(true);
+  expect(disarm()).toBe(true);
+  expect(workbooks(storage)).toHaveLength(500);
+  expect(changed).toEqual([['workbook']]);
 });
 
 const random = (seed: number) => () => {
@@ -221,4 +240,17 @@ test('both apply paths produce identical results: random changes applied staged 
     }
     expect(landed[1], `seed ${seed}`).toEqual(landed[0]);
   }
+});
+
+test('chunked incremental pull confirming a pending write whose row the cloud did not keep: the write is reverted, not left in place as by a full pull', async () => {
+  const storage = deviceStorage(createWorkbook);
+  const device = new Device(storage, tables);
+  const base = { version: 1, nonce: 1 };
+  await device.private.receive({ base: null, cookie: base, lmids: {}, patch: [] });
+  await write(device, (tx) => tx.insert(workbook).values({ id: 'w9', note: 'refused by cloud' }));
+  const [{ client, id } = { client: '', id: 0 }] = device.private.pending();
+  // Does not start with clear: the landing applies the cloud changes on top of the device's reverted writes
+  await device.private.receive({ base, next: 'n1', patch: [putWorkbook('w1', 'one')] });
+  await device.private.receive({ base, cursor: 'n1', cookie: { version: 2, nonce: 1 }, lmids: { [client]: id }, patch: [] });
+  expect([workbooks(storage), device.private.pending()]).toEqual([[{ id: 'w1', note: 'one' }], []]);
 });

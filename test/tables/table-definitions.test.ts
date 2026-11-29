@@ -291,6 +291,8 @@ test('cloud: preserves declared types for cloud-only tables and columns while no
 test('cloud: rejects cloud-only tables without primary keys before creating tables', () => {
   const keyless = sqliteTable('audit', { name: text() });
   const storage = cloud();
-  expect(() => defineTables(storage, [workbook, keyless], [workbook])).toThrow('Table audit has no primary key');
+  expect(() => defineTables(storage, [workbook, keyless], [workbook])).toThrow(
+    'Table audit has no primary key; cloud tables are WITHOUT ROWID and require a primary key',
+  );
   expect(storage.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'table'").toArray()).toEqual([]);
 });

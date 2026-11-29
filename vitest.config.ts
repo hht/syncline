@@ -8,6 +8,23 @@ import { configDefaults, defineConfig } from 'vitest/config';
  */
 for (const name of Object.keys(process.env)) if (name.startsWith('GIT_')) delete process.env[name];
 
+/** Tests running in Node: everything outside the Workers runtime and the example Worker. */
+const fast = {
+  test: {
+    name: 'fast',
+    // Gates run tests beside other CPU-bound gates, stretching second-long tests many times over under high machine load; the timeouts
+    // only have to catch hangs.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
+    include: ['{test,tools}/**/*.test.ts'],
+    // Compiles Rust device side to wasm for tests.
+    globalSetup: ['rust/wasm/build.mjs'],
+    setupFiles: process.env.SYNCLINE_COVERAGE === undefined ? [] : ['test/support/rust-coverage.ts'],
+    // Cloud tests run in the Workers runtime (vitest.workerd.config.ts).
+    exclude: ['**/node_modules/**', 'test/**/*.workerd.test.ts'],
+  },
+};
+
 export default defineConfig({
   test: {
     /**
@@ -32,21 +49,7 @@ export default defineConfig({
       reportsDirectory: '.check/coverage',
     },
     projects: [
-      {
-        test: {
-          name: 'fast',
-          // Gates run tests beside other CPU-bound gates, stretching second-long tests many times over under high machine load; the timeouts
-          // only have to catch hangs.
-          testTimeout: 60_000,
-          hookTimeout: 60_000,
-          include: ['{test,tools}/**/*.test.ts'],
-          // Compiles Rust device side to wasm for tests.
-          globalSetup: ['rust/wasm/build.mjs'],
-          setupFiles: process.env.SYNCLINE_COVERAGE === undefined ? [] : ['test/support/rust-coverage.ts'],
-          // Cloud tests run in the Workers runtime (vitest.workerd.config.ts).
-          exclude: ['**/node_modules/**', 'test/**/*.workerd.test.ts'],
-        },
-      },
+      fast,
       'vitest.workerd.config.ts',
       // The example Worker the integration guides quote, with its own wrangler.jsonc.
       'examples/cloudflare/vitest.config.ts',

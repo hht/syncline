@@ -11,11 +11,14 @@ import type { ServerWrite } from '../cloud/transaction.ts';
 import { type Chunk, type Poke, ping, pong, type Reset, socketLimit, subprotocol } from '../protocol/messages.ts';
 import { type PullRequest, parsePullRequest } from '../protocol/pull-url.ts';
 import { utf8Bytes } from '../protocol/size.ts';
+import { tryIndex } from '../sqlite/sql.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
 import { cloudTables } from '../tables/cloud-tables.ts';
+import { tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader } from './forward.ts';
+import { isSocket } from './requests.ts';
 import { reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
 import { type SharedDefinition, shardCount, shardName, subscribedOf } from './shared-forward.ts';
@@ -95,6 +98,24 @@ type SharedOptions<Env> = SharedDefinition & {
 };
 
 /**
+ * Returns the bucket rule indexes of a table, checking the rules' SQL first: called once the table exists, before its partial indexes
+ * carry the filters into SQL. A filter SQLite refuses in an index would fail the build at every retry and every write after, so each
+ * index not among `built` tries its filter first; a restart then writes nothing.
+ */
+const ruleIndexes = (storage: CloudStorage, buckets: Buckets) => (table: string, built: ReadonlySet<string>) => {
+  buckets.check(queryOf(storage), table);
+  const ruled = buckets.indexes(table);
+  for (const { rule, name, columns, where } of ruled)
+    if (where !== undefined && !built.has(name))
+      try {
+        tryIndex(storage, table, columns, where);
+      } catch (error) {
+        throw new Error(`Bucket rule "${rule}" filter on "${table}" fails in SQLite: ${String(error)}`, { cause: error });
+      }
+  return ruled;
+};
+
+/**
  * Shared space Durable Object: written only by the server (`mutate`), read-only for devices; entered only via {@link SynclineSharedEntry} for pulls and {@link SynclineBroadcast} for live notifications.
  * Integrators subclass it and pass the definition (tables and bucket rules, shared with the entry Worker); `mutate`, `schedule`, and `unschedule` are instance properties like on {@link SynclineSpace} and cannot be called over RPC.
  * Alarms are managed here: fanout delivery and integrator timers are registered in the schedule table; subclasses must not override `alarm`—register timers via `schedule` and handle them in `scheduled`.
@@ -113,20 +134,23 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
     const shards = Array.from({ length: shardCount(options) }, (_, index) => shardName(name, index));
     if (utf8Bytes(shardName(name, shards.length - 1)) > nameBytes)
       throw new Error(`Shared space name is too long: with its shard suffix (#${shards.length - 1}) it must fit in ${nameBytes} bytes`);
-    const { schema, rules, chunkRows, cloud, validation, onEvent: events = quiet, retired } = options;
-    const tables = Object.values(schema);
-    const shared = { buckets: rules, ...(chunkRows && { chunkRows }) };
+    const broadcast = typeof options.broadcast === 'function' ? options.broadcast(env) : undefined;
+    // Used only once a write fans out, which would fail every write instead
+    if (typeof broadcast?.getByName !== 'function')
+      throw new TypeError('broadcast must be a function returning a Durable Object namespace');
+    const { schema, rules, chunkRows, cloud = {}, validation, onEvent: events = quiet, retired } = options;
+    this.#events = isolated(events);
+    const tables = tablesOf(schema, 'schema');
+    const cloudDeclared = tablesOf(cloud, 'cloud');
     const storage = ctx.storage as unknown as CloudStorage;
     const buckets = new Buckets(tables, rules);
-    const indexes = defineTables(storage, cloudTables(schema, cloud), tables, (table) => buckets.indexes(table));
-    this.#space = new Space(storage, tables, { shared, events, ...(validation && { validation }), ...(retired && { retired }) });
-    this.#events = isolated(events);
     const query = queryOf(storage);
-    this.#upkeep = new Upkeep(query, indexes, Object.values(cloud ?? {}).map(tableName), this.timetable, this.#events, {
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, ruleIndexes(storage, buckets));
+    this.#space = new Space(storage, tables, { shared: { buckets: rules, chunkRows }, events, validation, retired });
+    this.#upkeep = new Upkeep(query, indexes, cloudDeclared.map(tableName), this.timetable, this.#events, {
       counting: this.#space.bucketRows,
       truncation: this.#space,
     });
-    const broadcast = options.broadcast(env);
     // Dispatches fanout rounds with notifyTimeout per shard; updates KV when all shards acknowledge.
     this.#fanout = new Fanout(
       {
@@ -216,6 +240,8 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env, shared: DurableObjectNamespace<SynclineSharedSpace>, onEvent?: Events) {
     super(ctx, env);
+    // Used only once a device connects, which would fail every connection instead
+    if (typeof shared?.getByName !== 'function') throw new TypeError('SynclineBroadcast needs the shared space namespace');
     // Resolved per query rather than at construction: Cloudflare documents the name for requests by name and for alarms, not for hibernated
     // WebSocket wakeups, so a wakeup without it must not fail construction
     const space = () => {
@@ -228,7 +254,7 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
   }
 
   override async fetch(request: Request) {
-    if (request.headers.get('Upgrade') !== 'websocket') return new Response(null, { status: 405 });
+    if (!isSocket(request)) return new Response(null, { status: 405 });
     const expiresAt = numberHeader(request, expiresHeader);
     const subscribed = subscribedOf(request);
     if (expiresAt === undefined || !subscribed) throw new Error('WebSocket connection was not forwarded through the entry Worker');

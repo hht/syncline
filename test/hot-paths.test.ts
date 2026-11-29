@@ -4,10 +4,14 @@ import { Device } from './support/test-device.ts';
 import { createWorkbook, pulled, tables, unchunked, workbook, write } from './support/test-schema.ts';
 import { cloudStorage, countStatements, deviceStorage } from './support/test-storage.ts';
 
-// Cloud hot-path statement counts: processing a pushed client mutation, and pulling an incremental chunk one version behind.
-// If any hot path executes extra statements, the numbers here change and surface during review.
+// Cloud hot-path costs: processing a pushed client mutation, and pulling an incremental chunk one version behind, in statements executed
+// and message bytes. If any hot path does extra work or sends more, the numbers here change and surface during review.
 
-test('single-row client mutation executes expected statement counts across push and incremental pull', async () => {
+/** UTF-8 bytes of a message as JSON, each random nonce at its widest (53 bits) so the count does not vary between runs. */
+const bytes = (message: unknown) =>
+  new TextEncoder().encode(JSON.stringify(message, (key, value) => (key === 'nonce' ? Number.MAX_SAFE_INTEGER : value))).length;
+
+test('single-row client mutation costs the expected statements and bytes across push and incremental pull', async () => {
   const cloud = cloudStorage(createWorkbook);
   const space = new Space(cloud, tables);
   const install = async () => {
@@ -20,9 +24,11 @@ test('single-row client mutation executes expected statement counts across push 
   const atCloud = countStatements(cloud);
 
   await write(phone, (tx) => tx.insert(workbook).values({ id: 'w1', note: 'stamp' }));
-  space.push(phone.private.pending());
+  const sent = phone.private.pending();
+  space.push(sent);
   const pushed = atCloud.take().length;
-  space.pull(laptop.private.pullRequest(), unchunked);
+  const chunk = space.pull(laptop.private.pullRequest(), unchunked);
 
   expect({ push: pushed, pull: atCloud.take().length }).toEqual({ push: 9, pull: 8 });
+  expect({ push: bytes(sent), pull: bytes(chunk) }).toEqual({ push: 148, pull: 199 });
 });

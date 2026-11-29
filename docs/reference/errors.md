@@ -27,7 +27,7 @@ Sync goes on. Log these errors.
 | What happens | What the device does |
 |---|---|
 | Offline, or the connection drops or stalls | Retries with backoff and uploads pending writes once back |
-| `token` throws, returns `undefined` or `null`, or takes more than 30 seconds | Sets `downloadError` and retries with backoff |
+| `token` throws, returns anything but text (such as `undefined` or `null`) or text holding a lone surrogate, or takes more than 30 seconds | Sets `downloadError` and retries with backoff |
 | The cloud rejects the token (HTTP 401) | Sets `downloadError` and retries with backoff |
 | The token expires | Gets a new token and reconnects |
 | The cloud closes the connection | Depends on the code; see [Connection errors](#connection-errors) |
@@ -54,7 +54,7 @@ The cloud closes a connection with codes such as these. Devices handle them on t
 
 `write()` rejects and nothing is saved. Causes:
 
-- `ValidationError`: a value breaks its column declaration (non-null, enum, length, JSON, a boolean other than 0 or 1, Infinity in a real column) or your `validation` schema, or the primary key is too long. `issues` lists the fields and reasons.
+- `ValidationError`: a value breaks its column declaration (non-null, enum, length, JSON, a boolean other than 0 or 1, an integer past ±(2^53 − 1), a timestamp outside the range of a `Date`, Infinity in a real column) or your `validation` schema, or the primary key is too long. `issues` lists the fields and reasons.
 - A value its column cannot hold, such as text that is not a number, or a fraction, in an integer column. SQLite refuses it, and Drizzle throws `DrizzleQueryError` with SQLite's error as its `cause`, not `ValidationError`.
 - A [value](limits.md#values) or [write](limits.md#size) past a limit, such as invalid text, NaN, or too many rows.
 - A row that references a missing row through a foreign key.
@@ -76,7 +76,7 @@ The database could not open. `downloadError` shows the same error, and `sync()` 
 - `PendingWritesError` or another tab, below.
 - An invalid `url`.
 
-On iOS and Android, a failed open closes the database, except after an invalid `url`: call `close()` before opening it again.
+A failed open closes the database, except after an invalid `url`: call `close()` before opening it again.
 
 A shared space differs: `openShared()` creates its tables in the background, so a declaration that does not match leaves its `waitForReady()` resolved. The failure shows in its `downloadError` while it retries.
 
@@ -90,9 +90,11 @@ Ask the previous user to sign in again and sync. To drop their writes instead, o
 
 The cloud reports a different account than the one this database first synced with. Sync stops so nothing uploads to the wrong account. Reopen the database with the current user's `userID`.
 
+If `userID` already is the current user's, the database first synced with another user's token, and reopening does not help: remove it with `delete()` and open it again. `delete()` also drops the writes it has not uploaded yet. Writes it already uploaded are in the other user's space: remove them there on your server.
+
 ### `updateNeeded` is true
 
-The cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses. Ship an app update.
+The cloud is newer than the app, or the app uses a table or column the cloud has retired. Sync pauses. Ship an app update. Reopening the database tries again, such as after the cloud was rolled back; so does `resync()`, which also downloads the synced tables again.
 
 ### `downloadError` says to wait for cloud deployment
 

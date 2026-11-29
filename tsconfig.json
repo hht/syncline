@@ -21,7 +21,16 @@
     "probes/cloudflare/push-batch.ts",
     "probes/cloudflare/kill.ts",
     "probes/cloudflare/cascade.ts",
-    "probes/cloudflare/shared-write.ts"
+    "probes/cloudflare/shared-write.ts",
+    "probes/cloudflare/d1-batch.ts",
+    "probes/cloudflare/rowid.ts"
   ],
-  "exclude": ["vitest.workerd.config.ts", "src/cloudflare", "test/cloudflare", "test/worker", "test/**/*.workerd.test.ts"]
+  "exclude": [
+    "vitest.workerd.config.ts",
+    "src/cloudflare",
+    "src/features/d1.ts",
+    "test/cloudflare",
+    "test/worker",
+    "test/**/*.workerd.test.ts"
+  ]
 }

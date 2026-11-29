@@ -4,8 +4,9 @@ import { writeKeyBytes } from '../protocol/limits.ts';
 import type { Change, Value } from '../protocol/messages.ts';
 import { among, quote, quoteAll, sizedBy, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
-import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
+import { keyBytesOf, keyColumns, keyOf, rowId } from './keys.ts';
 import { foreignKeysOf, tableName } from './table-definitions.ts';
+import { storageTypeOf } from './validation.ts';
 
 /**
  * Applies local and remote row changes to the SQLite database.
@@ -70,21 +71,19 @@ export function checkReported({ room }: Changed) {
 type Reference = { table: string; columns: string[]; parent: string; to: string[] };
 
 export class Rows {
-  readonly #tables: Map<string, { columns: Set<string>; key: string[] }>;
+  /** Per synced table, its columns with their storage types, and its key. */
+  readonly #tables: Map<string, { columns: Map<string, 'integer' | 'real' | 'text'>; key: string[] }>;
   // Outgoing foreign key references from table to parent tables.
   readonly #parents = new Map<string, Reference[]>();
   // Incoming foreign key references from child tables to table.
   readonly #children = new Map<string, Reference[]>();
 
-  /**
-   * Initializes row handler with table definitions and optional existing SQLite column resolver.
-   * Existing columns ensure columns retained in SQLite across app rollbacks are preserved.
-   */
-  constructor(tables: SQLiteTable[], existing: (table: string) => string[] = () => []) {
+  /** Initializes row handler with table definitions. */
+  constructor(tables: SQLiteTable[]) {
     this.#tables = new Map(
       tables.map((table) => {
         const { name } = getTableConfig(table);
-        const columns = new Set([...Object.values(getColumns(table)).map((column) => column.name), ...existing(name)]);
+        const columns = new Map(Object.values(getColumns(table)).map((column) => [column.name, storageTypeOf(name, column)]));
         return [name, { columns, key: keyColumns(table) }];
       }),
     );
@@ -114,9 +113,18 @@ export class Rows {
 
   /**
    * Writes changes inside the caller's transaction, reporting modified rows to changed.
-   * Applies upserts before deletes to prevent premature cascade deletion of moved child rows.
+   * Applies upserts before deletes to prevent premature cascade deletion of moved child rows, so it refuses changes naming a row more
+   * than once, which would end depending on that order; devices send one change per row.
    */
   write(query: Query, changes: Change[], changed: Changed) {
+    const rows = new Set<string>();
+    for (const change of changes) {
+      const key =
+        change.op === 'del' ? this.#keyOf(change.table, change.key) : keyOf(this.#table(change.table, change.row).key, change.row);
+      const id = rowId(change.table, key);
+      if (rows.has(id)) throw new Reject(`Changes name row ${change.table} ${JSON.stringify(key)} more than once`);
+      rows.add(id);
+    }
     const deleted = new Map<string, Record<string, Value>[]>();
     for (const change of changes) {
       if (change.op !== 'del') this.#upsert(query, change, changed);
@@ -150,18 +158,26 @@ export class Rows {
     if (stored) changed(change.table, keyOf(key, stored));
   }
 
-  // Synced table a row writes to, or why write rejects the row: table not synced, column not declared, or primary key column missing.
+  // Synced table a row writes to, or why write rejects the row: table not synced, column not declared, value of another type than its
+  // column, or primary key column missing.
   #known(table: string, row: Record<string, Value>) {
     const known = this.#tables.get(table);
     if (!known) return `Modified table is not a synced table: ${table}`;
     const unknown = Object.keys(row).find((column) => !known.columns.has(column));
     if (unknown !== undefined) return `Modified column is not declared on table ${table}: ${unknown}`;
+    // SQLite would convert a value of another type (a number stored as text such as '5.0', text holding a number as that number), so
+    // the row would not hold what was written; devices only send text for text columns and numbers for the others.
+    for (const [column, value] of Object.entries(row)) {
+      const storage = known.columns.get(column);
+      if (value !== null && typeof value !== (storage === 'text' ? 'string' : 'number'))
+        return `Column ${table}.${column} must be ${storage === 'text' ? 'text' : 'a number'}`;
+    }
     const missing = known.key.find((column) => row[column] === undefined || row[column] === null);
     if (missing !== undefined) return `Table ${table} is missing primary key column ${missing}`;
     return known;
   }
 
-  // Validates that table is synced, columns belong to table, and primary keys are present.
+  // Validates that table is synced, columns belong to table with values of their type, and primary keys are present.
   #table(table: string, row: Record<string, Value>) {
     const known = this.#known(table, row);
     if (typeof known === 'string') throw new Reject(known);

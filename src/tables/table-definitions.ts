@@ -3,7 +3,7 @@ import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm
 import { literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
 import { keyColumns } from './keys.ts';
-import { affinityOf, checkDeclared, storageTypeOf } from './validation.ts';
+import { affinityOf, checkDeclared, checkPrimaryKey, dateRangeOf, lengthOf, storageTypeOf } from './validation.ts';
 
 /**
  * SQLite table and index creation matching Drizzle schema definitions.
@@ -33,11 +33,21 @@ export function defaultOf(column: SQLiteColumn) {
   if (!column.hasDefault || column.default === undefined) return undefined;
   if (is(column.default, SQL))
     throw new Error(`Default value for column ${column.name} is a SQL expression, which is not supported; use a static literal value`);
-  const value = column.mapToDriverValue(column.default);
+  const value: unknown = column.mapToDriverValue(column.default);
   if (value === null) return 'NULL';
-  if (typeof value === 'number' || typeof value === 'bigint') return String(value);
+  if (typeof value === 'bigint') return String(value);
+  // NaN and the infinities would print as words, which SQLite reads as a string or cannot parse.
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`Default value for column ${column.name} must be a finite number: ${value}`);
+    return String(value);
+  }
   if (typeof value === 'boolean') return value ? '1' : '0';
-  return literal(String(value));
+  if (value instanceof Uint8Array) return `X'${Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('')}'`;
+  const text = String(value);
+  // A NUL ends the statement's text, and a lone surrogate cannot be stored and read back.
+  if (text.includes('\0') || !text.isWellFormed())
+    throw new Error(`Default value for column ${column.name} must be text without a NUL or a lone surrogate`);
+  return literal(text);
 }
 
 // Synced columns mapping table names to column names.
@@ -97,7 +107,7 @@ function cloudIndexesOf(
   table: SQLiteTable,
   declared: SQLiteTable | undefined,
   existing: Set<string>,
-  bucketIndexes: ((table: string) => Index[]) | undefined,
+  bucketIndexes: ((table: string, built: ReadonlySet<string>) => Index[]) | undefined,
 ) {
   const { name, foreignKeys } = getTableConfig(table);
   const key = keyColumns(table);
@@ -107,7 +117,7 @@ function cloudIndexesOf(
     const index = `${name}.${columns.join('.')}`;
     if (!columns.every((column, position) => key[position] === column)) parents.set(index, { name: index, columns });
   }
-  const ruled = bucketIndexes?.(name) ?? [];
+  const ruled = bucketIndexes?.(name, existing) ?? [];
   const wanted = new Set(ruled.map((index) => index.name));
   const stale = [...existing].filter((index) => index.startsWith(bucketIndexPrefix(name)) && !wanted.has(index));
   return [
@@ -136,7 +146,7 @@ function checkKey(table: SQLiteTable, info: Record<string, unknown>[]) {
   const declared = keyColumns(table);
   if (key.join() !== declared.join())
     throw new Error(
-      `Primary key changed on table ${getTableConfig(table).name} (database has ${key.join(', ')}, schema declares ${declared.join(', ')}); primary keys cannot be modified, define a new table instead`,
+      `Primary key changed on table ${getTableConfig(table).name} (database has ${key.join(', ')}, schema declares ${declared.join(', ')}); primary keys cannot be modified: when the columns are the same, list them in primaryKey() in the stored order, otherwise define a new table`,
     );
 }
 
@@ -155,21 +165,42 @@ function checkTypes(table: SQLiteTable, info: Record<string, unknown>[], synced:
   }
 }
 
-// Adds missing columns to an existing table; non-null additions require a static default.
+// Adds missing columns to an existing table; non-null additions require a static default. A column is non-null when the table or the
+// synced table it stores (`declared`) says so: a cloud table may leave NOT NULL out, which storage does not hold, but the stored rows
+// must still get a value for the schema's column.
 // @see https://sqlite.org/lang_altertable.html#altertabaddcol
-function addColumns(query: (sql: string) => unknown, table: SQLiteTable, existing: Set<string>, synced: Synced) {
+function addColumns(
+  query: (sql: string) => unknown,
+  table: SQLiteTable,
+  declared: SQLiteTable | undefined,
+  existing: Set<string>,
+  synced: Synced,
+) {
   const { name, columns } = getTableConfig(table);
+  const nonNull = new Set(
+    declared
+      ? getTableConfig(declared)
+          .columns.filter((column) => column.notNull)
+          .map((column) => column.name)
+      : [],
+  );
   for (const column of columns.filter(({ name: column }) => !existing.has(column))) {
-    if (column.notNull && (column.default === undefined || column.mapToDriverValue(column.default) === null))
+    if ((column.notNull || nonNull.has(column.name)) && (column.default === undefined || column.mapToDriverValue(column.default) === null))
       throw new Error(
-        `Column ${name}.${column.name} is NOT NULL without a static default value; existing tables cannot add non-null columns without defaults, make it nullable or provide a static default`,
+        `Column ${name}.${column.name} is NOT NULL without a static default value; existing tables cannot add non-null columns without defaults, make it nullable in the schema or provide a static default`,
       );
     query(`ALTER TABLE ${quote(name)} ADD COLUMN ${columnOf(name, column, synced)}`);
   }
 }
 
-// Defines a table in SQLite, creating it if missing or adding new columns if existing; returns true if created.
-function defineTable(query: (sql: string) => Record<string, unknown>[], table: SQLiteTable, synced: Synced) {
+// Defines a table in SQLite, creating it if missing or adding new columns if existing; returns true if created. `declared` is the synced
+// table it stores, if any.
+function defineTable(
+  query: (sql: string) => Record<string, unknown>[],
+  table: SQLiteTable,
+  declared: SQLiteTable | undefined,
+  synced: Synced,
+) {
   const info = tableColumns(query, getTableConfig(table).name);
   const existing = new Set(info.map((column) => String(column.name)));
   if (existing.size === 0) {
@@ -179,7 +210,7 @@ function defineTable(query: (sql: string) => Record<string, unknown>[], table: S
   checkCase(query, getTableConfig(table).name);
   checkKey(table, info);
   checkTypes(table, info, synced);
-  addColumns(query, table, existing, synced);
+  addColumns(query, table, declared, existing, synced);
   return false;
 }
 
@@ -204,6 +235,7 @@ export type TableDefinition = {
     notNull: boolean;
     default: string | undefined;
     boolean: boolean;
+    dateRange: number | undefined;
     values: string[] | undefined;
     length: number | undefined;
     json: boolean;
@@ -213,8 +245,16 @@ export type TableDefinition = {
   foreignKeys: ReturnType<typeof foreignKeysOf>;
 };
 
+/** Throws if a table name starts with the prefix of internal tables, in any case, as SQLite matches table names ignoring it. */
+function checkReserved(tables: SQLiteTable[]) {
+  for (const { name } of tables.map(getTableConfig))
+    if (/^_syncline_/i.test(name))
+      throw new Error(`Table name ${name}: names starting with _syncline_, in any case, are reserved for internal tables`);
+}
+
 /** Builds table definitions passed to the Rust device core for local SQLite initialization, checked as {@link checkDeclared} checks them. */
 export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boolean } = {}): TableDefinition[] {
+  checkReserved(tables);
   checkDeclared(tables, kind);
   return tables.map((table) => {
     const { name } = getTableConfig(table);
@@ -227,8 +267,9 @@ export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boo
         notNull: column.notNull,
         default: defaultOf(column),
         boolean: column.columnType === 'SQLiteBoolean',
+        dateRange: dateRangeOf(column),
         values: column.enumValues,
-        length: 'length' in column && typeof column.length === 'number' ? column.length : undefined,
+        length: lengthOf(name, column),
         json: column.columnType === 'SQLiteTextJson',
       })),
       key: keyColumns(table),
@@ -240,19 +281,18 @@ export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boo
 
 /**
  * Initializes cloud tables and returns deferred index creation statements for background upkeep.
- * Creates WITHOUT ROWID tables, adds missing columns, and creates foreign key and bucket indexes.
+ * Creates WITHOUT ROWID tables, adds missing columns, and creates foreign key and bucket indexes; `bucketIndexes` gets each table once it
+ * exists, with the names of the indexes already built.
  */
 export function defineTables(
   storage: Storage,
   tables: SQLiteTable[],
   syncedTables: SQLiteTable[] = tables,
-  bucketIndexes?: (table: string) => Index[],
+  bucketIndexes?: (table: string, built: ReadonlySet<string>) => Index[],
 ) {
+  checkReserved(tables);
   checkDeclared(syncedTables);
-  // Cloud tables are WITHOUT ROWID and require an explicit primary key.
-  const keyless = tables.find((table) => keyColumns(table).length === 0);
-  if (keyless)
-    throw new Error(`Table ${getTableConfig(keyless).name} has no primary key; cloud tables are WITHOUT ROWID and require a primary key`);
+  for (const table of tables) checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
   const synced: Synced = new Map(
     syncedTables.map((table) => [getTableConfig(table).name, new Set(getTableConfig(table).columns.map(({ name }) => name))]),
   );
@@ -262,8 +302,9 @@ export function defineTables(
   const deferred: string[] = [];
   storage.transactionSync(() => {
     for (const table of tables) {
-      const created = defineTable(query, table, synced);
-      const missing = cloudIndexesOf(table, schema.get(getTableConfig(table).name), indexes, bucketIndexes);
+      const declared = schema.get(getTableConfig(table).name);
+      const created = defineTable(query, table, declared, synced);
+      const missing = cloudIndexesOf(table, declared, indexes, bucketIndexes);
       if (created) for (const sql of missing) query(sql);
       else deferred.push(...missing);
     }

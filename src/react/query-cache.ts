@@ -43,24 +43,55 @@ const isAffected = (tables: ReadonlySet<string> | undefined, changed: ReadonlySe
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.
  *
- * Cancels pending queries without data before invalidating to prevent TanStack from merging invalidation into an outdated running fetch.
+ * Cancels the running fetches of affected queries before invalidating, as each may have read rows from before the change: TanStack
+ * would merge the refetch of a query without data into its running fetch, and does not refetch a query no one observes, whose running
+ * fetch would then land and clear the invalidation.
  * @see https://github.com/TanStack/query/blob/v5.104.0/packages/query-core/src/query.ts
+ * @see https://github.com/TanStack/query/blob/v5.104.0/packages/query-core/src/queryClient.ts
  */
 export function invalidateOnChange(client: QueryClient, sync: Syncline) {
   return sync.onChange((changed) => {
-    const affected = ({ queryKey: [, , sql] }: Query) => isAffected(known(sync).get(String(sql)), changed);
     const queryKey = [scope, idOf(sync)];
-    void client
-      .cancelQueries({ queryKey, predicate: (query) => affected(query) && query.state.data === undefined })
-      .then(() => client.invalidateQueries({ queryKey, predicate: affected }));
+    // Chosen once: a query's tables may be found between the two calls, which would leave it cancelled and never run again.
+    const affected = new Set(
+      client
+        .getQueryCache()
+        .findAll({ queryKey, predicate: ({ queryKey: [, , sql] }) => isAffected(known(sync).get(String(sql)), changed) }),
+    );
+    const predicate = (query: Query) => affected.has(query);
+    void client.cancelQueries({ predicate }).then(() => client.invalidateQueries({ predicate }));
   });
+}
+
+/** A parameter as the cache key holds it: TanStack hashes keys as JSON, which writes both infinities as null. */
+const keyed = (value: unknown) => (typeof value === 'number' && !Number.isFinite(value) ? { real: String(value) } : value);
+
+/**
+ * The names a select query's result rows hold, nested as its selection nests them, or null for other queries: two selects with the same
+ * SQL may name the same columns differently. `getSelectedFields` is internal to Drizzle (its set operators compare selections with it),
+ * so check it whenever the pinned Drizzle version changes.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/query-builders/select.ts
+ */
+function selectionOf(query: object): unknown {
+  const { getSelectedFields } = query as { getSelectedFields?: () => Record<string, unknown> };
+  if (typeof getSelectedFields !== 'function') return null;
+  // Columns and SQL expressions are class instances; a plain object nests a part of the selection, such as a joined table's columns.
+  // The selection is a proxy that throws when SQL without an alias is read, such as count(); reading each field's descriptor bypasses its
+  // only trap, get.
+  // @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/selection-proxy.ts
+  const names = (fields: Record<string, unknown>): unknown[] =>
+    Object.keys(fields).map((name) => {
+      const field: unknown = Object.getOwnPropertyDescriptor(fields, name)?.value;
+      return field !== null && Object.getPrototypeOf(field) === Object.prototype ? [name, names(field as Record<string, unknown>)] : name;
+    });
+  return names(getSelectedFields.call(query));
 }
 
 /** Builds TanStack query options (cache key, fetcher, networkMode) for a local database query. */
 export function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & { toSQL(): { sql: string; params: unknown[] } }) {
   const { sql, params } = query.toSQL();
   return {
-    queryKey: [scope, idOf(sync), sql, params],
+    queryKey: [scope, idOf(sync), sql, params.map(keyed), selectionOf(query)],
     queryFn: async () => {
       if (!known(sync).has(sql)) known(sync).set(sql, new Set(await sync.tablesOf(sql)));
       return await query;

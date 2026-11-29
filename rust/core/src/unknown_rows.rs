@@ -115,12 +115,12 @@ impl UnknownRows {
     }
 }
 
-/// Dropped table: discards its retained rows across all spaces.
+/// Dropped table: discards its retained rows across all spaces, matching the name ignoring case, as SQLite matches table names.
 ///
 /// # Errors
 /// Returns an error if writing to the database fails.
 pub fn clear_table(db: &Connection, table: &str) -> rusqlite::Result<()> {
-    db.execute("DELETE FROM _syncline_unknown WHERE name = ?", [table])?;
+    db.execute("DELETE FROM _syncline_unknown WHERE name = ? COLLATE NOCASE", [table])?;
     Ok(())
 }
 

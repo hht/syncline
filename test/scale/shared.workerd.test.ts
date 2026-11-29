@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers';
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { type BucketRules, Buckets } from '../../src/cloud/buckets.ts';
 import { Space } from '../../src/cloud/space.ts';
-import type { Cursor } from '../../src/sqlite/storage.ts';
+import type { CloudStorage, Cursor } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { expectBounded, fillRows, measured, scale } from '../worker/test-reads.ts';
 
@@ -61,6 +61,72 @@ test('first chunk of a full pull subscribed to 150 buckets over 20 tables: the l
     expectBounded(reads.total, `${scale} rows in one bucket, 3,000 lookups for the total`);
   }));
 
+const member = sqliteTable('member', { org_id: text().notNull(), team_id: text().notNull(), id: text().notNull() }, (table) => [
+  primaryKey({ columns: [table.org_id, table.team_id, table.id] }),
+]);
+
+/** A shared space bucketing the member table by `buckets`, with the table and its indexes created. */
+function memberSpace(storage: CloudStorage, buckets: BucketRules) {
+  storage.sql.exec(
+    'CREATE TABLE member (org_id TEXT NOT NULL, team_id TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org_id, team_id, id)) STRICT, WITHOUT ROWID',
+  );
+  const rules = new Buckets([member], buckets);
+  for (const sql of defineTables(storage, [member], [member], (table) => rules.indexes(table))) storage.sql.exec(sql);
+  return new Space(storage, [member], { shared: { buckets } });
+}
+
+/** Bucket rules whose column leads the member table's primary key. */
+const byOrg = { org: { member: { by: ['org_id'] } } } satisfies BucketRules;
+
+/** Bucket rules whose column follows one that every row of a bucket holds at one value: each team belongs to one org. */
+const byTeam = { team: { member: { by: ['team_id'] } } } satisfies BucketRules;
+
+/** Bucket rules whose columns are the leading primary key columns in another order, which the primary key serves as well. */
+const byTeamInOrg = { pair: { member: { by: ['team_id', 'org_id'] } } } satisfies BucketRules;
+
+/** Rows each statement matching `statement` writes during `write`: the index rows it rewrites are billed with it. */
+function rowsWritten(storage: CloudStorage, statement: RegExp, write: () => void) {
+  const exec = storage.sql.exec;
+  const writes: Cursor[] = [];
+  storage.sql.exec = (sql, ...bindings) => {
+    const cursor = exec(sql, ...bindings);
+    if (statement.test(sql)) writes.push(cursor);
+    return cursor;
+  };
+  write();
+  return writes.map((cursor) => cursor.rowsWritten);
+}
+
+test.for([
+  { place: 'leading', buckets: byOrg, bucket: '["org","o1"]' },
+  { place: 'after a column the bucket holds at one value in', buckets: byTeam, bucket: '["team","t1"]' },
+  { place: 'and the one before it, in the other order,', buckets: byTeamInOrg, bucket: '["pair","t1","o1"]' },
+])('bucket column $place a composite primary key: chunk rowsRead stays bounded deep into the bucket', ({ buckets, bucket }) =>
+  measured(env.SPACE.getByName(crypto.randomUUID()), ({ raw, storage, reads }) => {
+    const space = memberSpace(storage, buckets);
+    fillRows(raw, 'member', scale, "'o1', 't1', printf('m%06d', i)");
+    const subscribed = { subscription: [bucket], sub: 'o1' };
+    // Later chunks start deeper into the bucket: each must read about one chunk of rows, not every row before it.
+    for (let cursor: string | undefined, step = 0; step < 3; step += 1) {
+      reads.reset();
+      const chunk = space.pullShared({ cookie: null, ...(cursor === undefined ? {} : { cursor }) }, subscribed);
+      expectBounded(reads.total, `bucket has ${scale} rows, request ${step + 1}`);
+      if (!('next' in chunk) || 'cookie' in chunk) throw new Error('expected a chunk with more to follow');
+      cursor = chunk.next;
+    }
+  }),
+);
+
+test.for([byOrg, byTeamInOrg])(
+  'an insert into a table whose bucket columns lead its primary key, in any order, writes one row (no bucket index)',
+  (buckets) =>
+    measured(env.SPACE.getByName(crypto.randomUUID()), ({ storage }) => {
+      const space = memberSpace(storage, buckets);
+      const insert = () => space.mutate((tx) => tx.insert(member, { org_id: 'o1', team_id: 't1', id: 'm1' }), 0);
+      expect(rowsWritten(storage, /^insert into "member"/, insert)).toEqual([1]);
+    }),
+);
+
 /** count rules where rule i matches rows where status equals rule name. */
 const rules = (count: number) =>
   Object.fromEntries(Array.from({ length: count }, (_, i) => [`v${i}`, { project: { where: `status = 'v${i}'` } }]));
@@ -111,15 +177,7 @@ test.for(['update', 'upsert'] as const)(
       for (const sql of defineTables(storage, [task], [task], (table) => rules.indexes(table))) storage.sql.exec(sql);
       const space = new Space(storage, [task], { shared: { buckets } });
       space.mutate((tx) => tx.insert(task, { id: 'a', team: 'red', title: 'old' }), 0);
-      // Only the statement writing the task row: the index rows it rewrites are billed with it.
-      const exec = storage.sql.exec;
-      const writes: Cursor[] = [];
-      storage.sql.exec = (sql, ...bindings) => {
-        const cursor = exec(sql, ...bindings);
-        if (/^(update|insert into) "task"/.test(sql)) writes.push(cursor);
-        return cursor;
-      };
-      space.mutate((tx) => tx[write](task, { id: 'a', title: 'new' }), 0);
-      expect(writes.map((cursor) => cursor.rowsWritten)).toEqual([1]);
+      const change = () => space.mutate((tx) => tx[write](task, { id: 'a', title: 'new' }), 0);
+      expect(rowsWritten(storage, /^(update|insert into) "task"/, change)).toEqual([1]);
     }),
 );

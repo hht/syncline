@@ -153,8 +153,9 @@ export class Device {
     return decodeRows((await this.#calls.call({ type: 'query', sql, params: params.map(encode) })) as unknown[][]);
   }
 
-  tablesOf(sql: string): string[] {
-    return this.#calls.now({ type: 'tablesOf', sql }) as string[];
+  /** Tables a query reads: queued like a query, so it waits behind an open local write. */
+  async tablesOf(sql: string): Promise<string[]> {
+    return (await this.#calls.call({ type: 'tablesOf', sql })) as string[];
   }
 
   /** Local write: execute returns in the same control step and decodes synchronously. */

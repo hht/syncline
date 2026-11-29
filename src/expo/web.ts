@@ -62,6 +62,8 @@ export function openSyncline<S extends Schema>(options: OpenOptions<S>) {
   instances.set(instance, client);
   /** Closes database and unsubscribes this instance from worker messages. */
   const close = () => client.close({ type: 'close', name, remove: false }, () => instances.delete(instance));
+  // A database that could not open (e.g. PendingWritesError) is closed, so its instance stops receiving and leaves instances, as on native.
+  client.opening.catch(() => close().catch(() => undefined));
   /** Deletes database: awaits close, then issues a dedicated removal instance to delete database file. */
   const remove = async () => {
     await close();

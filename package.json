@@ -1,6 +1,6 @@
 {
   "name": "syncline",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Offline-first SQLite sync for Expo apps, backed by Cloudflare",
   "license": "Apache-2.0",
   "repository": {
@@ -29,6 +29,7 @@
   "scripts": {
     "postinstall": "wrangler types --config test/worker/wrangler.jsonc test/worker/worker-configuration.d.ts && wrangler types --config examples/cloudflare/wrangler.jsonc examples/cloudflare/worker-configuration.d.ts",
     "check": "node tools/check/check.ts",
+    "e2e": "node tools/e2e/web.ts",
     "q": "node tools/check/quiet.ts",
     "model": "node tools/dev/model.ts check",
     "model:setup": "node tools/dev/model.ts setup",
@@ -55,6 +56,7 @@
     "./metro": "./metro.cjs",
     "./react": "./src/react/index.ts",
     "./cloudflare": "./src/cloudflare/index.ts",
+    "./cloudflare/jwt": "./src/features/jwt.ts",
     "./expo/background": "./src/expo/background.ts"
   },
   "devDependencies": {
@@ -73,6 +75,7 @@
     "expo-task-manager": "~58.0.12",
     "fast-check": "4.10.2",
     "happy-dom": "21.0.4",
+    "jose": "6.2.18",
     "jscpd": "5.3.2",
     "knip": "6.38.0",
     "lefthook": "2.1.14",
@@ -89,6 +92,7 @@
     "expo": "~58.0.14",
     "expo-background-task": "~58.0.11",
     "expo-task-manager": "~58.0.12",
+    "jose": "^6.2.0",
     "react": "^19.3.0"
   },
   "peerDependenciesMeta": {
@@ -102,6 +106,9 @@
       "optional": true
     },
     "expo-task-manager": {
+      "optional": true
+    },
+    "jose": {
       "optional": true
     }
   }

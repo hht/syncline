@@ -4,9 +4,9 @@ import type { PullRequest } from '../protocol/pull-url.ts';
 import { quote } from '../sqlite/sql.ts';
 import type { Query } from '../sqlite/storage.ts';
 import { rowId } from '../tables/keys.ts';
-import { bucketsAs, type TableReads } from './batches.ts';
+import type { TableReads } from './batches.ts';
 import type { BucketRows, Tally } from './bucket-rows.ts';
-import { type BucketRules, type Buckets, boundBuckets, type Subscription } from './buckets.ts';
+import { type BucketRules, type Buckets, boundBuckets, bucketsAs, type Subscription } from './buckets.ts';
 import { type Commits, changedRows, type Keys } from './commits.ts';
 import { readRows } from './limits.ts';
 import { landedAt, type Position } from './position.ts';
@@ -33,7 +33,7 @@ import type { Begun, Reader } from './reader.ts';
  */
 
 /** Shared space configuration: bucket rules; chunk boundary frequency in changed rows (`chunkRows`), aligning full-pull watermarks. */
-export type Shared = { buckets: BucketRules; chunkRows?: number };
+export type Shared = { buckets: BucketRules; chunkRows?: number | undefined };
 
 /** Default changed-row interval for shared space chunk boundaries: under continuous writes, full-pull watermarks step approximately every this many rows, sharing cached chunks across newly onboarding devices. */
 export const defaultRows = 1000;
@@ -88,7 +88,8 @@ function beginShared(commits: Commits, reader: Reader, { cookie, cursor, landed 
   if (cursor !== undefined && !resumed) return undefined;
   // Newly added buckets: present in current subscription but absent in landed subscription (evaluated on round 1 of resumption; requests include landed subscription).
   const before = decodeLanded(landed);
-  const added = new Set(before ? subscription.filter((bucket) => !before.includes(bucket)) : []);
+  const landedSet = new Set(before);
+  const added = new Set(before ? subscription.filter((bucket) => !landedSet.has(bucket)) : []);
   if (resumed?.sub === sub) return { position: resumed, fresh: false, carried: resumed.carried, added };
   const watermark = commits.watermark();
   const now = new Set(subscription);
@@ -159,7 +160,7 @@ export function pullShared(
  */
 export type Round = { base: Cookie; cookie: Cookie; incarnation: number; rows?: RoundRow[] };
 
-/** A row modified within a round: `row` is current value (omitted if removed), `now` is current buckets, and `touched` lists all buckets occupied before or after change (canonical format). */
+/** A row modified within a round: `row` is current value (omitted if removed), `now` is current buckets, and `touched` lists all buckets occupied before or after change. */
 type RoundRow = { table: string; key: Record<string, unknown>; row?: Record<string, unknown>; now: string[]; touched: string[] };
 
 /** Touch summary for a row in a round: table, primary key, and touched buckets during this period. */
@@ -177,7 +178,9 @@ function touchedSince(commits: Commits, base: Cookie) {
   for (let at = base.version; at < head; ) {
     const batch = commits.after(at);
     read += batch.read;
-    if (read > readRows || batch.commits.length === 0) return undefined;
+    if (read > readRows) return undefined;
+    // The head lies above at and is never truncated, and a commit batch holds at least one commit.
+    if (batch.commits.length === 0) throw new Error(`Commit log holds nothing after version ${at} below head ${head}`);
     for (const { cookie, keys } of batch.commits) {
       if (!merge(touched, keys)) return undefined;
       at = cookie.version;
@@ -188,13 +191,14 @@ function touchedSince(commits: Commits, base: Cookie) {
 
 /** Merges commit keys into touch map (accumulating touched buckets per row); returns false if commit is unkeyed or table left sync. */
 function merge(touched: Map<string, RoundTouch>, keys: Keys) {
-  if (keys.length === 0 || keys.some(([, key]) => key === null)) return false;
-  // Rows of shared space commits always carry names (withBuckets), so the default never applies.
-  for (const [table, key, names = []] of keys) {
-    const row = key as Record<string, unknown>;
-    const known = touched.get(rowId(table, row)) ?? { table, key: row, buckets: new Set<string>() };
+  if (keys.length === 0) return false;
+  for (const [table, key, names] of keys) {
+    if (key === null) return false;
+    // Rows of shared space commits always carry their buckets (withBuckets).
+    if (!names) throw new Error(`Shared space commit records row ${rowId(table, key)} without its buckets`);
+    const known = touched.get(rowId(table, key)) ?? { table, key, buckets: new Set<string>() };
     for (const bucket of names) known.buckets.add(bucket);
-    touched.set(rowId(table, row), known);
+    touched.set(rowId(table, key), known);
   }
   return true;
 }
@@ -224,7 +228,7 @@ export function sharedRound(commits: Commits, tables: TableReads, buckets: Bucke
       key,
       ...(current.op === 'put' && { row: current.row }),
       now: now(table, key),
-      touched: [...names].sort(),
+      touched: [...names],
     };
     chars += JSON.stringify(row).length;
     if (chars > limit) return undefined;
@@ -237,12 +241,13 @@ export function sharedRound(commits: Commits, tables: TableReads, buckets: Bucke
 export function withBuckets(buckets: Buckets, query: Query, keys: Keys, tally: Tally): Keys {
   const now = buckets.now(query, changedRows(keys));
   return keys.map((entry) => {
-    // Never defaulted nor returned: shared spaces take only server writes, which record rows with their buckets before the write.
-    const [table, key, before = []] = entry;
+    const [table, key, before] = entry;
     if (!key) return entry;
+    // Shared spaces take only server writes, which record rows with their buckets before the write.
+    if (!before) throw new Error(`Shared space write records row ${rowId(table, key)} without its buckets before it`);
     const after = now(table, key);
     boundBuckets(table, after);
     tally.add(table, key, before, after);
-    return [table, key, [...new Set([...before, ...after])].sort()];
+    return [table, key, [...new Set([...before, ...after])]];
   });
 }

@@ -2,11 +2,24 @@ import type { BindableValue, Database, PreparedStatement, Sqlite3Static, SqlValu
 import type { Storage } from '../../src/sqlite/storage.ts';
 import { cursor, savepoint, statementCache } from './test-driver.ts';
 
+/** A value as Durable Object SQL binds it, numbers left to bindDouble; a bigint and a Symbol throw as there. */
+function asBound(value: unknown): BindableValue {
+  if (value === undefined || value === null || typeof value === 'number') return null;
+  if (typeof value === 'string') return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (typeof value === 'bigint') throw new TypeError('Cannot convert a BigInt value to a number');
+  // A template literal throws for a Symbol, which String() would turn into text.
+  return `${value as string}`;
+}
+
 /**
  * Executes a prepared statement, resetting statement and clearing bindings on completion.
- * Binds every number as a double, as Durable Object SQL does; oo1 would bind integral numbers as int64, corrupting those beyond it.
+ * Binds values as Durable Object SQL does: every number as a double, where oo1 would bind integral
+ * numbers as int64, corrupting those beyond it; bytes as a blob; undefined as null; and any other value as its text.
  * Column names are retrieved post-execution to reflect dynamic re-compilation after schema alterations (e.g. added columns).
  * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/sql.h#L29 (a bound value is bytes, text, or a double)
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1714 (bindings must match the parameters)
  * @see https://sqlite.org/c3ref/prepare.html (sqlite3_prepare_v2 re-compilation)
  */
 function run(
@@ -18,8 +31,9 @@ function run(
 ) {
   const before = changes();
   try {
+    if (bindings.length !== statement.parameterCount) throw new Error('Wrong number of parameter bindings for SQL query.');
     if (bindings.length > 0) {
-      statement.bind(bindings.map((value) => (typeof value === 'number' ? null : value)) as BindableValue[]);
+      statement.bind(bindings.map(asBound));
       for (const [index, value] of bindings.entries()) if (typeof value === 'number') bindDouble(statement, index + 1, value);
     }
     const rows: SqlValue[][] = [];

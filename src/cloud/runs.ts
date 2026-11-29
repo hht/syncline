@@ -6,8 +6,8 @@ import { rowId } from '../tables/keys.ts';
  * Finds runs: consecutive pushed writes of one client with contiguous IDs that commit as one write, leaving the same rows as executing
  * them one by one. Each row merges its columns in order, later values winning, and becomes a put if any write put it. A put that leaves
  * out a column patched before the row's first put would end differently depending on whether the row exists (patches skip missing
- * rows), so such a write cannot join. Rows are told apart by their JSON keys: keys that differ but name one SQLite row (1 and "1" in an
- * INTEGER column), which only a client not sending stored keys writes, may end with an earlier write's value there.
+ * rows), so such a write cannot join. Rows are told apart by their JSON keys, each naming one SQLite row, as a key value of another type
+ * than its column (text "1" for an INTEGER 1) is refused.
  * What it must not know: storage, lmids, holds, or which changes the cloud accepts.
  * @see Process in model/Private.tla
  */
@@ -20,15 +20,17 @@ export type Joinable = { keyed: Keyed[]; dropped: string[] | undefined };
 
 type Row = { op: 'put' | 'patch'; table: string; row: Record<string, Value>; patched: Set<string> };
 
-/** Joins a write's changes into rows; returns false, leaving rows unchanged, if the write cannot join or would exceed room rows. */
+/**
+ * Joins a write's changes into rows; returns false, leaving rows unchanged, if the write cannot join or would exceed room rows. A
+ * write names each row once (one naming a row twice cannot join), so its changes merge only into rows of earlier writes.
+ */
 function join(rows: Map<string, Row>, changes: Keyed[], room: number) {
   const next = new Map<string, Row>();
   for (const { change, key } of changes) {
     const id = rowId(change.table, key);
-    const known = next.get(id) ?? rows.get(id);
+    const known = rows.get(id);
     const columns = Object.keys(change.row);
     if (change.op === 'put' && known?.op === 'patch' && [...known.patched].some((column) => !columns.includes(column))) return false;
-    next.delete(id);
     next.set(id, {
       op: change.op === 'put' || known?.op === 'put' ? 'put' : 'patch',
       table: change.table,

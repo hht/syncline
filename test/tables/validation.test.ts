@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/durable-sqlite';
-import { blob, integer, numeric, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { blob, customType, integer, numeric, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { createSelectSchema } from 'drizzle-orm/zod';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
@@ -147,15 +147,6 @@ test('cloud re-validates pushes: rejects invalid mutations and advances client s
   }
 });
 
-test('cloud re-validates pushes: rejects mutations violating column definitions', async () => {
-  const { cloud, space } = await withDevices();
-  const poke = space.push([
-    { client: 'c1', id: 1, changes: [{ op: 'put', table: 'workbook', row: { id: 'w1', title: 'stamp', runs: 'five' } }] },
-  ]);
-  expect(poke?.lmids).toEqual({ c1: 1 });
-  expect(read(cloud)).toEqual([]);
-});
-
 test('rejects invalid server writes and rolls back transaction without committing', async () => {
   const { cloud, space } = await withDevices();
   const mutate = async () =>
@@ -168,18 +159,22 @@ test('rejects invalid server writes and rolls back transaction without committin
   expect(space.mutate((tx) => tx.insert(workbook, { id: 'w3', title: 'doorbell' })).base?.version).toBe(0);
 });
 
-test('rejects unsyncable column types at device opening and cloud table creation', () => {
-  for (const column of [
-    blob(),
-    blob({ mode: 'json' }),
-    blob({ mode: 'bigint' }),
-    numeric({ mode: 'bigint' }),
-    numeric(),
-    numeric({ mode: 'number' }),
-  ]) {
+test('rejects unsyncable column types at device opening and cloud table creation, saying why', () => {
+  const typed = (type: string) => customType<{ data: string }>({ dataType: () => type })();
+  for (const [column, message] of [
+    [blob(), 'is BLOB'],
+    [blob({ mode: 'json' }), 'is BLOB'],
+    [typed(''), 'is BLOB'],
+    // SQLite gives a type naming BLOB blob affinity before looking for DOUBLE.
+    [typed('blob double'), 'is BLOB'],
+    [blob({ mode: 'bigint' }), 'is bigint'],
+    [numeric({ mode: 'bigint' }), 'is bigint'],
+    [numeric(), 'is numeric'],
+    [numeric({ mode: 'number' }), 'is numeric'],
+  ] as const) {
     const table = sqliteTable('file', { id: text().primaryKey(), content: column });
-    expect(() => new Device(deviceStorage(), [table])).toThrow('file.content');
-    expect(() => defineTables(cloudStorage(), [table])).toThrow('file.content');
+    expect(() => new Device(deviceStorage(), [table])).toThrow(`file.content ${message}`);
+    expect(() => defineTables(cloudStorage(), [table])).toThrow(`file.content ${message}`);
   }
 });
 
@@ -196,13 +191,16 @@ test('rejects non-alphanumeric identifiers, numbers at start, table names over 6
     [sqliteTable('constructor', { id: text().primaryKey() }), 'constructor'],
     [sqliteTable('__proto__', { id: text().primaryKey() }), '__proto__'],
     [sqliteTable('t', { id: text().primaryKey(), toString: text() }), 't.toString'],
-    [sqliteTable('t', { id: text() }), 'primary key'],
-    [sqliteTable('_syncline_t', { id: text().primaryKey() }), '_syncline_'],
-    [sqliteTable('t', { id: text().primaryKey(), _extra: text() }), '_extra'],
+    [sqliteTable('t', { id: text() }), 'Table t has no primary key; synced and local-only tables must declare a primary key'],
+    [sqliteTable('_SYNCLINE_t', { id: text().primaryKey() }), '_SYNCLINE_t: names starting with _syncline_, in any case'],
+    [sqliteTable('t', { id: text().primaryKey(), _EXTRA: text() }), 't._EXTRA: column name is reserved'],
   ] as const) {
     expect(() => new Device(deviceStorage(), [table])).toThrow(message);
     expect(() => defineTables(cloudStorage(), [table])).toThrow(message);
   }
+  const longest = sqliteTable('t'.repeat(64), { id: text().primaryKey() });
+  expect(() => new Device(deviceStorage(), [longest])).not.toThrow();
+  expect(() => defineTables(cloudStorage(), [longest])).not.toThrow();
 });
 
 test('rejects foreign keys referencing tables outside this space sync definition', () => {

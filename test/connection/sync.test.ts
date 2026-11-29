@@ -68,12 +68,44 @@ test.for([
   },
 );
 
-test('resync({ discardPending: true }) reverts the discarded writes but keeps synced rows visible until the full snapshot lands', async () => {
-  const { network, device, connection, run, notes } = setup();
+test('resync({ discardPending: true }) also drops a write still open when it is called, once that write commits', async () => {
+  const { device, connection, run, notes, cloud } = setup();
   connection.start();
   await run();
-  network.breakOne();
-  await write(device, (tx) => tx.insert(note).values({ id: 'n9' }));
+  const { promise: gate, resolve } = Promise.withResolvers<void>();
+  const open = write(device, (tx) => gate.then(() => tx.insert(note).values({ id: 'n9' })));
+  const resynced = connection.resync({ discardPending: true });
+  resolve();
+  await open;
+  await run();
+  await resynced;
+  expect(notes()).toEqual(ids.map((id) => ({ id })));
+  expect(cloud.sql.exec('SELECT id FROM note WHERE id = ?', 'n9').toArray()).toEqual([]);
+  connection.stop();
+});
+
+/** A connected device whose connection then breaks, holding the write of n9 pending. */
+async function pendingN9() {
+  const connected = setup();
+  connected.connection.start();
+  await connected.run();
+  connected.network.breakOne();
+  await write(connected.device, (tx) => tx.insert(note).values({ id: 'n9' }));
+  return connected;
+}
+
+test('an already aborted signal rejects resync({ discardPending: true }) without starting it: the pending write uploads', async () => {
+  const { connection, run, notes, cloud } = await pendingN9();
+  const signal = AbortSignal.abort(new Error('left the screen'));
+  await expect(connection.resync({ discardPending: true, signal })).rejects.toThrow('left the screen');
+  await run();
+  expect(notes()).toContainEqual({ id: 'n9' });
+  expect(cloud.sql.exec('SELECT id FROM note WHERE id = ?', 'n9').toArray()).toEqual([{ id: 'n9' }]);
+  connection.stop();
+});
+
+test('resync({ discardPending: true }) reverts the discarded writes but keeps synced rows visible until the full snapshot lands', async () => {
+  const { connection, run, notes } = await pendingN9();
   const resynced = connection.resync({ discardPending: true });
   await flush();
   expect(notes()).toEqual(ids.map((id) => ({ id })));
@@ -153,7 +185,7 @@ test('sync({ signal }): aborts with reason when caller cancels; background sync 
   connection.stop();
 });
 
-test('during resync(): waiting sync() calls await completion without premature failure; rejects on resync error and reconnects', async () => {
+test('during resync(): waiting sync() calls await completion without premature failure; rejects on resync error, and reconnect() then connects without waiting out the backoff', async () => {
   const { storage, connection, run, notes } = setup();
   connection.start();
   await run();
@@ -166,9 +198,39 @@ test('during resync(): waiting sync() calls await completion without premature f
 
   // Initial statement marking refetch in cookie fails.
   failOnce(storage, 'UPDATE _syncline_cookie SET refetch = 1');
-  await expect(Promise.all([connection.resync(), run()])).rejects.toThrow(injectedError);
-  await retried(connection, run);
+  await expect(Promise.all([connection.resync(), run(false)])).rejects.toThrow(injectedError);
+  expect(connection.status()).toMatchObject({ connected: false });
+  connection.reconnect();
+  await run(false);
   expect(connection.status()).toMatchObject({ connected: true });
+  connection.stop();
+});
+
+test('after one of two resyncs has run, reconnect() still waits for the other', async () => {
+  const { network, device, connection, run, notes } = setup();
+  connection.start();
+  await run();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  // Resyncs run behind open writes: the second write opens between them, holding back the second resync.
+  const held = write(device, () => first.promise);
+  const earlier = connection.resync();
+  const between = write(device, () => second.promise);
+  const later = connection.resync();
+  first.resolve();
+  await held;
+  await flush();
+  // Only the closing of the connection both resyncs dropped is under way: reconnect() opens none.
+  const closing = network.ready();
+  connection.reconnect();
+  await flush();
+  expect(network.ready()).toEqual(closing);
+  second.resolve();
+  await between;
+  await run();
+  await Promise.all([earlier, later]);
+  expect(notes()).toEqual(ids.map((id) => ({ id })));
+  expectConnected(connection, { pending: 0 });
   connection.stop();
 });
 

@@ -1,0 +1,8 @@
+{
+  "expo": {
+    "name": "syncline-e2e",
+    "slug": "syncline-e2e",
+    "platforms": ["web"],
+    "updates": { "enabled": false }
+  }
+}

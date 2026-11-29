@@ -1,10 +1,8 @@
-//! WebSocket tests against a local server (tungstenite handshake and frames, plain or over TLS): verifies send/receive, close codes,
-//! post-close delivery, and certificate verification.
+//! WebSocket tests against a local server (tungstenite handshake and frames): verifies send/receive, close codes,
+//! and post-close delivery; TLS tests live in [`tls`].
 
 use super::{Network, Socket};
 use crate::host::Event;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use rustls::{ClientConfig, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -15,6 +13,8 @@ use tungstenite::handshake::server::{Request, Response};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, accept_hdr};
+
+mod tls;
 
 /// Spawns a server accepting a single connection; passes it to `serve`, returns its port and received subprotocols channel.
 fn server(serve: impl FnOnce(&mut tungstenite::WebSocket<TcpStream>) + Send + 'static) -> (u16, Receiver<String>) {
@@ -56,10 +56,7 @@ fn server_over<S: Read + Write + 'static>(
 }
 
 fn next(events: &Receiver<Event>) -> Input {
-    match events
-        .recv_timeout(Duration::from_secs(5))
-        .expect("timed out waiting for event within 5s")
-    {
+    match events.recv_timeout(crate::HANG).expect("no event came") {
         Event::Network(input) => input,
         _ => panic!("socket only delivers network events"),
     }
@@ -68,7 +65,7 @@ fn next(events: &Receiver<Event>) -> Input {
 /// Waits for thread termination: sender half of events channel dropped.
 fn ended(events: &Receiver<Event>) {
     assert!(matches!(
-        events.recv_timeout(Duration::from_secs(5)),
+        events.recv_timeout(crate::HANG),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
 }
@@ -88,39 +85,6 @@ fn open(port: u16, events: std::sync::mpsc::Sender<Event>) -> Socket {
 fn open_at(url: &str, events: std::sync::mpsc::Sender<Event>, network: &Network) -> Socket {
     let protocols = vec!["syncline".to_owned(), "bearer.token".to_owned()];
     Socket::open(7, url.to_owned(), protocols, events, network)
-}
-
-// A test root and a leaf it issued for IP address 127.0.0.1, both P-256 and valid for 100 years, generated once with openssl.
-const ROOT: &[u8] = include_bytes!("tls/root.der");
-const LEAF: &[u8] = include_bytes!("tls/leaf.der");
-const LEAF_KEY: &[u8] = include_bytes!("tls/leaf.key.der");
-
-fn ring() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
-}
-
-/// Wraps an accepted connection in TLS presenting the test leaf; the handshake runs on the first read or write.
-fn tls(tcp: TcpStream) -> StreamOwned<ServerConnection, TcpStream> {
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(LEAF_KEY.to_vec()));
-    let config = ServerConfig::builder_with_provider(ring())
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![CertificateDer::from(LEAF.to_vec())], key)
-        .unwrap();
-    StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), tcp)
-}
-
-/// A network trusting only the test root, standing in for a device whose trusted roots include the server's.
-fn trusting() -> Network {
-    let mut roots = RootCertStore::empty();
-    roots.add(CertificateDer::from(ROOT.to_vec())).unwrap();
-    let config = ClientConfig::builder_with_provider(ring())
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Network { tls: Arc::new(config) }
 }
 
 #[test]
@@ -166,8 +130,8 @@ fn connection_dropped_without_close_frame_yields_abnormal_close() {
     assert!(matches!(next(&events), Input::Closed { code: 1006, .. }));
 }
 
-#[test]
-fn close_terminates_connection_and_exits_thread() {
+/// Opens a connection, ends it with `end`, and expects the server to see it closed and the thread to exit.
+fn terminates(end: impl FnOnce(Socket)) {
     let (finished, finish) = channel();
     let (port, _) = server(move |ws| {
         // Peer closed the TCP connection: reads error or connection closed.
@@ -175,11 +139,43 @@ fn close_terminates_connection_and_exits_thread() {
         finished.send(()).unwrap();
     });
     let (socket, events) = opened(port);
-    socket.close();
-    finish
-        .recv_timeout(Duration::from_secs(5))
-        .expect("connection did not close within 5s");
+    end(socket);
+    finish.recv_timeout(crate::HANG).expect("the connection never closed");
     ended(&events);
+}
+
+#[test]
+fn close_terminates_connection_and_exits_thread() {
+    terminates(|socket| socket.close());
+}
+
+#[test]
+fn dropping_the_socket_terminates_connection_and_exits_thread() {
+    terminates(drop);
+}
+
+#[test]
+fn an_idle_connection_waits_without_returning_until_woken_and_then_drains_the_wakeup() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    // A connection with nothing to read, and a wakeup pipe, both as the socket thread sets them up.
+    let (connection, _peer) = UnixStream::pair().unwrap();
+    let (mut wake, woken) = UnixStream::pair().unwrap();
+    wake.set_nonblocking(true).unwrap();
+    woken.set_nonblocking(true).unwrap();
+    let woken = Arc::new(woken);
+    let (returned, returns) = channel();
+    {
+        let woken = woken.clone();
+        std::thread::spawn(move || {
+            super::wait(connection.as_raw_fd(), false, &woken);
+            let _ = returned.send(());
+        });
+    }
+    assert!(returns.recv_timeout(Duration::from_millis(200)).is_err(), "returned while idle");
+    wake.write_all(&[1, 1, 1]).unwrap();
+    returns.recv_timeout(crate::HANG).expect("never woken");
+    assert_eq!((&mut &*woken).read(&mut [0; 8]).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 }
 
 /// iOS host processes do not ignore SIGPIPE by default: sync thread waking socket after thread termination
@@ -203,42 +199,6 @@ fn message_sent_after_thread_exits_does_not_trigger_sigpipe() {
 }
 
 #[test]
-fn a_server_whose_certificate_the_device_does_not_trust_gets_an_abnormal_close_and_never_the_token() {
-    let (port, seen) = server_over(tls, |_| panic!("handshake must fail"));
-    let (sender, events) = channel();
-    let _socket = open_at(&format!("wss://127.0.0.1:{port}/sync"), sender, &Network::new());
-    assert!(matches!(next(&events), Input::Closed { socket: 7, code: 1006, reason } if reason.contains("certificate")));
-    // The server ended without receiving the upgrade request carrying the token.
-    assert!(matches!(
-        seen.recv_timeout(Duration::from_secs(5)),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-    ));
-}
-
-#[test]
-fn over_tls_messages_larger_than_the_socket_and_tls_buffers_flow_both_ways_while_the_peer_echoes_them() {
-    const COUNT: usize = 4;
-    let (port, _) = server_over(tls, |ws| {
-        for _ in 0..COUNT {
-            let message = ws.read().unwrap();
-            ws.send(message).unwrap();
-        }
-        while ws.read().is_ok() {}
-    });
-    let (sender, events) = channel();
-    let socket = open_at(&format!("wss://127.0.0.1:{port}/sync"), sender, &trusting());
-    assert!(matches!(next(&events), Input::Opened { socket: 7 }));
-    let sent: Vec<String> = (0..COUNT).map(|index| index.to_string().repeat(1 << 20)).collect();
-    // Queued at once: the device is still writing, blocked, when the echoes start arriving.
-    for message in &sent {
-        socket.send(message.clone());
-    }
-    for message in &sent {
-        assert!(matches!(next(&events), Input::Message { socket: 7, data } if data == *message));
-    }
-}
-
-#[test]
 fn a_connection_reset_while_the_device_is_still_sending_yields_an_abnormal_close() {
     let (port, _) = server(|_| {
         // Closing with the device's bytes unread resets the connection.
@@ -258,4 +218,47 @@ fn binary_frames_are_ignored_and_text_frames_after_them_still_arrive() {
     });
     let (_socket, events) = opened(port);
     assert!(matches!(next(&events), Input::Message { socket: 7, data } if data == "after"));
+}
+
+/// A flush failing other than would-block ends the connection at once: a reset met while flushing closes it without reading the frames
+/// that arrived before the reset.
+#[test]
+fn a_reset_met_while_flushing_closes_without_reading_the_frames_before_it() {
+    // The frames wake the device as they arrive, so now and then it reads them before the reset follows: try again then.
+    let closed_first = (0..5).any(|_| {
+        let (port, _) = server(reset_after_frames);
+        let (socket, events) = opened(port);
+        socket.send("x".repeat(1 << 24));
+        match next(&events) {
+            Input::Closed { socket: 7, code, .. } => {
+                assert_eq!(code, 1006);
+                true
+            }
+            _ => false,
+        }
+    });
+    assert!(closed_first, "the device read frames that arrived before a reset every time");
+}
+
+/// Waits for the device to fill both socket buffers with a message this server never reads, then sends two frames and a reset.
+#[expect(unsafe_code, reason = "setsockopt is a C FFI call; the linger value outlives the call")]
+fn reset_after_frames(ws: &mut tungstenite::WebSocket<TcpStream>) {
+    use std::os::fd::AsRawFd;
+    std::thread::sleep(Duration::from_millis(300));
+    // Linger 0 makes closing send a reset; set first, so the frames and the reset leave back to back.
+    let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+    let size = libc::socklen_t::try_from(std::mem::size_of::<libc::linger>()).unwrap();
+    let set = unsafe {
+        libc::setsockopt(
+            ws.get_ref().as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const linger).cast(),
+            size,
+        )
+    };
+    assert_eq!(set, 0);
+    ws.write(Message::text("a")).unwrap();
+    ws.write(Message::text("b")).unwrap();
+    ws.flush().unwrap();
 }

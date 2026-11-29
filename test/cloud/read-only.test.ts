@@ -80,12 +80,17 @@ test('resubmitting held write that modifies read-only table throws: mutation ori
 test('read-only table that is not synced or references writable table (cascade delete from writable parent would delete read-only rows): throws on space/database creation', () => {
   const grant = sqliteTable('grant', { id: text().primaryKey(), account_id: text().references(() => account.id) });
   const other = sqliteTable('other', { id: text().primaryKey() });
+  const extra = ['CREATE TABLE "grant" (id TEXT PRIMARY KEY, account_id TEXT)', 'CREATE TABLE pass (id TEXT PRIMARY KEY, account_id TEXT)'];
   const create = (readOnly: SQLiteTable[], declared: SQLiteTable[] = tables) => [
-    () => new Space(cloudStorage(...statements, 'CREATE TABLE "grant" (id TEXT PRIMARY KEY, account_id TEXT)'), declared, { readOnly }),
-    () => new Device(deviceStorage(...statements, 'CREATE TABLE "grant" (id TEXT PRIMARY KEY, account_id TEXT)'), declared, { readOnly }),
+    () => new Space(cloudStorage(...statements, ...extra), declared, { readOnly }),
+    () => new Device(deviceStorage(...statements, ...extra), declared, { readOnly }),
   ];
-  for (const open of create([other])) expect(open).toThrow('Read-only table is not in synced tables');
-  for (const open of create([grant], [...tables, grant])) expect(open).toThrow('Read-only table references writable table');
+  const stray = sqliteTable('stray', { id: text().primaryKey() });
+  const pass = sqliteTable('pass', { id: text().primaryKey(), account_id: text().references(() => account.id) });
+  for (const open of create([other, stray]))
+    expect(open).toThrow('Read-only table is not in synced tables: other, stray; include it in schema tables');
+  for (const open of create([grant, pass], [...tables, grant, pass]))
+    expect(open).toThrow('Read-only table references writable table (grant > account, pass > account); mark parent table readOnly as well');
   for (const open of create([grant, account], [...tables, grant])) expect(open).not.toThrow();
 });
 

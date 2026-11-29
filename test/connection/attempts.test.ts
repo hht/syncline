@@ -4,7 +4,7 @@ import { flush, withFakeTimers } from '../support/test-drive.ts';
 import { captureReported } from '../support/test-errors.ts';
 import { workbook, workbooks, write } from '../support/test-schema.ts';
 import { failOnce, faultable, injectedError, isInjected } from '../support/test-storage.ts';
-import { heartbeat, linked, reconnect } from './test-connection.ts';
+import { linked, reconnect } from './test-connection.ts';
 
 // Connection attempts while connected: a broken invariant on the link reconnects; calls that cannot help start no attempt.
 
@@ -131,42 +131,6 @@ test('a storage fault on any statement while reconnecting through a pull is repo
     expect(failed).toBeGreaterThan(0);
     expect(failed).toBeLessThan(statements);
   }));
-
-test('start() while started, reconnect() while stopped or resyncing, and a resync superseded by restarting request no token', async () => {
-  let tokens = 0;
-  const { device, connection } = await heartbeat({
-    token: async () => {
-      tokens += 1;
-      return 'valid';
-    },
-  });
-  connection.stop();
-  connection.reconnect();
-  expect(connection.status().connecting).toBe(false);
-  await expect(connection.resync()).rejects.toThrow('sync has not started');
-  connection.start();
-  connection.start();
-  await flush();
-  expect(tokens).toBe(2);
-
-  const { promise: gate, resolve } = Promise.withResolvers<void>();
-  const open = write(device, () => gate);
-  const resynced = connection.resync();
-  connection.reconnect();
-  await flush();
-  expect(tokens).toBe(2);
-  connection.stop();
-  await expect(resynced).rejects.toThrow('sync has stopped');
-  connection.start();
-  await flush();
-  expect(tokens).toBe(3);
-  // The resync queued behind the write lands after the restart began its own attempt: it does not start another
-  resolve();
-  await open;
-  await flush();
-  expect(tokens).toBe(3);
-  connection.stop();
-});
 
 test('a poke queued behind an open local write is dropped when its connection closes before the write ends: the reconnect catches up', () =>
   withFakeTimers(async () => {

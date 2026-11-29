@@ -1,9 +1,9 @@
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { notifyAll, report } from '../listeners.ts';
 import { deviceDefinitions } from '../tables/table-definitions.ts';
-import { checkDeclared, ValidationError, Validator } from '../tables/validation.ts';
+import { ValidationError, Validator } from '../tables/validation.ts';
 import { deserializeError, deserializeStatus } from './errors.ts';
-import { opening } from './opening.ts';
+import { opening, sharing, tokenAnswer } from './opening.ts';
 import type { Delivered } from './shell.ts';
 import { offline, type SyncStatus } from './status.ts';
 import type { Channel, Held, LocalDatabase, OpenOptions, Schema } from './syncline.ts';
@@ -24,23 +24,31 @@ export type Received = Delivered | { type: 'broken'; message: string };
 type Reply = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
 /**
- * Encodes parameters as JSON: Uint8Array to byte array, infinities to explicit objects.
+ * Encodes a parameter as JSON: Uint8Array to a byte array, infinities to explicit objects; undefined binds NULL, as in a JSON array.
  * Throws on NaN, which neither JSON nor SQLite holds (JSON writes it as null, SQLite binds it as NULL): a write would silently store
  * NULL and a read would match NULL. Drizzle maps an invalid Date to NaN.
+ * Throws on other values: a caller's array or object would bind as the byte array or infinity its JSON stands for, a bigint cannot be sent.
  * @see https://github.com/sqlite/sqlite/blob/version-3.54.1/src/vdbemem.c#L1092-L1098
  */
 export function encode(value: unknown) {
-  if (Number.isNaN(value)) throw new Error('Parameter is NaN, which JSON and SQLite store as null (an invalid Date maps to NaN)');
-  return value instanceof Uint8Array
-    ? Array.from(value)
-    : typeof value === 'number' && (value === Infinity || value === -Infinity)
-      ? { real: String(value) }
-      : value;
+  if (value instanceof Uint8Array) return Array.from(value);
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) throw new Error('Parameter is NaN, which JSON and SQLite store as null (an invalid Date maps to NaN)');
+    return Number.isFinite(value) ? value : { real: String(value) };
+  }
+  if (value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean') return value;
+  throw new Error(
+    `Parameter must be a number, text, a boolean, null, or a Uint8Array: got ${Object.prototype.toString.call(value).slice(8, -1)}`,
+  );
 }
 
-/** Reconstructs Uint8Array from byte-array BLOB values in query result rows. */
+/** Decodes result rows: byte arrays to Uint8Array, and infinities from their explicit objects. */
 export const decodeRows = (rows: unknown[][]) =>
-  rows.map((row) => row.map((value) => (Array.isArray(value) ? Uint8Array.from(value) : value)));
+  rows.map((row) =>
+    row.map((value) =>
+      Array.isArray(value) ? Uint8Array.from(value) : value instanceof Object ? Number((value as { real: string }).real) : value,
+    ),
+  );
 
 /** In-memory state tracked per sync channel: status snapshot (initialized to connecting), subscriber callbacks, and token getter. */
 type Space = { status: SyncStatus; listeners: Set<(status: SyncStatus) => void>; token: () => Promise<string> };
@@ -65,12 +73,16 @@ const subscribe =
     };
   };
 
-/** Awaits reply promise with optional abort signal cancellation, rejecting immediately on abort without waiting for engine response. */
-export function abortable(reply: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+/**
+ * Starts a call and awaits its reply, unless `signal` has already aborted: then, as with `fetch`, the call never starts. Aborting later
+ * rejects at once without waiting for the engine, which still completes a call it received.
+ */
+export function abortable(start: () => Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const reply = start();
   if (!signal) return reply.then(() => undefined);
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
-    if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
     reply.then(() => resolve(), reject).finally(() => signal.removeEventListener('abort', abort));
   });
@@ -95,8 +107,8 @@ export async function localWrite<T>(write: number, call: (call: Call, id?: numbe
 
 /** Fetches token for a sync channel and sends token response, relaying thrown errors to core. */
 export function answerToken(token: () => Promise<string>, request: number, send: (call: Call) => void) {
-  new Promise<string>((resolve) => resolve(token())).then(
-    (value) => send({ type: 'token', request, token: value }),
+  new Promise<unknown>((resolve) => resolve(token())).then(
+    (value) => send({ type: 'token', request, ...tokenAnswer(value) }),
     (error: unknown) => send({ type: 'token', request, error: error instanceof Error ? error.message : String(error) }),
   );
 }
@@ -130,10 +142,13 @@ export class Client {
   #closing: Promise<void> | undefined;
 
   readonly #options: OpenOptions<Schema>;
+  readonly #opening: ReturnType<typeof opening>;
 
   constructor(send: (call: Call) => void, options: OpenOptions<Schema>) {
     this.#send = send;
     this.#options = options;
+    // Before anything reads the options, so an option of the wrong type throws naming it
+    this.#opening = opening(options);
     this.#validator = new Validator(Object.values(options.schema), options.validation, Object.values(options.localOnly ?? {}));
   }
 
@@ -143,7 +158,7 @@ export class Client {
    */
   open(platform: Record<string, unknown> = {}) {
     const { url, token } = this.#options;
-    this.#opened = this.call({ type: 'open', ...platform, options: opening(this.#options) });
+    this.#opened = this.call({ type: 'open', ...platform, options: this.#opening });
     return this.channel('', url, token);
   }
 
@@ -261,8 +276,8 @@ export class Client {
   };
 
   /** Initializes shared space synchronization. */
-  readonly share = (name: string, tables: SQLiteTable[], url: string, token: () => Promise<string>, userID?: string) =>
-    this.channel(name, url, token, { tables, userID });
+  readonly share = (name: string, options: { schema: Schema; url: string; token: () => Promise<string>; userID?: string | undefined }) =>
+    this.channel(name, options.url, options.token, { tables: sharing(name, options), userID: options.userID });
 
   /** Initializes synchronization for a channel after database open finishes; records errors as downloadError. */
   channel(
@@ -273,7 +288,6 @@ export class Client {
   ): Channel {
     const space: Space = { status: connecting(), listeners: new Set(), token };
     this.#spaces.set(name, space);
-    if (shared) checkDeclared(shared.tables);
     const share = shared && {
       type: 'shared',
       name,
@@ -289,14 +303,22 @@ export class Client {
       .then(() => this.call({ type: 'connect', channel: name, url, ...(allowCleartext && { allowCleartext: true }), ...delay }))
       .then(() => this.#send({ type: 'start', channel: name }));
     connected.catch((error: Error) => this.failed(name, error));
-    const after = <T>(call: Call) => connected.then(() => this.call<T>(call));
+    // A call aborted while the space still connects is not sent: aborting resync({ discardPending: true }) keeps the pending writes.
+    const after = <T>(call: Call, signal?: AbortSignal) =>
+      connected.then(() => {
+        signal?.throwIfAborted();
+        return this.call<T>(call);
+      });
     return {
       waitForReady: () => connected,
       status: () => space.status,
       onStatus: subscribe(space.listeners),
-      sync: (options) => abortable(after({ type: 'sync', channel: name }), options?.signal),
+      sync: (options) => abortable(() => after({ type: 'sync', channel: name }, options?.signal), options?.signal),
       resync: (options) =>
-        abortable(after({ type: 'resync', channel: name, discardPending: options?.discardPending ?? false }), options?.signal),
+        abortable(
+          () => after({ type: 'resync', channel: name, discardPending: options?.discardPending ?? false }, options?.signal),
+          options?.signal,
+        ),
       // No-op on closed database or engine crash; failure state is reflected in sync status.
       reconnect: () => void after({ type: 'reconnect', channel: name }).catch(() => undefined),
     };

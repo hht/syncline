@@ -290,6 +290,16 @@ mod tests {
             .unwrap()
     }
 
+    /// Writes workbooks w1 and w2 and excerpt e1 under w1.
+    fn write_two_workbooks_and_an_excerpt(rows: &Rows, db: &Connection) {
+        let setup = json!([
+            { "op": "put", "table": "workbook", "row": { "id": "w1" } },
+            { "op": "put", "table": "workbook", "row": { "id": "w2" } },
+            { "op": "put", "table": "excerpt", "row": { "id": "e1", "workbook_id": "w1" } },
+        ]);
+        rows.write(db, &changes(setup), &mut Room::new(100)).unwrap();
+    }
+
     fn reject(result: Result<(), Error>) -> String {
         match result {
             Err(Error::Reject(message)) => message,
@@ -330,18 +340,26 @@ mod tests {
     fn moving_child_before_deleting_parent_in_same_write_preserves_child() {
         let db = Connection::open_in_memory().unwrap();
         let rows = rows(&db);
-        let setup = json!([
-            { "op": "put", "table": "workbook", "row": { "id": "w1" } },
-            { "op": "put", "table": "workbook", "row": { "id": "w2" } },
-            { "op": "put", "table": "excerpt", "row": { "id": "e1", "workbook_id": "w1" } },
-        ]);
-        rows.write(&db, &changes(setup), &mut Room::new(100)).unwrap();
+        write_two_workbooks_and_an_excerpt(&rows, &db);
         let moved = json!([
             { "op": "del", "table": "workbook", "key": { "id": "w1" } },
             { "op": "patch", "table": "excerpt", "row": { "id": "e1", "workbook_id": "w2" } },
         ]);
         rows.write(&db, &changes(moved), &mut Room::new(100)).unwrap();
         assert_eq!(count(&db, "excerpt"), 1);
+    }
+
+    #[test]
+    fn one_write_deleting_from_two_tables_deletes_each_key_from_its_own_table() {
+        let db = Connection::open_in_memory().unwrap();
+        let rows = rows(&db);
+        write_two_workbooks_and_an_excerpt(&rows, &db);
+        let deleted = json!([
+            { "op": "del", "table": "workbook", "key": { "id": "w2" } },
+            { "op": "del", "table": "excerpt", "key": { "id": "e1" } },
+        ]);
+        rows.write(&db, &changes(deleted), &mut Room::new(100)).unwrap();
+        assert_eq!((count(&db, "workbook"), count(&db, "excerpt")), (1, 0));
     }
 
     #[test]
@@ -393,10 +411,32 @@ mod tests {
     }
 
     #[test]
+    fn writes_and_cascades_spending_exactly_the_row_quota_fit() {
+        let db = Connection::open_in_memory().unwrap();
+        let rows = rows(&db);
+        let write = |value: serde_json::Value, room: i64| rows.write(&db, &changes(value), &mut Room::new(room));
+        // On a fresh database each put inserts, so the three rows spend the quota of 3 exactly.
+        write(
+            json!([
+                { "op": "put", "table": "workbook", "row": { "id": "w1" } },
+                { "op": "put", "table": "excerpt", "row": { "id": "e1", "workbook_id": "w1" } },
+                { "op": "put", "table": "set", "row": { "id": "s1", "excerpt_id": "e1" } },
+            ]),
+            3,
+        )
+        .unwrap();
+        // Deleting w1 cascades to e1 and s1, spending the quota of 3 exactly.
+        write(json!([{ "op": "del", "table": "workbook", "key": { "id": "w1" } }]), 3).unwrap();
+        for table in ["workbook", "excerpt", "set"] {
+            assert_eq!(count(&db, table), 0, "{table}");
+        }
+    }
+
+    #[test]
     fn primary_keys_beyond_the_write_byte_budget_reject_well_within_the_row_budget() {
         let db = Connection::open_in_memory().unwrap();
         let rows = rows(&db);
-        // Each key serializes as {"id":"…"}: 509 bytes, so 31,000 keys take 15,779,000 of the 16,000,000 bytes and 1,000 more exceed them partway.
+        // Each key serializes as {"id":"…"}: 509 bytes, so 31,000 keys take 15,779,000 of the 16,000,000 bytes.
         let puts = |from: usize, count: usize| {
             changes(serde_json::Value::Array(
                 (from..from + count)
@@ -406,10 +446,38 @@ mod tests {
         };
         let mut room = Room::new(WRITE_ROWS);
         rows.write(&db, &puts(0, 31_000), &mut room).unwrap();
+        // The remaining 221,000 bytes exactly: 434 more such keys (220,906 bytes) and one of 94 bytes, an id of 85 characters.
+        let mut rest = puts(31_000, 434);
+        rest.extend(changes(
+            json!([{ "op": "put", "table": "workbook", "row": { "id": "x".repeat(85) } }]),
+        ));
+        rows.write(&db, &rest, &mut room).unwrap();
+        assert_eq!(room.bytes, 0);
+        // One key more goes past the budget.
         assert!(
-            reject(rows.write(&db, &puts(31_000, 1_000), &mut room))
+            reject(rows.write(&db, &puts(31_434, 1_000), &mut room))
                 .starts_with("write modifies more than 100000 rows, or primary keys exceed")
         );
+    }
+
+    #[test]
+    fn a_write_whose_keys_take_exactly_the_byte_budget_still_deletes_a_missing_row() {
+        let db = Connection::open_in_memory().unwrap();
+        let rows = rows(&db);
+        // Keys serialize as {"id":"…"}, 9 bytes plus the id: 31,434 keys of 509 bytes and one of 94 take all 16,000,000 bytes.
+        let mut keys: Vec<serde_json::Value> = (0..31_434)
+            .map(|index| json!({ "op": "put", "table": "workbook", "row": { "id": format!("{index:0>500}") } }))
+            .collect();
+        keys.push(json!({ "op": "put", "table": "workbook", "row": { "id": "k".repeat(85) } }));
+        let mut room = Room::new(WRITE_ROWS);
+        rows.write(&db, &changes(serde_json::Value::Array(keys)), &mut room).unwrap();
+        rows.write(
+            &db,
+            &changes(json!([{ "op": "del", "table": "workbook", "key": { "id": "missing" } }])),
+            &mut room,
+        )
+        .unwrap();
+        assert_eq!(count(&db, "workbook"), 31_435);
     }
 
     #[test]

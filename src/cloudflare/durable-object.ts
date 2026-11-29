@@ -2,14 +2,14 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { type Events, isolated, quiet } from '../cloud/events.ts';
 import { pullBytes } from '../cloud/limits.ts';
 import type { SpaceChecksum } from '../cloud/pulls.ts';
-import { type Quota, Server } from '../cloud/server.ts';
+import { closeSocket, type Quota, Server, serverLimits } from '../cloud/server.ts';
 import { Space } from '../cloud/space.ts';
 import type { ServerWrite } from '../cloud/transaction.ts';
 import { type Change, ping, pong, subprotocol, unsupportedMessage } from '../protocol/messages.ts';
 import { type PullRequest, parsePullBody, parsePullRequest } from '../protocol/pull-url.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
 import { cloudTables } from '../tables/cloud-tables.ts';
-import { schemaConflict } from '../tables/declaration.ts';
+import { schemaConflict, tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader, spaceHeader } from './forward.ts';
@@ -52,7 +52,7 @@ type ChoreContext = {
 /** Pluggable cloud features: checksum computes range verification digests; chores registers background maintenance tasks like exports. */
 export type Features = {
   checksum?: SpaceChecksum;
-  chores?: (context: ChoreContext) => {
+  chores: (context: ChoreContext) => {
     started(empty: boolean, kv: Pick<SyncKvStorage, 'get' | 'put'>): void;
     written(): void;
     chore(name: string, started: number): Chore | undefined;
@@ -89,37 +89,36 @@ async function textWithin(request: Request, limit: number) {
 export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   readonly #server: Server<WebSocket>;
   readonly #space: Space;
-  readonly #chores: ReturnType<NonNullable<Features['chores']>> | undefined;
+  readonly #chores: ReturnType<Features['chores']>;
   readonly #events: Events;
   readonly #upkeep: Upkeep;
 
   constructor(ctx: DurableObjectState, env: Env, schema: Schema, options: SpaceOptions, { checksum, chores }: Features) {
     super(ctx, env);
-    const { cloud, retired, readOnly, validation, onEvent: events, writeQuota, dailyWrites, connections } = options;
-    this.#events = isolated(events ?? quiet);
+    const { cloud = {}, retired, readOnly, validation, onEvent: events = quiet, writeQuota, dailyWrites, connections } = options;
+    this.#events = isolated(events);
     // Runtime sql.exec().raw() supports toArray() via iterator helpers.
     const storage = ctx.storage as unknown as CloudStorage;
-    const indexes = defineTables(storage, cloudTables(schema, cloud), Object.values(schema));
-    this.#space = new Space(storage, Object.values(schema), {
-      ...(validation && { validation }),
-      ...(events && { events }),
-      ...(retired && { retired }),
-      ...(readOnly && { readOnly }),
-      ...(checksum && { checksum }),
-    });
-    this.#server = new Server(ctx, this.#space, undefined, events, { quota: writeQuota, dailyWrites, connections });
-    const query = queryOf(storage);
-    const keep = Object.values(cloud ?? {}).map(tableName);
-    this.#upkeep = new Upkeep(query, indexes, keep, this.timetable, this.#events, { truncation: this.#space });
-    this.#chores = chores?.({
+    const tables = tablesOf(schema, 'schema');
+    const cloudDeclared = tablesOf(cloud, 'cloud');
+    // Options of the server and of the chores are checked before storage is touched: a start refused after the space commits its
+    // schema change would leave the next start blind to it, keeping connections that must pull the new scope.
+    const limits = serverLimits({ quota: writeQuota, dailyWrites, connections });
+    this.#chores = chores({
       poll: (position, limit) => this.#space.poll(position, limit),
       by: (name, at) => this.timetable.by(name, at),
       reserved,
       events: this.#events,
     });
-    this.#chores?.started(this.#space.head().version === 0, ctx.storage.kv);
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables);
+    this.#space = new Space(storage, tables, { validation, events, retired, readOnly, checksum });
+    this.#server = new Server(ctx, this.#space, undefined, events, limits);
+    const query = queryOf(storage);
+    const keep = cloudDeclared.map(tableName);
+    this.#upkeep = new Upkeep(query, indexes, keep, this.timetable, this.#events, { truncation: this.#space });
+    this.#chores.started(this.#space.head().version === 0, ctx.storage.kv);
     // Notifies chores when schema evolution commits on startup.
-    if (this.#space.evolvedFrom) this.#chores?.written();
+    if (this.#space.evolvedFrom) this.#chores.written();
     // Re-arms the alarm to recover scheduled times if the actor restarted before arming.
     void ctx.blockConcurrencyWhile(() => this.timetable.arm());
     // Automatically handles WebSocket ping/pong at the runtime layer without waking the actor.
@@ -159,7 +158,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
    * @see https://developers.cloudflare.com/workers/configuration/compatibility-flags/
    */
   override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    if (typeof message !== 'string') return socket.close(unsupportedMessage, 'text only');
+    if (typeof message !== 'string') return closeSocket(this.#events, socket, unsupportedMessage, 'text only');
     this.#afterWrite(() => this.#server.receive(socket, message));
   }
 
@@ -179,7 +178,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
 
   /** Resubmits a held write after fixing data or code; defaults to the original changes if `changes` is omitted. Clears the held entry and notifies online devices on success, or throws if still unexecutable or no longer held. */
   protected readonly resubmit = (client: string, id: number, changes?: Change[]) =>
-    this.#afterWrite(() => this.#server.resubmit(client, id, ...(changes === undefined ? [] : [changes])));
+    this.#afterWrite(() => this.#server.resubmit(client, id, changes));
 
   /**
    * Executes due background upkeep chores, pluggable tasks, and integrator callbacks when an alarm fires.
@@ -188,27 +187,59 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   override async alarm() {
     const started = Date.now();
     await this.timetable.run(
-      (name) => this.#upkeep.chore(name) ?? this.#chores?.chore(name, started),
+      (name) => this.#upkeep.chore(name) ?? this.#chores.chore(name, started),
       (name) => this.scheduled(name),
     );
   }
 
   /**
-   * Step 1 of point-in-time recovery: stages restoration to a historical bookmark within the last 30 days.
-   * Must be followed by restart() to apply.
+   * Point-in-time recovery: stages a restore to a bookmark within the last 30 days and aborts the object in the same call, so the
+   * restart applies it and closes every connection, which keeps in-flight mutations out of the restored history. Staging and the abort
+   * share one call: a restore staged by a call that never restarted the object would apply at whatever restarts it next, discarding the
+   * writes accepted meanwhile, and Cloudflare refuses to stage another over it ("already been scheduled"). A refused restore restarts the
+   * object anyway, applying the staged one, with another reason, so restoreSpace rejects and the next call restores to `at`.
    * @see https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ for PITR API
+   * @see https://developers.cloudflare.com/durable-objects/api/state/ for abort
    */
-  async restoreTo(at: number) {
-    await this.ctx.storage.onNextSessionRestoreBookmark(await this.ctx.storage.getBookmarkForTime(at));
+  async restore(at: number) {
+    const bookmark = await this.ctx.storage.getBookmarkForTime(at);
+    try {
+      await this.ctx.storage.onNextSessionRestoreBookmark(bookmark);
+    } catch (error) {
+      // abort never returns.
+      // @see https://github.com/cloudflare/workerd/blob/v1.20260930.2/src/workerd/io/actor-cache.h#L298
+      if (error instanceof Error && error.message.includes('already been scheduled')) this.ctx.abort(stagedInstead);
+      throw error;
+    }
+    this.ctx.abort(restored(at));
   }
 
   /**
-   * Step 2 of point-in-time recovery: aborts the actor to restart storage and terminate connections.
-   * Terminating all connections ensures old in-flight mutations cannot enter the new history.
-   * @see https://developers.cloudflare.com/durable-objects/api/state/
+   * Deletes all of the object's storage (rows, history, write IDs, background tasks, and the subclass's own tables and key-value data),
+   * then aborts the actor: the running space and its connections still refer to the deleted tables, so the restart rebuilds an empty
+   * space. On Cloudflare, aborting before the deletion is flushed discards it and leaves every row in place, while the local runtime
+   * keeps it either way. A restore staged and not yet applied, such as by a restoreSpace call running at the same time, applies at the
+   * restart and brings the rows back: the abort then gives a different reason, which eraseSpace rejects with.
+   * @see https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ for deleteAll, sync, and bookmarks
+   * @see https://developers.cloudflare.com/durable-objects/api/state/ for abort
    */
-  restart() {
-    this.ctx.abort('Point-in-time recovery');
+  async erase() {
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.sync();
+    try {
+      // Staging the erased state restores to what is already there, unless a restore is staged: the platform refuses a second one.
+      await this.ctx.storage.onNextSessionRestoreBookmark(await this.ctx.storage.getCurrentBookmark());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A storage back-end without point-in-time recovery, such as the local runtime's, holds no staged restore. Otherwise the restart
+      // still runs, never leaving the space on dropped tables, but with another reason, so eraseSpace rejects and the next call erases:
+      // Cloudflare refuses a second staged restore with "already been scheduled", and that staged restore applies at this restart.
+      // abort never returns.
+      // @see https://github.com/cloudflare/workerd/blob/v1.20260930.2/src/workerd/io/actor-cache.h#L298
+      if (!message.includes('does not implement point-in-time recovery'))
+        this.ctx.abort(message.includes('already been scheduled') ? restoredInstead : `Space erase not confirmed: ${message}`);
+    }
+    this.ctx.abort(erased);
   }
 
   /** Wraps potentially mutating operations and notifies background chores when the head version advances. */
@@ -218,7 +249,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       return write();
     } finally {
       if (this.#space.head().version !== before) {
-        this.#chores?.written();
+        this.#chores.written();
         this.#upkeep.written();
         void this.timetable.arm();
       }
@@ -226,21 +257,53 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   }
 }
 
+/** Throws unless name is a non-empty string: getByName reaches any such name, as the integrator's own calls to the space do. */
+function checkName(name: unknown, call: string) {
+  if (!(typeof name === 'string' && name !== '')) throw new TypeError(`${call} needs a space name, a non-empty string: ${String(name)}`);
+}
+
 /**
  * Restores a private space to a point in time within the last 30 days:
- * stages the bookmark and restarts the Durable Object actor.
+ * stages the bookmark and restarts the Durable Object actor in one call.
  * Disconnected devices reconnect, full-pull (refetch), and push preserved pending writes across the version jump.
- * Rejects when the restart may not have reached the object: the restore stays staged until the object next starts, so callers retry.
+ * Rejects when the restore may not have applied, such as when the call may not have reached the object, or a restore staged by an
+ * earlier call, or by a concurrent call to another time, applied instead; calling again restores to `at`.
  */
 export async function restoreSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string, at: number) {
-  await namespace.getByName(name).restoreTo(at);
-  // Restarting resets the object, which rejects the call; any other rejection means it may not have restarted, leaving the restore
-  // staged for whenever the object next starts, so it reaches the caller.
-  // @see https://developers.cloudflare.com/durable-objects/best-practices/error-handling/
-  await namespace
-    .getByName(name)
-    .restart()
-    .catch((error: unknown) => {
-      if (!(error instanceof Error && (error as { durableObjectReset?: boolean }).durableObjectReset)) throw error;
-    });
+  checkName(name, 'restoreSpace');
+  if (!(typeof at === 'number' && Number.isFinite(at) && at > 0))
+    throw new Error(`restoreSpace got at ${String(at)}: at must be a positive finite number of epoch milliseconds`);
+  // Only the restore's own reset: another one, such as a deploy, may have come before the restore was staged.
+  await untilReset(namespace.getByName(name).restore(at), restored(at));
 }
+
+/**
+ * Erases a private space: deletes everything it stores in the cloud and restarts its Durable Object, closing every connection.
+ * Devices that reconnect download everything again, now empty. Writes still pending on a device upload again while its token is
+ * accepted, so refuse the user's tokens first. Exporter destinations keep their rows until the space is written again.
+ * {@link restoreSpace} can bring the space back for 30 days. Rejects when the space may not be erased, such as when the call may not
+ * have reached the object or a restore staged by a restoreSpace call at the same time applied instead; calling again is safe.
+ */
+export async function eraseSpace<T extends SpaceObject>(namespace: DurableObjectNamespace<T>, name: string) {
+  checkName(name, 'eraseSpace');
+  // Only the erase's own reset: another one, such as a deploy, may have discarded the deletion before it was flushed.
+  await untilReset(namespace.getByName(name).erase(), erased);
+}
+
+/** Abort reasons of {@link SpaceObject.erase} and {@link SpaceObject.restore}, which the reset error carries as its message. */
+const erased = 'Space erased';
+// A restore's reason names its time: a call whose own restore never staged rejects on another call's reset, unless both asked one time.
+const restored = (at: number) => `Point-in-time recovery to ${at}`;
+const stagedInstead = 'Space not restored to the time asked: a restore staged earlier applied instead. Call restoreSpace again.';
+const restoredInstead = 'Space not erased: a restore staged by restoreSpace applied instead. Call eraseSpace again.';
+
+/**
+ * Awaits a call that ends by resetting the object with `reason`: that reset rejects it, so only other rejections reach the caller,
+ * including resets with another reason.
+ * @see https://developers.cloudflare.com/durable-objects/best-practices/error-handling/
+ */
+const untilReset = (call: Promise<void>, reason: string) =>
+  call.catch((error: unknown) => {
+    const reset = error instanceof Error && (error as { durableObjectReset?: boolean }).durableObjectReset === true;
+    if (!reset || error.message !== reason) throw error;
+  });

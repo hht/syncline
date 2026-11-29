@@ -13,6 +13,7 @@ mod files;
 mod host;
 mod http;
 mod outbox;
+mod race;
 mod random;
 mod socket;
 
@@ -95,4 +96,51 @@ impl Drop for Handle {
             let _ = thread.join();
         }
     }
+}
+
+/// How long a test waits for what must happen before failing it as a hang. Never a speed bound, which machine load and the
+/// platform stretch: the first certificate verification in a macOS process scans the directory holding the test executable
+/// (`CFBundleGetMainBundle` under `SecPolicyCreateSSL`), which took 11 s with 40 processes over 143,000 files in `target/debug/deps`.
+/// Below the [`watchdog`]'s 30 s, counted from the test's start, so a wait starting in the test's first 10 s fails with its own
+/// message naming what never came; one starting later still fails, by the watchdog.
+#[cfg(test)]
+const HANG: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Ends the test process, naming the calling test, unless the returned guard drops within 30 seconds: a wait that never ends,
+/// in the test or in a `Drop` that joins a thread, then fails `cargo test` instead of hanging it. Hold the guard where it drops
+/// after every handle of the test, such as the last field of a test helper.
+#[cfg(test)]
+fn watchdog() -> Sender<()> {
+    use std::io::Write;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
+    const LIMIT: Duration = Duration::from_secs(30);
+    // libtest runs each test on a thread named after it.
+    let test = std::thread::current().name().unwrap_or("unnamed").to_owned();
+    let (guard, disarmed) = channel();
+    std::thread::spawn(move || {
+        if disarmed.recv_timeout(LIMIT) == Err(RecvTimeoutError::Timeout) {
+            // Written to the stderr handle rather than through eprintln!, which libtest captures, and whose capture this exit discards.
+            let _ = writeln!(
+                std::io::stderr(),
+                "test {test} still running after {LIMIT:?}: a wait in it never ends"
+            );
+            std::process::exit(101);
+        }
+    });
+    guard
+}
+
+/// Makes an empty directory for the files of one test of this process, named after `name`, which no other test of the process may
+/// use. Emptied first: a test process the watchdog or a kill ends skips its cleanup, leaving its directory to the next process the
+/// system gives the same ID.
+#[cfg(test)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(format!("syncline-{name}-{}", std::process::id()));
+    match std::fs::remove_dir_all(&directory) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => panic!("cannot empty {}: {error}", directory.display()),
+        _ => {}
+    }
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
 }

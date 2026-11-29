@@ -35,6 +35,15 @@ test('push batch reaching workload cap: stops after the cap-reaching write, conf
   expect(notes(cloud)).toBe('m2,n1,n2,n3,n4');
 });
 
+test('a run of writes starting after other writes of the push changes no more rows than its budget has left', () => {
+  const cloud = cloudStorage(createNote);
+  const space = new Space(cloud, [note], { pushRows: 4 });
+  // The first write bills 3 of the 4 rows, leaving the run of c9 room for one write.
+  const run = [1, 2, 3].map((id): Mutation => ({ client: 'c9', id, changes: [{ op: 'put', table: 'note', row: { id: `r${id}` } }] }));
+  expect(space.push([put(1), ...run])?.lmids).toEqual({ c1: 1, c9: 1 });
+  expect(notes(cloud)).toBe('n1,r1');
+});
+
 test('non-executable held write (rolled back but written rows counted) counts toward workload: holds write, advances lmid, and stops after it', () => {
   const cloud = cloudStorage(createNote);
   const space = new Space(cloud, [note], { pushRows: 2 });

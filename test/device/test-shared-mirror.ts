@@ -36,3 +36,13 @@ export function setup() {
   };
   return { space, storage, device, cabinet, publish, projects, caughtUp };
 }
+
+/** A {@link setup} whose device landed p1, then heard a hint naming the version that published p2. */
+export async function landedThenHinted() {
+  const fixture = setup();
+  fixture.publish('p1');
+  await pullRest(fixture.cabinet, fixture.space);
+  fixture.publish('p2');
+  await fixture.cabinet.notified({ hint: fixture.space.head() }, false);
+  return fixture;
+}

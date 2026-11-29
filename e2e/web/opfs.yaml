@@ -1,0 +1,15 @@
+# Local databases on the web keep their own files across a reload, and a site keeps at most five of them until one is deleted.
+# Starts on the page with no databases, in a fresh browser profile; tools/e2e/web.ts serves the page at this port.
+steps:
+  - tap: { id: write }
+  - await: { text: { in: { id: outcome }, equals: written }, timeout: 30000 }
+  - tool: open-url
+    args: { url: http://localhost:8099/ }
+  # The reloaded page starts a new Worker, with no outcome yet.
+  - await: { text: { in: { id: outcome }, equals: loaded } }
+  - tap: { id: read }
+  - await: { text: { in: { id: outcome }, equals: 'first: a; second: b' }, timeout: 30000 }
+  - tap: { id: open-six }
+  - await: { text: { in: { id: outcome }, matches: '^ok; ok; ok; ok; ok; web keeps at most 5 local databases per site' }, timeout: 30000 }
+  - tap: { id: replace }
+  - await: { text: { in: { id: outcome }, equals: replaced }, timeout: 30000 }

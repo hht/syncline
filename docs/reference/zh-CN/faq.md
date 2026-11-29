@@ -30,6 +30,14 @@
 
 之后用下一个 `userID` 打开数据库时，会清除这个用户的私有数据和仅本地表，保留共享空间。如果还有待上传的写入，打开会失败并抛出 `PendingWritesError`，什么都不清除。`delete()` 会立即删除数据库，连同还没上传的写入，而且不报错。
 
+### 怎么删除用户的账号？
+
+1. 在设备上调用 `delete()`，删除本地数据库。
+2. 在你的 Worker 里，让 `verify` 拒绝这个用户的 token，再对这个用户的空间调用 `eraseSpace`。
+3. 自己从导出目的地和共享空间里删除这个用户的行。D1 的做法见[导出](../../guides/zh-CN/exports.md#重建或恢复之后)。
+
+见 [`eraseSpace`](api.md#erasespacenamespace-name)。
+
 ### 怎么修改表结构？
 
 先部署云端，再发布应用。

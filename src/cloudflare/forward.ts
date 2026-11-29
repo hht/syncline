@@ -59,7 +59,7 @@ async function crossOrigin(request: Request, handle: () => Promise<Response>) {
 /**
  * Shared admission pipeline for sync entry points, open to pages on any origin ({@link crossOrigin}):
  * validates protocol version (rejecting mismatches), authenticates tokens via verify (returning 401 on failure; throwing if
- * `expiresAt` is not a finite number, an integrator error), and parses pull URL query parameters (returning 400 on malformed
+ * `expiresAt` is not a positive finite number, an integrator error), and parses pull URL query parameters (returning 400 on malformed
  * queries without waking the Durable Object), then hands the request's identity to `admitted`.
  */
 export function admit<T extends { expiresAt: number }>(
@@ -84,8 +84,9 @@ async function identify<T extends { expiresAt: number }>(
   const identity = token ? await verify(token) : undefined;
   // Handle null returns from JavaScript verify callbacks as unauthenticated.
   if (identity === undefined || identity === null) return new Response(null, { status: 401 });
-  if (!Number.isFinite(identity.expiresAt))
-    throw new Error(`verify returned expiresAt ${identity.expiresAt}: expiresAt must be a finite number`);
+  // Cloudflare refuses an alarm at 0 or before, which a shared space sets to close the connection when it expires.
+  if (!(Number.isFinite(identity.expiresAt) && identity.expiresAt > 0))
+    throw new Error(`verify returned expiresAt ${String(identity.expiresAt)}: expiresAt must be a positive finite number`);
   try {
     parsePullRequest(url);
   } catch {
@@ -101,9 +102,16 @@ export function forward<Space extends Rpc.DurableObjectBranded>(
   verify: (token: string) => Promise<Identity | undefined>,
 ) {
   return admit(request, verify, async (identity) => {
+    const { space } = identity;
+    // The space reaches the object in a header, which refuses NUL, CR, and LF, drops leading and trailing spaces and tabs, and
+    // replaces a lone surrogate: the object would serve another space than the one routed to.
+    if (!(typeof space === 'string' && space !== '' && space.isWellFormed() && !/^[ \t]|[ \t]$|[\0\r\n]/.test(space)))
+      throw new Error(
+        `verify returned space ${JSON.stringify(String(space))}: a space name must be well-formed non-empty text without NUL, CR, LF, or leading or trailing spaces and tabs`,
+      );
     const forwarded = withoutToken(request);
     forwarded.headers.set(expiresHeader, String(identity.expiresAt));
-    forwarded.headers.set(spaceHeader, identity.space);
-    return namespace.getByName(identity.space).fetch(forwarded);
+    forwarded.headers.set(spaceHeader, space);
+    return namespace.getByName(space).fetch(forwarded);
   });
 }

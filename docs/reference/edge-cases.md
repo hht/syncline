@@ -14,13 +14,9 @@ Rare situations. Each takes an unusual release sequence, a mistake, a platform f
 
 A table or column named like a property every JavaScript object has, such as `constructor` or `toString`, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
-### BigInt values throw the engine's own error
+### BigInt values throw the engine's own error outside server writes
 
-BigInt values are refused. A query or write given one throws `DrizzleQueryError` with an error of the engine's own as its `cause`, not `ValidationError`.
-
-### An integer too large for SQLite can fail a server write with the engine's own error
-
-A server write refuses an integer outside the range under [Values](limits.md#values) with `ValidationError`. In a STRICT table, one too large for SQLite to store as an integer fails first instead, throwing `DrizzleQueryError` with an error of the engine's own as its `cause`. Syncline creates every table STRICT unless a column has a type STRICT tables do not take, such as a cloud-only `numeric()` column.
+BigInt values are refused. A server write given one for a synced column throws `ValidationError`, as for any value of another type than its column. A query or a local write given one throws `DrizzleQueryError` instead. Its `cause` is the engine's own error in the cloud, and the error for an unsupported parameter on the device.
 
 ### Negative zero is stored as zero
 
@@ -111,6 +107,10 @@ Rolling back both the cloud and the app after devices synced a release that adde
 
 A silent disconnect while pings pause for a large upload goes unnoticed until the pause ends: up to about 2.3 hours for one 8 MiB write.
 
+### A cancelled download on iOS and Android still finishes in the background
+
+On iOS and Android, each download cancelled, as by `resync()`, `reconnect()`, or `close()`, keeps receiving its chunk, up to about 15 MB, then drops it. Several cancelled in quick succession all keep receiving at once.
+
 ### A write that cannot finish uploading holds back the writes after it
 
 A write uploads in one piece: a disconnect during its upload starts it over on the next connection. On a link that drops before a write finishes uploading, that write and the writes after it never upload. Keep large content in object storage such as R2 and sync a reference to it.
@@ -138,6 +138,10 @@ To keep backing up your other data, exclude `<name>.db`, `<name>.db-wal`, and `<
 ### iOS Complete data protection stops sync while the device is locked
 
 On iOS, the database file takes the app's Data Protection class. With Complete protection (`NSFileProtectionComplete`), files cannot be read or written while the device is locked, so Syncline cannot sync until the device is unlocked. See [`complete`](https://developer.apple.com/documentation/foundation/fileprotectiontype/complete).
+
+### With suspense on, a query can miss a change while the provider mounts
+
+If your `QueryClient` defaults turn on `suspense`, `useQuery` starts reading before `SynclineProvider` has mounted and listens for changes. A change that lands between that read and the mount does not refresh the query: it shows the older rows until its tables change again. Syncline does not use suspense itself.
 
 ## Shared spaces
 
@@ -178,6 +182,22 @@ Rows a new rule places in a bucket over 256 bytes stay in the space, but no devi
 ### A connecting device can rarely stay behind the latest change
 
 A connecting device can stay behind the latest change until the next change reaches it or its token expires and it reconnects. It takes, in order: a live update the cloud gave up on (it timed out, or the shared space restarted) reaching a shard after that shard restarted, then the shard failing to look up the latest change as the device connects.
+
+### A filter failing on a stored row stops its buckets
+
+A `where` can fail on some rows only, such as `json_extract` on text that is not JSON, or a function [refused at start](../guides/bucket-rules.md#what-where-can-read) behind a condition. The space still starts. Writing a row it fails on throws.
+
+If a stored row makes it fail, these fail until a deploy changes the rule:
+
+- Pulls of that rule's buckets.
+- Server writes to that row, deleting it or a parent it cascades from included.
+- Background work: building indexes and dropping old ones, dropping retired tables, and counting bucket rows for download progress. `upkeep.failed` reports it at every retry.
+
+Guard such a `where`, for example `json_valid(meta) AND json_extract(meta, '$.status') = 'published'`.
+
+### A broken view or trigger blocks new filters
+
+A shared space checks each new or changed `where` when it starts. The check fails if the Durable Object's storage holds a view or trigger that fails to resolve, such as one reading a table that was dropped. The error names the view or trigger, and the space does not start until you fix or drop it.
 
 ## Cloud
 

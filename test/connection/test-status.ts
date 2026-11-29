@@ -3,11 +3,15 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect } from 'vitest';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
 import type { Quota } from '../../src/cloud/server.ts';
+import { Server } from '../../src/cloud/server.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { SyncStatus } from '../../src/expo/status.ts';
 import type { Mutation } from '../../src/protocol/messages.ts';
 import { Device } from '../support/test-device.ts';
 import { drain } from '../support/test-drive.ts';
+import { privateCloud } from '../support/test-entry.ts';
+import { captureReported } from '../support/test-errors.ts';
+import { type CloudEnd, Network } from '../support/test-network.ts';
 import { serving } from '../support/test-schema.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 import { Connection } from '../support/test-sync.ts';
@@ -16,11 +20,11 @@ import { Connection } from '../support/test-sync.ts';
 
 export const note = sqliteTable('note', { id: text().primaryKey() });
 export const draft = sqliteTable('draft', { id: text().primaryKey() });
-export const createNote = 'CREATE TABLE note (id TEXT PRIMARY KEY)';
-export const createDraft = 'CREATE TABLE draft (id TEXT PRIMARY KEY)';
-export const url = 'https://sync.test/space';
+const createNote = 'CREATE TABLE note (id TEXT PRIMARY KEY)';
+const createDraft = 'CREATE TABLE draft (id TEXT PRIMARY KEY)';
+const url = 'https://sync.test/space';
 /** ~6 rows per chunk: 8 notes split into two pull chunks; fits in a single notification (catch-up, write confirmation). */
-export const chunkLimit = 250;
+const chunkLimit = 250;
 export const ids = ['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8'];
 
 export const idle: SyncStatus = {
@@ -85,6 +89,27 @@ export function setup(quota?: Quota) {
   const notes = () => drizzle(storage).select().from(note).orderBy(note.id).all();
   return { cloud, space, server, network, storage, device, state, connection, seen, serverErrors, run, notes, events };
 }
+
+/** A device connected to a cloud that answers for `account.name`, alice until a test changes it. */
+export async function signedIn() {
+  const space = new Space(cloudStorage(createNote, createDraft), [note, draft]);
+  space.mutate((tx) => tx.insert(note, { id: 'n1' }));
+  const account = { name: 'alice' };
+  const network: Network = new Network(
+    (items) => items[0],
+    () => privateCloud(server, account.name),
+  );
+  const server: Server<CloudEnd> = new Server(network.sockets(), space, chunkLimit);
+  const device = new Device(deviceStorage(createNote, createDraft), [note, draft]);
+  const connection = new Connection(device.private, { url, ...network.options(0) });
+  const reported = captureReported();
+  connection.start();
+  await drain(network);
+  expect(connection.status()).toMatchObject({ connected: true });
+  return { network, server, device, connection, reported, account };
+}
+
+export type SignedIn = Awaited<ReturnType<typeof signedIn>>;
 
 /** Server write too large for a notification: connected devices get a hint and pull over HTTP. */
 export const writeOversized = (server: ReturnType<typeof setup>['server']) =>

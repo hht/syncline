@@ -1,0 +1,55 @@
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { expect, test } from 'vitest';
+import type { SynclineEvent } from '../../src/cloud/events.ts';
+import { Space } from '../../src/cloud/space.ts';
+import type { Mutation } from '../../src/protocol/messages.ts';
+import { workbook } from '../support/test-schema.ts';
+import { cloudStorage } from '../support/test-storage.ts';
+import { createTag, createWorkbook } from './test-evolution.ts';
+
+// Pushed writes touching retired tables and columns: the cloud drops those values, reports them, and runs the rest; a patch left with
+// only its key writes nothing.
+
+test('pushed write modifying retired tables and columns: drops those values, emits values.dropped, and executes remainder; dropping non-key fields drops mutation if only primary key remains while advancing lmid', () => {
+  const cloud = cloudStorage(createWorkbook, createTag);
+  const events: SynclineEvent[] = [];
+  const space = new Space(cloud, [workbook], { events: (event) => events.push(event), retired: ['tag', 'workbook.runs'] });
+  const writes: Mutation[] = [
+    {
+      client: 'c1',
+      id: 1,
+      changes: [
+        { op: 'put', table: 'workbook', row: { id: 'w1', note: 'stamp', runs: 5 } },
+        { op: 'put', table: 'tag', row: { id: 't1' } },
+      ],
+    },
+    { client: 'c1', id: 2, changes: [{ op: 'patch', table: 'workbook', row: { id: 'w1', runs: 6 } }] },
+    { client: 'c1', id: 3, changes: [{ op: 'put', table: 'workbook', row: { id: 'w2', note: 'lid' } }] },
+  ];
+  expect(space.push(writes)?.lmids).toEqual({ c1: 3 });
+  expect(cloud.sql.exec('SELECT id, runs FROM workbook').toArray()).toEqual([
+    { id: 'w1', runs: null },
+    { id: 'w2', runs: null },
+  ]);
+  expect(cloud.sql.exec('SELECT * FROM tag').toArray()).toEqual([]);
+  expect(space.held()).toEqual([]);
+  expect(events.filter(({ type }) => type === 'values.dropped')).toEqual([
+    { type: 'values.dropped', client: 'c1', id: 1, names: ['workbook.runs', 'tag'] },
+    { type: 'values.dropped', client: 'c1', id: 2, names: ['workbook.runs'] },
+  ]);
+});
+
+test('a pushed patch left holding only its key once retired values are dropped is omitted, so a stored row failing checks does not hold it', () => {
+  const parent = sqliteTable('parent', { id: text().primaryKey() });
+  const child = sqliteTable('child', { id: text().primaryKey(), parent: text().references(() => parent.id) });
+  // The cloud table declares no foreign key, so a row referencing a missing parent can be stored, as one stored before the rule.
+  const cloud = cloudStorage(
+    'CREATE TABLE parent (id TEXT PRIMARY KEY)',
+    'CREATE TABLE child (id TEXT PRIMARY KEY, parent TEXT, note TEXT)',
+  );
+  const space = new Space(cloud, [parent, child], { retired: ['child.note'] });
+  cloud.sql.exec("INSERT INTO child (id, parent) VALUES ('c1', 'gone')");
+  const patch = { op: 'patch', table: 'child', row: { id: 'c1', note: 'lid' } } as const;
+  expect(space.push([{ client: 'd1', id: 1, changes: [patch] }])?.lmids).toEqual({ d1: 1 });
+  expect(space.held()).toEqual([]);
+});

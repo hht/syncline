@@ -169,7 +169,7 @@ export class Commits {
       finish: (revise = (keys) => keys) => {
         total += writtenVersions.reduce((grown, at) => this.#revise(at, revise, grown), 0);
         insert(revise(part), true);
-        if (this.#chunkRows !== undefined) this.#open = open;
+        this.#open = open;
         return head;
       },
     };
@@ -190,15 +190,20 @@ export class Commits {
     const text = String(this.#query('SELECT keys FROM _syncline_commit WHERE version = ?', version)[0]?.keys);
     const revised = JSON.stringify(revise(keysOf(text)));
     const total = grown + utf8Bytes(revised) - utf8Bytes(text);
+    // Revisions only add buckets, so changed keys always grow and total alone would decide; comparing the text keeps a revision that
+    // changed keys without growing them from being lost.
     if (revised !== text || total !== 0)
       this.#query('UPDATE _syncline_commit SET keys = ?, bytes = bytes + ? WHERE version = ?', revised, total, version);
     return total;
   }
 
-  /** Returns the most recently recorded daily writes (including the commit row itself), or undefined if no device writes exist. */
-  used(): Used | undefined {
+  /**
+   * Returns the most recently recorded daily writes (including the commit row itself); day 0, a day long past, when no device write was
+   * recorded.
+   */
+  used(): Used {
     const { day, used } = this.#latest();
-    return day === null ? undefined : { day: Number(day), rows: Number(used) };
+    return { day: Number(day), rows: Number(used) };
   }
 
   /**

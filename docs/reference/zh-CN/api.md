@@ -12,7 +12,8 @@
 | [`syncline/react`](#synclinereact) | 应用 | `SynclineProvider`、`useQuery`、`useSyncline`、`useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | 应用，iOS 和 Android | `defineBackgroundSync`、`startBackgroundSync`、`stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | 你的 Metro 配置 | `withSyncline` |
-| [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`，以及[共享空间](#共享空间)的导出 |
+| [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`、`eraseSpace`、`d1Exporter`，以及[共享空间](#共享空间)的导出 |
+| [`syncline/cloudflare/jwt`](#synclinecloudflarejwt) | 你的 Worker | `jwtVerifier` |
 
 大多数应用只需要应用里的 `openSyncline`、`SynclineProvider`、`useQuery` 和 `useSyncline`，加上云端的 `SynclineSpace` 和 `forward`。从[快速上手](../../../README.zh-CN.md#快速上手)开始，设计表之前先读[限制](limits.md)。
 
@@ -30,7 +31,8 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
   const syncline = openSyncline({
     name: 'app',
     userID,
-    schema: { note },
+    schema: { note, request, requestResult },
+    readOnly: [requestResult],
     url: 'https://api.example.com/sync',
     token,
   });
@@ -41,7 +43,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 
 | 选项 | 类型 | 说明 |
 |---|---|---|
-| `name` | `string` | 数据库名。文件是 `<name>.db`。每个应用用一个数据库。 |
+| `name` | `string` | 数据库名：非空文本，不能含 `/`、`\`、NUL 或孤立代理。文件是 `<name>.db`。每个应用用一个数据库。 |
 | `userID` | `string` | 已登录用户的 ID，非空字符串。只有一个用户的应用传一个常量。见[切换用户](#切换用户)。 |
 | `schema` | `{ tableName: drizzleTable }` | 同步表。打开时创建这些表并添加新列。[表结构](limits.md#表结构)列出表能声明什么。首次声明时已有数据的表，比如从 `localOnly` 移过来的表，会被清空并重新下载：见[表进出同步](edge-cases.md#表进出同步)。 |
 | `url` | `string` | 私有空间同步路由的地址：`https://`，不带查询参数或 `#`。设备连接它，也从它下载。 |
@@ -53,7 +55,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 | 选项 | 类型 | 说明 |
 |---|---|---|
 | `localOnly` | `{ tableName: drizzleTable }` | 只保存在这台设备上、从不同步的表。把表移入或移出这个列表可能清空它的行：见[表进出同步](edge-cases.md#表进出同步)。 |
-| `validation` | `Map<drizzleTable, StandardSchema>` | 每张表一个 schema，每次写入都会检查。它必须同步给出结果：返回 Promise 的 schema 会让写入失败。 |
+| `validation` | `Map<drizzleTable, StandardSchema>` | 每张表一个 schema，每次写入都会检查。它必须同步给出结果：返回 Promise 的 schema 会让写入失败；issue 的 `message` 不是文本，或 `path` 不是由文本、有限数、symbol 或装着其中之一的 `{ key }` 组成的数组，也会让写入失败。 |
 | `readOnly` | `drizzleTable[]` | 只有云端写入的同步表。本地写入这些表会抛错并回滚。每张都必须在 `schema` 中，而且只能引用只读表，否则 `openSyncline` 抛错。在云端传同一个列表。 |
 | `retired` | `string[]` | 永久移出同步的表和列（`'table.column'`）。打开时删除已退役的列，以及某个空间上次打开时声明过的已退役的表：见[表进出同步](edge-cases.md#表进出同步)。在云端传同一个列表。已退役的名字永远不能再声明，无论在哪个列表里，还是用于你自己的表：请换个新名字。见[怎么修改表结构？](faq.md#怎么修改表结构) |
 | `discardPending` | `boolean` | `userID` 改变时丢弃上一个用户待上传的写入。见[切换用户](#切换用户)。 |
@@ -63,9 +65,9 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 
 </details>
 
-- **两种失败方式。** 只看选项就能发现的问题，`openSyncline` 直接抛错：空的 `userID`，或者违反规则的表声明，比如不支持的列类型。只有数据库打开后才显现的问题，比如某列类型被改了，则让 `waitForReady()` 被拒绝。[表结构](limits.md#表结构)写明每条规则以哪种方式失败，[`waitForReady()` 被拒绝](errors.md#waitforready-被拒绝)列出其他原因。
+- **两种失败方式。** 只看选项就能发现的问题，`openSyncline` 直接抛错：类型不对或超出范围的选项、空的 `userID`，或者违反规则的表声明，比如不支持的列类型。只有数据库打开后才显现的问题，比如某列类型被改了，则让 `waitForReady()` 被拒绝。[表结构](limits.md#表结构)写明每条规则以哪种方式失败，[`waitForReady()` 被拒绝](errors.md#waitforready-被拒绝)列出其他原因。
 - **iOS 和 Android：每个名字只能打开一个实例。** 打开一个已在前台打开的名字会抛错。先调用 `close()`。
-- **Web：每个标签页一个数据库，每个站点一个标签页。** 打开一个数据库会关闭这个标签页已打开的那个，不论名字；之后对已关闭的那个调用会以 `Local database is closed` 失败。第二个标签页[无法打开数据库](errors.md#web-应用只能在一个标签页里用)。
+- **Web：每个标签页一个数据库，每个站点一个标签页。** 打开一个数据库会关闭这个标签页已打开的那个，不论名字；之后对已关闭的那个调用会以 `Local database is closed` 失败，它的 `status()` 停在最后的值。第二个标签页[无法打开数据库](errors.md#web-应用只能在一个标签页里用)。
 
 #### 切换用户
 
@@ -78,9 +80,9 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
   await syncline.close();
 ```
 
-完整步骤见[怎么让用户退出登录？](faq.md#怎么让用户退出登录)。
+`close()` 本身不上传任何写入；打开后第一次状态到达之前，`status().pending` 读到的是 `0`。完整步骤见[怎么让用户退出登录？](faq.md#怎么让用户退出登录)。
 
-写入永远不会从一个用户转到另一个用户，所以要在用户登录之后再打开数据库。
+只要 `token` 返回的是数据库所属用户的 token，写入就永远不会从一个用户转到另一个用户，所以要在用户登录之后再打开数据库。
 
 每个用户有一个私有空间：你的云端 `verify` 为该用户的 token 返回的 `space`。如果云端报告的空间不是这个数据库第一次同步的那个，同步停止，并出现 [`AccountMismatchError`](errors.md#downloaderror-中出现-accountmismatcherror)。
 
@@ -89,8 +91,9 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之前也会调用。如果获取 token 很慢，请缓存它。
 
 - **临近过期时返回新的 token。** 设备会在 token 过期前 1 到 4 分钟之间重新连接并再次调用 `token`。返回时剩余 4 分钟以内的 token [不会提前续期](edge-cases.md#快过期的-token-不会提前续期)。
-- **失败会重试。** 如果 `token` 抛错、解析为 `undefined` 或 `null`，或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。
+- **失败会重试。** 如果 `token` 抛错、解析为文本以外的值（如 `undefined` 或 `null`）或含孤立代理项的文本，或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。
 - **退出登录时调用 `close()`。** 不要从 `token` 抛错：设备会一直重试。
+- **只返回数据库所属 `userID` 的 token。** 首次同步之前，云端对另一个用户 token 的应答会把那个用户的空间记为这个数据库的空间，等待上传的写入也会传到那里。
 
 <details>
 <summary>Firebase Authentication</summary>
@@ -153,7 +156,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
   await syncline.sync({ signal: controller.signal }).finally(() => clearTimeout(timer));
 ```
 
-- **`options.signal`** 是一个 `AbortSignal`：中止它会让这次调用以 `signal.reason` 被拒绝。
+- **`options.signal`** 是一个 `AbortSignal`：中止它会让这次调用以 `signal.reason` 被拒绝。在调用发起前中止，包括数据库还在连接时，会直接拒绝，不发起这次调用。之后再中止只是不再等待：调用仍会执行，在它结束前，写入会立即上传，不等 `uploadDelay`。
 - **它不等网络。** 离线时，它立即发起一次连接尝试，尝试失败时被拒绝。
 - **它以状态中显示的错误被拒绝**，即 `downloadError` 或 `uploadError`。其中只有 `PendingWritesError` 和 `AccountMismatchError` 可以用 `instanceof` 判断。
 - **`AccountMismatchError` 让同步停止后**，之后的调用以 `sync has not started` 被拒绝。
@@ -165,7 +168,7 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 
 - **`options.signal`** 与 `sync` 中的相同。
 - **待上传的写入会保留**，下载之后照常上传。
-- **`options.discardPending: true` 会把它们也丢弃。** 在云端一直以 [1007](errors.md#uploaderror-显示关闭码-1007) 拒绝上传时使用。
+- **`options.discardPending: true` 会把它们也丢弃。** 在云端一直以 [1007](errors.md#uploaderror-显示关闭码-1007) 拒绝上传时使用。调用时还开着的写入，提交后也会被丢弃。
 - **被丢弃的写入可能已经在云端。** 如果云端执行了它而设备没收到确认，下载会把它的改动带回来。
 - **丢弃可能失败。** 如果某条待上传的写入无法撤销，同步表会[改为被清空](edge-cases.md#丢弃待上传的写入可能清空同步表)。
 
@@ -187,12 +190,12 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 | `options.schema` | `{ tableName: drizzleTable }` | 空间的表。一张表只属于一个空间：私有空间、仅本地表和其他共享空间都不能使用它的名字。 |
 | `options.url` | `string` | 你传给 `forwardShared` 的路由的地址，规则与 `openSyncline` 的 `url` 相同。 |
 | `options.token` | `() => Promise<string>` | 可选；默认使用私有空间的 `token`。云端根据 token 决定设备能看到哪些行。 |
-| `options.userID` | `string` | 可选。已登录的用户。与上次不同时，上一个用户看到的行会在之后的任何查询运行之前被清除。不传时，什么都不清除。 |
+| `options.userID` | `string` | 可选。已登录的用户。与上次不同时，上一个用户看到的行会在之后的任何查询运行之前被清除。不传时，什么都不清除：只有[每个用户得到的桶都相同](../../guides/zh-CN/shared-spaces.md#所有用户都读的数据)时才不传。 |
 
 它返回一个 `SharedSpace`，有自己的 `name`、`waitForReady`、`status`、`onStatus`、`sync`、`resync` 和 `reconnect`，用法与 `Syncline` 上的相同。共享空间没有待上传的写入，所以它的 `resync` 忽略 `discardPending`。
 
 - **再次调用会返回已打开的空间**，前提是 `name`、`url` 和 `userID` 相同；另传的 `token` 或 `schema` 会被忽略。`url` 或 `userID` 不同会抛错。
-- **它会抛错**：`name` 为空时，以及遇到 `openSyncline` 会抛错的声明时。
+- **它会抛错**：`name`、`url` 或 `userID` 为空或含孤立代理时、参数类型不对时，以及遇到 `openSyncline` 会抛错的声明时。
 - **它的 `waitForReady()` 被拒绝**：声明被拒绝（表名已被另一个空间使用，或用了已退役的名字）、数据库打开失败，或 `url` 无效时。
 - **它的表在后台创建。** 如果创建失败，比如某列类型被改了，`waitForReady()` 仍会解析。失败显示在该空间的 `downloadError` 中，同时它会重试。
 - **每个空间各自重新连接。** `syncline.reconnect()` 只重新连接私有空间。见[权限变化时](../../guides/zh-CN/shared-spaces.md#权限变化时)。
@@ -208,11 +211,11 @@ Syncline 在每次连接前调用 `token`，连接期间每下载一块数据之
 | `connecting` | 已启动但尚未连上时为 `true`：正在获取 token、下载或等待重试。因应用更新而暂停，或被 `AccountMismatchError` 停止时为 `false`。 |
 | `downloading` | 下载进行中时为 `true`。 |
 | `downloadProgress` | 从一次下载的第二块开始为 `{ downloaded, total }`；其他时候为 `undefined`。 |
-| `pending` | 云端尚未确认的本地写入数。 |
-| `hasSynced` | 这个空间同步过一次后为 `true`，重启后保持。 |
+| `pending` | 云端尚未确认的本地写入数。打开后第一次状态通过 `onStatus` 到达之前为 `0`。 |
+| `hasSynced` | 这个空间同步过一次后为 `true`，重启后保持。打开后第一次状态通过 `onStatus` 到达之前为 `false`。 |
 | `downloadError` | `Error \| undefined`：获取 token、下载、连接或打开失败的原因。下一块数据下载完成或追上进度后清除。 |
 | `uploadError` | `Error \| undefined`：云端执行失败或拒绝已上传写入的原因。之后的写入得到确认时清除。 |
-| `updateNeeded` | 云端比应用新，或应用使用了云端已退役的表或列时为 `true`。同步暂停，直到应用更新。 |
+| `updateNeeded` | 云端比应用新，或应用使用了云端已退役的表或列时为 `true`。同步暂停，直到应用更新。重新打开数据库或调用 `resync()` 会再试一次，情况未变时它会再次变为 `true`。 |
 
 ### `syncOnce(options, settings?)`
 
@@ -259,7 +262,7 @@ function useNotes() {
 }
 ```
 
-只有它读取的表改变时，查询才会重新执行。SQL 文本或参数改变（比如捕获的变量）就是一个新的查询。
+只有它读取的表改变时，查询才会重新执行。SQL 文本、参数或结果字段名改变（比如捕获的变量）就是一个新的查询。三者都相同的查询共用一份缓存结果，所以对同一列解码方式不同的两个查询（比如用了 `mapWith`）要用不同的字段名。
 
 ### `useSyncline()`
 
@@ -292,7 +295,14 @@ function useUnsynced() {
 ```ts
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note }, url: 'https://api.example.com/sync', ...user };
+    if (!user) return undefined;
+    return {
+      name: 'app',
+      schema: { note, request, requestResult },
+      readOnly: [requestResult],
+      url: 'https://api.example.com/sync',
+      ...user,
+    };
   });
 ```
 
@@ -316,7 +326,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 ### `SynclineSpace`
 
-私有空间的 Durable Object 类：每个用户一个对象。继承它，并以你的应用使用的 schema 调用 `super(ctx, env, schema, options?)`。对象启动时创建 schema 中的表并添加新列。[快速上手](../../../README.zh-CN.md#3-配置云端)给出了一个完整的类。
+私有空间的 Durable Object 类：每个用户一个对象。继承它，并以你的应用使用的 schema 调用 `super(ctx, env, schema, options?)`。对象启动时创建 schema 中的表并添加新列。选项类型不对或超出下面给出的范围时，对象启动时抛错。[快速上手](../../../README.zh-CN.md#3-配置云端)给出了一个完整的类。
 
 | 选项 | 类型 | 说明 |
 |---|---|---|
@@ -331,23 +341,24 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 | 选项 | 类型 | 说明 |
 |---|---|---|
-| `writeQuota` | `{ rate, burst }` | 上传的行改动的速率限制：每秒补充 `rate` 行，最多 `burst` 行。不传时不限。见[上传配额](limits.md#上传配额)。 |
-| `dailyWrites` | `number` | 每个 UTC 日上传产生的计费行写入上限。第二天恢复上传。不传时不限。见[上传配额](limits.md#上传配额)。 |
-| `connections` | `number` | 最大并发连接数，正整数，默认 32。用户设备多时调大。见[连接数](limits.md#连接数)。 |
-| `exporters` | `{ name: Exporter }` | 把空间复制到另一个数据库的导出器。见[导出](../../guides/zh-CN/exports.md)。 |
-| `exportDelay` | `number` | 一次写入到它被导出之间的毫秒数，默认 60,000。 |
-| `exportBudget` | `number` | 一次 alarm 导出的最长时间，单位毫秒，默认 600,000。超时未应答的导出器这次尝试失败，按退避重试。 |
+| `writeQuota` | `{ rate, burst }` | 上传的行改动的速率限制：每秒补充 `rate` 行，最多 `burst` 行，两者都必须是有限正数，其他值会让对象启动时抛错。不传时不限。见[上传配额](limits.md#上传配额)。 |
+| `dailyWrites` | `number` | 每个 UTC 日上传产生的计费行写入上限，必须是有限正数，其他值会让对象启动时抛错。第二天恢复上传。不传时不限。见[上传配额](limits.md#上传配额)。 |
+| `connections` | `number` | 最大并发连接数，正整数，默认 32；其他值会让对象启动时抛错。用户设备多时调大。见[连接数](limits.md#连接数)。 |
+| `exporters` | `{ name: Exporter }` | 把空间复制到另一个数据库的导出器，比如 [`d1Exporter`](#d1exporterdb-id--tables-)。见[导出](../../guides/zh-CN/exports.md)。 |
+| `exportDelay` | `number` | 一次写入到它被导出之间的毫秒数，默认 60,000。导出失败后至少 1 秒再重试，间隔逐次翻倍，最长 1 小时。必须不小于 0，且足够小，使导出时间早于 2262 年，否则对象启动时抛错。 |
+| `exportBudget` | `number` | 一次 alarm 开始导出调用的时间，单位毫秒，默认 600,000；到点时仍在进行的调用会做完，下一次 alarm 接着导出。一次调用超过这么久、或到 alarm 开始后 14 分钟仍未应答，这次尝试失败，按退避重试。最大 780,000，让在它末尾开始的一块仍有一分钟完成它的调用，否则对象启动时抛错。 |
 
 </details>
 
-- **已退役的表在 30 天后删除**，从这张表首次退役时算起，留出撤销失误的时间。已退役的列留在存储中，不再使用。
+- **已退役的表在 30 天后删除**，从这张表首次退役时算起，留出时间把它的行从存储中复制出来。已退役的列留在存储中，不再使用。
+- **退役不能回滚。** 仍然声明已退役名字的发布（比如上一个发布）会在每个记录了它已退役的空间里抛错：请改为向前发布。见[升级](../../guides/zh-CN/upgrading.md)。
 - **不要覆盖 `alarm()` 或调用 `setAlarm`。** Syncline 管理对象唯一的 alarm，导出和你自己的定时任务共用它。
 - **下面的方法是 protected 的。** 从你自己的方法中调用它们；无法通过 RPC 访问。
 
 #### 云端表
 
 - 云端定义要声明同步表的每一列，存储类型、默认值和主键都要相同。否则对象启动时抛错。
-- 主键列的顺序就是表声明列的顺序，所以按 schema 中的顺序声明它们。
+- 主键列的顺序就是 `primaryKey()` 列出它们的顺序，所以要按 schema 中的顺序列出。
 - 设备永远收不到只在云端的列。只改变只在云端的列的服务端写入，仍会把这一行重新发给设备，所以把经常变化的值放在只有云端才有的表里。
 - 只在云端的列使用 `text()`、`integer()`、`real()` 或 `blob()` 类型。[其他声明在已有的表上会失败](edge-cases.md#类型不常见的只在云端的列在已有的表上会失败)。
 
@@ -379,8 +390,9 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 `resubmit(client, id, changes?)` 重新执行一条被暂扣的写入。传入 `changes` 替换原有改动，传入 `[]` 丢弃这条写入。以下情况它会抛错：
 
 - 这条写入已不再被暂扣；
-- 改动（传入的或原有的）无法读取，比如含有孤立代理项的文本；
+- 改动（传入的或原有的）无法读取，比如含有孤立代理项的文本，或与其列类型不同的值；
 - 改动涉及只读表；
+- 改动多次指向同一行；
 - 改动涉及已退役的表或列。上传会丢弃这些值，但重新提交不会：传入不含它们的 `changes`。
 
 [被暂扣的写入](errors.md#被暂扣的写入)描述了完整流程。
@@ -390,6 +402,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 你自己的定时器。`schedule(name, at)` 让对象最迟在 `at`（epoch 毫秒）调用 `scheduled(name)`，`unschedule(name)` 取消它。通过覆盖 `scheduled` 处理这些调用：`protected override scheduled = (name) => …`。
 
 - **名字**不能以 `syncline:` 开头，并且必须是格式正确的文本，不含孤立代理项。
+- **`at`** 必须是不小于 1、不超过 9,223,372,036,854 的数（2262 年，Cloudflare 接受的最晚闹钟时间），否则 `schedule` 会抛错。想尽快执行就传 `Date.now()`。
 - **一次 `schedule` 可能让 `scheduled(name)` 运行不止一次**：如果对象在运行期间被重置，它会再运行一次。让它可以安全地重复执行。
 - **它抛出的错误会被报告，不会重试。** 见[云端代码中的错误](errors.md#云端代码中的错误)。
 - **给它对其他服务的请求设置超时。** 它运行期间到期的定时工作要等它返回，比如导出、后台步骤，以及共享空间重试的实时更新。
@@ -408,18 +421,36 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 ```
 
 - **`namespace`** 是你的 `SynclineSpace` 类的 Durable Object 命名空间。
-- **`verify(token)`** 对你接受的 token 返回 `{ space, expiresAt }`，`expiresAt` 为 epoch 毫秒；返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。
+- **`verify(token)`** 对你接受的 token 返回 `{ space, expiresAt }`，`expiresAt` 为 epoch 毫秒；返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。JWT 可以用 [`jwtVerifier`](#jwtverifieroptions) 构建它。
 - **拒绝 token 要返回 `undefined`，不要抛错。** 捕获你的 token 库对过期或无效 token 抛出的错误。除非你的 `fetch` 捕获了它，`verify` 抛出的错误得到的是 500 而不是 401 应答：设备的 `downloadError` 显示 500，Web 上只显示网络错误，你的 Worker 每次尝试都会记录一个未捕获的错误。
-- **`expiresAt` 不是有限数时它会抛错**：这是 `verify` 的错误。
+- **`verify` 返回无法传递的 `space` 或 `expiresAt` 时它会抛错**：这是 `verify` 的错误。`space` 必须是非空文本，不含 NUL、换行、孤立代理，首尾没有空格或 Tab，否则把它带给对象的请求头装不下。`expiresAt` 必须是有限正数。
 - **任何来源的 Web 应用都能通过它同步。** 它应答浏览器的 CORS 预检请求，并允许任何来源读取它的响应。
 
 ### `restoreSpace(namespace, name, at)`
 
-把私有空间 `name` 恢复到最近 30 天内的时间 `at`（epoch 毫秒）。共享空间不能恢复。
+把私有空间 `name` 恢复到最近 30 天内的时间 `at`（epoch 毫秒）。共享空间不能恢复。`name` 为空，或 `at` 不是有限正数时，它会抛错。
 
-- **对象可能没有重启时它被拒绝**，比如连接中断之后。恢复会保持待执行状态，在对象下次启动时生效，所以请再调用一次。
+- **恢复可能没有生效时它被拒绝**，比如连接中断之后，或同时进行的另一次调用安排的恢复先生效了。再调用它，直到它成功。
 - **在已经生效的恢复之后再调用，会再次恢复到 `at`**，丢弃此后的写入。
 - **导出器只在空间的下一次写入时带着 `reset` 重新导出。** 见[重建或恢复之后](../../guides/zh-CN/exports.md#重建或恢复之后)。
+
+### `eraseSpace(namespace, name)`
+
+删除私有空间 `name` 在云端存储的一切：它的行（包括只有云端才有的表）、历史和它安排的任务。用户删除账号时用它。`name` 为空时它会抛错。
+
+- **先拒绝这个用户的 token。** 只要 `verify` 还接受某台设备的 token，那台设备上还在等待的写入就会再次上传，把它们的行重新写回来。JWT 在过期前一直有效，所以要让 `verify` 根据已删除用户的名单（比如一张 D1 表）拒绝这个用户，名单至少保留到他的 token 全部过期。
+- **token 仍被接受的设备会重新下载全部数据。** 它们的连接会关闭，这次下载会删除设备上的行。
+- **导出目的地保留它们的行**，直到这个空间再次被写入。请自己删除目的地里这个空间的行；D1 要[挡住迟到的块](../../guides/zh-CN/exports.md#重建或恢复之后)。
+- **30 天内 `restoreSpace` 能把它恢复回来。** 超过 30 天，数据就没有了。
+- **空间可能没有被删除时它被拒绝**，比如连接中断之后，或同时进行的 `restoreSpace` 调用安排的恢复先生效了。再调用它，直到它成功。
+
+### `d1Exporter(db, id, { tables })`
+
+返回一个导出器，把 `id` 指向的私有空间复制到 D1 数据库 `db`。`tables` 把每张导出的同步表映射到它的 D1 表：`{ note: 'exported_note' }`。把它传给 `exporters`。
+
+- **D1 表由你自己创建。** 每张表有一个 `space` 列，加上所有同名的同步列，主键是 `space` 加上同步表的主键。同步列不能叫 `space`。`syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` 按 `tables` 保存每个空间的位置。修改 `tables` 后，每个空间从头导出。
+- **D1 表缺少某个同步列时，导出失败**，并不断重试，直到你加上这一列。离开同步的列被置为 null。
+- **一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库**，并用 `getByName` 访问空间。见[导出到 D1](../../guides/zh-CN/exports.md#导出到-d1)。
 
 ### 共享空间
 
@@ -448,18 +479,18 @@ export const shared = {
 | 字段 | 说明 |
 |---|---|
 | `schema` | 空间的表。 |
-| `rules` | 桶规则：规则名 → 表名 → `{ where?, by? }`。见[桶规则](../../guides/zh-CN/bucket-rules.md)。 |
-| `shards` | 广播分片数，默认 16。修改前先读[共享空间](limits.md#共享空间)。 |
-| `chunkRows` | 新设备起步用的保存点之间被修改的行数，默认 1,000。 |
+| `rules` | 桶规则：规则名 → 表名 → `{ where?, by? }`；有其他键会抛错。见[桶规则](../../guides/zh-CN/bucket-rules.md)。 |
+| `shards` | 广播分片数，默认 16，必须是不超过 10,000 的正整数，否则 `forwardShared` 和共享空间会抛错。修改前先读[共享空间](limits.md#共享空间)。 |
+| `chunkRows` | 新设备起步用的保存点之间被修改的行数，正整数，默认 1,000；其他值会让对象启动时抛错。 |
 
 - **`where`** 是一个静态 SQL 谓词，只读取该表的列。
-- **`by`** 列出桶列：整数或文本类型的同步列。
+- **`by`** 列出桶列：整数或文本类型的同步列，每列一次。
 - **一行属于桶 `[ruleName, ...byValues]`**，条件是它满足 `where`，且它的桶列都不为 null。
 - **规则需要一个名字和至少一张表**，规则中的表声明的 `by` 列数量相同、类型相同。
 
 #### `SynclineSharedSpace`
 
-共享空间的 Durable Object 类。继承它，并调用 `super(ctx, env, { ...definition, broadcast, cloud?, validation?, onEvent?, retired? })`。
+共享空间的 Durable Object 类。继承它，并调用 `super(ctx, env, { ...definition, broadcast, cloud?, validation?, onEvent?, retired? })`。选项类型不对或超出范围时，对象启动时抛错。
 
 ```ts
 export class SharedSpace extends SynclineSharedSpace<Env> {
@@ -476,7 +507,7 @@ export class SharedSpace extends SynclineSharedSpace<Env> {
 
 #### `SynclineBroadcast`
 
-广播分片的 Durable Object 类，分片持有设备的实时连接。继承它，并调用 `super(ctx, env, sharedNamespace, onEvent?)`。
+广播分片的 Durable Object 类，分片持有设备的实时连接。继承它，并调用 `super(ctx, env, sharedNamespace, onEvent?)`。没有命名空间，或 `onEvent` 不是函数时，对象启动时抛错。
 
 ```ts
 export class SharedBroadcast extends SynclineBroadcast<Env> {
@@ -518,7 +549,7 @@ export class SharedEntry extends SynclineSharedEntry<Env> {
 - **`verify(token)`** 对你接受的 token 返回 `{ buckets, expiresAt }`，返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。与 `forward` 相同，拒绝要返回 `undefined`，不要抛错。
 - **`entry` 就是 `ctx.exports.<YourEntry>` 本身。** Syncline 以订阅作为 props 调用它，不带 props 访问入口会抛错。
 - **`buckets`** 是用户读取的桶：`[ruleName, ...params]`，文本列用字符串，整数列用数字。
-- **`verify` 出错时它会抛错**：桶违反规则、桶超过 256 字节、订阅按 JSON 编码后超过 8,192 字节，或 `expiresAt` 不是有限数。
+- **`verify` 出错时它会抛错**：桶违反规则、桶超过 256 字节、订阅按 JSON 编码后超过 8,192 字节，或 `expiresAt` 不是有限正数。
 - **任何来源的 Web 应用都能通过它同步**，与 `forward` 相同。
 
 ### 安全
@@ -530,3 +561,33 @@ export class SharedEntry extends SynclineSharedEntry<Env> {
 ### 类型
 
 `SynclineEvent`（`onEvent` 收到的事件；见[事件](errors.md#事件)）、`Transaction`（`mutate` 的 `tx`）、`Exporter`（`{ position(): Promise<string | undefined>; write({ from, next, reset, patch }): Promise<void> }`）、`Identity`（`{ space, expiresAt }`）、`SharedIdentity`（`{ buckets, expiresAt }`）、`Bucket`、`BucketRules`、`Change`（一次写入中改动的一行）、`ValidationError`。
+
+## `syncline/cloudflare/jwt`
+
+### `jwtVerifier(options)`
+
+返回一个校验 JWT 的函数，用作 `forward` 和 `forwardShared` 的 `verify`。你的 Worker 需要安装 `jose` 6.2 或更高版本。
+
+```ts
+export async function verifyToken(token: string, secret: string): Promise<User | undefined> {
+  return jwtVerifier<Omit<User, 'expiresAt'>>({ secret })(token);
+}
+```
+
+这个函数解析为 token 的 claims 加上 `expiresAt`（它的 `exp`，epoch 毫秒），或者解析为 `undefined` 以拒绝这个 token。把 claims 映射成 `{ space, expiresAt }` 或 `{ buckets, expiresAt }`。
+
+| 选项 | 类型 | 说明 |
+|---|---|---|
+| `jwks` | `string \| URL` | 你的身份提供方的密钥集（JWKS）的 URL，比如 Auth0、Clerk、Firebase 或 Supabase。 |
+| `secret` | `string` | 你自己的登录接口签发的 HS256 token 的密钥。其他算法的 token 会被拒绝。`jwks` 和非空的 `secret` 二选一。 |
+| `issuer` | `string \| string[]` | token 必须写明的签发方。用 `jwks` 时必填：Firebase 这样的身份提供方用同一个密钥集签发所有项目的 token，签发方才能指明是你的项目，比如 `https://securetoken.google.com/<projectId>`。用 `secret` 时不填就不检查。 |
+| `audience` | `string \| string[]` | token 必须写明的受众。不填时不检查。如果你的身份提供方用同一个签发方为多个 API 或应用签发 token（比如 Auth0 和 Google 登录），请设置它：不设置时，发给其中另一个的 token 也会被接受。 |
+
+- **创建时会抛错**，如果既没有密钥也没有密钥集 URL、两者都给了、用了 `jwks` 却没给 `issuer`，或者某个选项类型不对。
+- **它拒绝没有 `exp` 的 token**，也拒绝签名不对、已经过期、或写明其他签发方或受众的 token。
+- **它不容许时钟偏差。** 按 Worker 的时钟，token 从 `exp` 那一刻起被拒绝；带 `nbf` 的 token 在 `nbf` 之前也被拒绝。所以 Worker 的时钟比签发方慢时，带 `nbf` 的 token 会被短暂拒绝，设备随后重试。你自己的接口签发 token 时不要写 `nbf`。
+- **拉取不到密钥集时，它返回的 Promise 会 reject。** 这样身份提供方故障时应答 500，在你的 Worker 日志里是一个服务端错误，而不是 401，后者看起来像 token 有问题。两种情况设备都会重试。
+- **使用 `jwks` 时，在 `fetch` 之外只创建一次，**让各个请求共用它缓存的密钥集。密钥集 10 分钟后会重新拉取；遇到用它没有的密钥签名的 token 时，最多每 30 秒重新拉取一次。
+- **没有 `kid` 的 token 会被拒绝**，如果密钥集里有多个密钥与它匹配。
+- **类型参数标注你期望的 claims 类型。** 运行时不检查。
+- **它无法在 token 过期前吊销它。** 要提前拒绝某个用户，比如在 [`eraseSpace`](#erasespacenamespace-name) 之前，在 `verify` 里调用它之后再查一遍被拒用户的名单。

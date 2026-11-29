@@ -1,5 +1,5 @@
 //! Validates modified rows against table declarations (beyond integrator's Standard Schema): checks values stored in SQLite against declarations—storage class, non-null,
-//! boolean restricted to 0 or 1, enums, length, JSON; synced table primary key serialized to JSON must not exceed limit. Validates the entire row after write, even if only a single column was modified.
+//! boolean restricted to 0 or 1, timestamps within the range of a Date, enums, length, JSON; synced table primary key serialized to JSON must not exceed limit. Validates the entire row after write, even if only a single column was modified.
 //! Standard Schema decodes values according to Drizzle columns, checked by JS on the read row.
 //! What it should not know: who wrote the row, what to do on mismatch.
 //! @see <https://sqlite.org/json1.html#jvalid>
@@ -82,7 +82,10 @@ fn problem(column: &Column, value: &Value, valid_json: bool) -> Option<String> {
         }
         Storage::Integer => match number {
             #[expect(clippy::cast_precision_loss, reason = "2^53 - 1 is exactly representable in f64")]
-            Some(number) if number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER as f64 => None,
+            Some(number) if number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER as f64 => column
+                .date_range
+                .is_some_and(|range| number.abs() > range)
+                .then(|| "must be within the range of a Date".to_owned()),
             _ => fails("must be an integer"),
         },
         // SQLite stores infinity, but JSON serializes it as null: becomes NULL on cloud after upload causing mismatch, so only finite numbers accepted.
@@ -102,7 +105,7 @@ fn problem(column: &Column, value: &Value, valid_json: bool) -> Option<String> {
             if let Some(length) = column.length
                 && text.encode_utf16().count() > length
             {
-                return Some(format!("exceeds {length} characters"));
+                return Some(format!("exceeds {length} UTF-16 code units"));
             }
             if column.json && !valid_json {
                 return fails("must be valid JSON");
@@ -186,6 +189,18 @@ mod tests {
     }
 
     #[test]
+    fn text_length_counts_utf16_code_units() {
+        let db = opened("'w1', NULL, NULL, NULL, NULL, '😀a', '{}'");
+        let Err(Error::Invalid { issues, .. }) = check(&db, &table(), true, &key("w1")) else {
+            panic!("an emoji and a letter are 3 code units, past a length of 2, though 2 characters")
+        };
+        assert_eq!(
+            issues.into_iter().map(|issue| issue.message).collect::<Vec<_>>(),
+            ["exceeds 2 UTF-16 code units"]
+        );
+    }
+
+    #[test]
     fn reports_issues_for_each_column_with_field_path() {
         let db = opened("'w1', 1.5, 2, 1e999, 'running', 'abc', '{bad'");
         let Err(Error::Invalid { table: name, issues }) = check(&db, &table(), true, &key("w1")) else {
@@ -198,7 +213,7 @@ mod tests {
             ("doneField", "must be 0 or 1"),
             ("weightField", "must be a finite number"),
             ("kindField", "must be one of: standard, custom"),
-            ("codeField", "exceeds 2 characters"),
+            ("codeField", "exceeds 2 UTF-16 code units"),
             ("extraField", "must be valid JSON"),
         ];
         assert_eq!(

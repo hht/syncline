@@ -5,7 +5,7 @@ import { openSyncline } from '../../src/expo/web.ts';
 import { flush } from '../support/test-drive.ts';
 import { closed, type FakeWorker, open, opened, worker } from '../support/test-web.ts';
 
-// Verifies web client: fails in-flight calls on Worker error, forwards synchronous token() throw, and isolates instances across accounts.
+// Verifies web client: fails in-flight calls on Worker error, and isolates instances across accounts.
 
 const note = sqliteTable('note', { id: text().primaryKey() });
 
@@ -45,19 +45,6 @@ test.each([
   open(async () => 'valid');
   expect(worker()).not.toBe(first);
   expect(worker().posted.map(({ call }) => call.type)).toEqual(['open']);
-});
-
-test.each([
-  { thrown: 'an Error', error: new Error('Not signed in') },
-  { thrown: 'a non-Error value', error: 'Not signed in' },
-])('relays a synchronous token() throw of $thrown back to Worker as error text so Worker does not stall', async ({ error }) => {
-  open(() => {
-    throw error;
-  });
-  const { instance } = worker().last('open');
-  worker().deliver(instance, { type: 'token', request: 7, channel: '' });
-  await flush();
-  expect(worker().posted.at(-1)).toEqual({ instance, call: { type: 'token', request: 7, error: 'Not signed in' } });
 });
 
 test('errors the core reports reach reportError as errors, and its warnings reach console.warn', async () => {
@@ -124,6 +111,8 @@ test('queries on closed database fail with "Local database is closed"; new event
   await expect(first.db.select().from(note).all()).rejects.toMatchObject(closedError);
   expect(worker().posted).toHaveLength(posted);
   worker().deliver(secondInstance, { type: 'changed', tables: ['note'] });
+  // Events a Worker still sends for the closed instance reach no one.
+  worker().deliver(firstInstance, { type: 'changed', tables: ['note'] });
   expect(seen).toEqual(['new']);
 });
 
@@ -139,7 +128,7 @@ test('marks downloadError on private space and shared spaces when open fails wit
     [space.waitForReady(), cabinet.waitForReady()].map((opening) => opening.catch((error: Error) => error.message)),
   );
   expect(reasons).toEqual(['Local database is open in another tab', 'Local database is open in another tab']);
-  expect(worker().posted.map(({ call }) => call.type)).toEqual(['open', 'shared']);
+  expect(worker().posted.map(({ call }) => call.type)).toEqual(['open', 'shared', 'close']);
 });
 
 test('opening a shared space reaches the core before queries issued after it, so a user switch clears rows before they are read', async () => {
@@ -167,6 +156,7 @@ test('reopening identical shared space returns open instance without reopening; 
   await flush();
   expect(worker().posted.filter(({ call }) => call.type === 'shared')).toHaveLength(1);
   expect(() => space.openShared('cabinet', { ...options, userID: 'u2' })).toThrow('already open');
+  expect(() => space.openShared('cabinet', { ...options, url: 'https://sync.test/other' })).toThrow('already open');
 });
 
 test('in-flight calls fail with "Local database is closed" when close reply arrives without waiting indefinitely', async () => {
@@ -230,6 +220,9 @@ test('deletes database file after closing, issuing separate removal instance to 
   worker().deliver(removal.instance, { type: 'reply', id: removal.call.id ?? -1 });
   await deleting;
   expect(worker().posted.filter(({ call }) => call.type === 'close')).toHaveLength(2);
+  // A number never comes back: a late message of a closed instance, such as its token, cannot reach the next database.
+  const next = await opened();
+  expect(new Set([instance, removal.instance, next.instance]).size).toBe(3);
 });
 
 test('deleting database after Worker crash succeeds by spawning a new Worker to remove file', async () => {

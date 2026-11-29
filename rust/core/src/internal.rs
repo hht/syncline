@@ -110,6 +110,14 @@ pub fn cookie(db: &Connection, space: &str) -> rusqlite::Result<Option<Cookie>> 
         .optional()
 }
 
+/// Helper opening an in-memory database holding the internal tables in tests
+#[cfg(test)]
+pub(crate) fn prepared_in_memory() -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    prepare(&db).unwrap();
+    db
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,15 +1,17 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import type { CloudStorage } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
+import { bindings, bound } from '../support/test-bindings.ts';
 import { item, itemRow, problems, readBack, valueTables } from '../support/test-values.ts';
 import { object, space } from '../worker/test-space.ts';
 
 // Server writes on Durable Object SQL: values read back as written, or the write throws, including text starting with U+FEFF.
-// Bound numbers are reals.
+// Bound values follow {@link bindings}.
 
 test('server writes on Durable Object SQL: values read back unchanged, or the write throws', async () => {
   await runInDurableObject(object(space()), async (_, state) => {
@@ -36,9 +38,27 @@ test('server writes on Durable Object SQL: values read back unchanged, or the wr
   });
 });
 
-test('Durable Object SQL binds every number as a real, which the cloud test double copies (test/sqlite-wasm.test.ts)', async () => {
+test('Durable Object SQL binds a number as a real, bytes as a blob, and other values as their text, which the cloud test double copies', async () => {
   await runInDurableObject(object(space()), async (_, state) => {
-    const bound = state.storage.sql.exec("SELECT typeof(?) AS type, ? || '' AS text", 5, 5).toArray();
-    expect(bound).toEqual([{ type: 'real', text: '5.0' }]);
+    const exec = (query: string, ...values: unknown[]) => state.storage.sql.exec(query, ...(values as SqlStorageValue[]));
+    expect(bindings.map(([value]) => bound(exec, value))).toEqual(bindings.map(([, read]) => read));
+  });
+});
+
+// Validation scans JSON text outside its strings with a regular expression, whose backtracking over one long string could exhaust the
+// stack before the 2 MB row limit.
+test('a JSON value holding one string near the row limit passes validation in the Workers runtime', async () => {
+  const doc = sqliteTable('doc', { id: text().primaryKey(), body: text({ mode: 'json' }) });
+  await runInDurableObject(object(space()), async (_, state) => {
+    const storage = state.storage as unknown as CloudStorage;
+    defineTables(storage, [doc]);
+    const body = { text: 'x'.repeat(1_900_000) };
+    const cloud = new Space(storage, [doc]);
+    cloud.mutate((tx) => tx.insert(doc, { id: 'd1', body }));
+    expect(drizzle(state.storage).select().from(doc).all()).toEqual([{ id: 'd1', body }]);
+    // The same validation refuses nesting past SQLite's 1000 levels, so the value above was scanned
+    let deep: unknown = 1;
+    for (let level = 0; level < 1001; level += 1) deep = [deep];
+    expect(() => cloud.mutate((tx) => tx.insert(doc, { id: 'd2', body: deep }))).toThrow('must be valid JSON');
   });
 });

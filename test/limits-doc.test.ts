@@ -1,15 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defaultShards, reconnectRate } from '../src/cloud/broadcast.ts';
-import { Buckets, bucketBytes, rulesPerTable } from '../src/cloud/buckets.ts';
+import { defaultShards, maxShards, reconnectRate } from '../src/cloud/broadcast.ts';
+import { Buckets, bucketBytes } from '../src/cloud/buckets.ts';
 import { commitFloor, nameBytes, readRows, sharedWriteRows } from '../src/cloud/limits.ts';
 import { defaultConnections } from '../src/cloud/server.ts';
 import { defaultRows } from '../src/cloud/shared.ts';
 import { Space } from '../src/cloud/space.ts';
 import { receiveTimeout as shellReceiveTimeout } from '../src/expo/shell.ts';
 import { defaultExportBudget, defaultExportDelay, maxExportDelay } from '../src/features/exports.ts';
-import { keyBytes, subscriptionBytes, tableNameChars, writeBytes, writeKeyBytes, writeRows } from '../src/protocol/limits.ts';
+import {
+  keyBytes,
+  maxTextLength,
+  subscriptionBytes,
+  tableNameChars,
+  writeBytes,
+  writeKeyBytes,
+  writeRows,
+} from '../src/protocol/limits.ts';
 import {
   expired,
   invalidPush,
@@ -22,7 +30,7 @@ import {
   unsupportedMessage,
 } from '../src/protocol/messages.ts';
 import { versionMismatch } from '../src/protocol/version.ts';
-import { valueBytes, valueChars } from '../src/sqlite/storage.ts';
+import { statementBytes, valueBytes, valueChars } from '../src/sqlite/storage.ts';
 import { schemaMismatch } from '../src/tables/declaration.ts';
 import { rustLimits } from './support/test-rust.ts';
 import { cloudStorage } from './support/test-storage.ts';
@@ -63,6 +71,22 @@ const kb = (bytes: number) => `${bytes / 1000} KB`;
 const thousands = (value: number) => count(Math.floor(value / 1000) * 1000);
 
 const note = sqliteTable('note', { id: text().primaryKey() });
+
+/** The most rules without a filter or bucket columns a table of two columns takes. */
+function mostRules() {
+  const pair = sqliteTable('pair', { id: text().primaryKey(), status: text() });
+  const accepts = (count: number) => {
+    try {
+      new Buckets([pair], Object.fromEntries(Array.from({ length: count }, (_, n) => [`r${n}`, { pair: {} }])));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let most = 0;
+  for (let step = 4096; step >= 1; step /= 2) if (accepts(most + step)) most += step;
+  return most;
+}
 
 /**
  * Row writes billed for uploading `writes` writes changing `rows` rows each of a table without indexes, as the daily cap counts them:
@@ -109,12 +133,12 @@ const stated = [
   `at most ${count(bucketBytes)} bytes per bucket`,
   `That is about ${Math.round(subscriptionBytes / bucketEntry / 10) * 10} buckets when rules have one UUID parameter.`,
   `(\`#${defaultShards - 1}\` with the default ${count(defaultShards)} shards), fits in ${count(nameBytes)} bytes (UTF-8)`,
-  `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`)`,
+  `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`), and at most ${count(maxShards)}.`,
   // Cloudflare allows 10,000 subrequests per invocation by default, and a publish calls every shard.
   // @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
   `One request can await about ${count(Math.floor(10_000 / defaultShards))} publishes`,
   `Each rule with a filter or bucket columns adds ${ruleIndexes} billed row write per insert`,
-  `A table can belong to at most ${count(rulesPerTable)} rules.`,
+  `fits in one ${kb(statementBytes)} statement: about ${count(Math.floor(mostRules() / 100) * 100)} rules without a filter or bucket columns`,
   `recorded every ${count(defaultRows)} modified rows by default (\`chunkRows\`)`,
   `in steps of up to ${count(readRows)} rows`,
   // Timing
@@ -142,6 +166,7 @@ const stated = [
   `up to about ${(writeBytes / slowestRate / 3600).toFixed(1)} hours for one ${mib(writeBytes)} write`,
   `in a bucket over ${count(bucketBytes)} bytes`,
   `Integer columns hold values within ±${count(safeInteger)}`,
+  `holds at most that many UTF-16 code units. The length must be a whole number from 1 to ${count(maxTextLength)}, or the table throws`,
   `between ${renewBefore / 60_000} and ${minutes(renewBefore + renewSpread)} before its token expires`,
   `only when the token had more than ${minutes(renewBefore + renewSpread)} left`,
   `closes the connection with code ${expired}, which shows in \`downloadError\``,
@@ -168,8 +193,14 @@ const outside = [
   'a compatibility date of 2026-04-07 or later',
   'object storage such as R2',
   'such as `text({ length: 40 })`',
+  'a boolean, null, or a `Uint8Array`',
+  // Measured on Durable Objects, comparing tables with and without rowids.
+  'A row of about 1,000 to 1,500 bytes, primary key included, spills into a 4 KB page of its own and takes about 2 to 4.3 times the storage of a plain table (3.3 times for rows of 1,000 characters, measured on Cloudflare), so the space reaches 10 GB sooner. Other rows take at most about 12% more',
+  'so adding a row bills 1 row written.',
   'A site keeps at most 5 databases',
   "While an app's backup data is over 25 MB",
+  // What the largest download chunk comes to.
+  'keeps receiving its chunk, up to about 15 MB, then drops it.',
 ];
 
 test.each(stated)('limits.md or edge-cases.md states: %s', (sentence) => {

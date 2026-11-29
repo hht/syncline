@@ -45,4 +45,8 @@ export type Events = (event: SynclineEvent) => void;
 export const quiet: Events = () => undefined;
 
 /** Wraps integrator callback in isolation: exceptions do not disrupt sync (pushes still confirm, exports still advance), and errors are logged without becoming fatal. */
-export const isolated = (events: Events): Events => (events === quiet ? quiet : (event) => notifyAll([events], event));
+export const isolated = (events: Events): Events => {
+  // A value of another type would throw on every event, which isolation then reports as the callback failing
+  if (typeof events !== 'function') throw new TypeError(`onEvent must be a function, got ${String(events)}`);
+  return events === quiet ? quiet : (event) => notifyAll([events], event);
+};

@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
+import { PendingWritesError } from '../../src/expo/errors.ts';
 import { type Declaration, declare, schemaFingerprint } from '../../src/tables/declaration.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled, upload, write } from '../support/test-schema.ts';
@@ -43,6 +44,15 @@ async function synced() {
   return { cloud, space, storage, device };
 }
 
+test('a release retiring a column, opened by another user while the previous one has pending writes: refused before upgrading, so the column stays', async () => {
+  const storage = deviceStorage(createWorkbook);
+  const device = new Device(storage, [workbookWithRuns], { owner: 'alice' });
+  await write(device, (tx) => tx.insert(workbookWithRuns).values({ id: 'w1', runs: 6 }));
+  device.close();
+  expect(() => new Device(storage, [workbook], { owner: 'bob', retired: ['workbook.runs'] })).toThrow(PendingWritesError);
+  expect(storage.sql.exec('SELECT id, runs FROM workbook').toArray()).toEqual([{ id: 'w1', runs: 6 }]);
+});
+
 test('retired columns and tables: physically removed on open (including indexes on the columns), even with pending writes (rollback, remove, then replay); no longer synced, writes recorded earlier upload as-is', async () => {
   const { cloud, storage, device } = await synced();
   await write(device, (tx) => tx.update(workbookWithRuns).set({ note: 'front stamp', runs: 6 }).where(eq(workbookWithRuns.id, 'w1')));
@@ -81,6 +91,12 @@ test.for([
   { declared: 'local-only table', synced: [tag], localOnly: [workbookWithRuns], retired: 'workbook' },
 ])('declaring retired names ($declared): throws on open', ({ synced, localOnly, retired }) => {
   expect(() => new Device(deviceStorage(createWorkbook), synced, { localOnly, retired: [retired] })).toThrow(`retired names (${retired})`);
+});
+
+test('a retired column of a table the app keeps outside sync stays: only synced tables lose retired columns', () => {
+  const storage = deviceStorage(createWorkbook, 'CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT)');
+  new Device(storage, [workbook], { retired: ['notes.body'] }).close();
+  expect(columnsOf(storage, 'notes')).toEqual(['id', 'body']);
 });
 
 test('app rolls back to not recognizing tag and upgrades back: changes during rollback (including deletes) untracked, refetched entirely after upgrade, pending writes preserved and acknowledged as usual', async () => {

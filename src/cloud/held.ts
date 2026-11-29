@@ -33,10 +33,11 @@ export class HeldWrites {
   add(version: number, { client, id, reason }: Held, changes: unknown) {
     const text = JSON.stringify(changes);
     const at = Date.now();
-    for (let part = 0, start = 0; part === 0 || start < text.length; part += 1) {
+    // JSON.stringify returns text that is never empty, so one part at least is written, and well-formed, so it never ends in a high surrogate.
+    for (let part = 0, start = 0; start < text.length; part += 1) {
       let end = Math.min(text.length, start + valueChars);
       // Avoids splitting surrogate pairs: backs off one code unit if the boundary falls after a high surrogate.
-      if (end < text.length && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1;
+      if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1;
       this.#query('INSERT INTO _syncline_held VALUES (?, ?, ?, ?, ?, ?, ?)', client, id, part, version, reason, at, text.slice(start, end));
       start = end;
     }

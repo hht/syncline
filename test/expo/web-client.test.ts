@@ -9,8 +9,8 @@ import { closed, worker } from '../support/test-web.ts';
 
 const note = sqliteTable('note', { id: text().primaryKey() });
 
-/** Opens with options, answers the open call, and returns the space with its instance. */
-async function openedWith(options: Partial<Parameters<typeof openSyncline>[0]> = {}) {
+/** Opens with options, leaving the open call unanswered, and returns the space with its instance and the call. */
+function opening(options: Partial<Parameters<typeof openSyncline>[0]> = {}) {
   const space = openSyncline({
     name: 'web-test',
     schema: { note },
@@ -19,7 +19,12 @@ async function openedWith(options: Partial<Parameters<typeof openSyncline>[0]> =
     userID: 'u1',
     ...options,
   });
-  const { instance, call } = worker().last('open');
+  return { space, ...worker().last('open') };
+}
+
+/** Opens with options, answers the open call, and returns the space with its instance. */
+async function openedWith(options: Partial<Parameters<typeof openSyncline>[0]> = {}) {
+  const { space, instance, call } = opening(options);
   worker().deliver(instance, { type: 'reply', id: call.id ?? -1 });
   await flush();
   return { space, instance, open: call };
@@ -51,7 +56,7 @@ test('open carries the user ID, discardPending, and checksum budget given to ope
   for (const userID of [undefined, ''])
     expect(() =>
       openSyncline({ name: 'web-test', schema: {}, url: 'https://sync.test/space', token: async () => 'valid', userID: userID as string }),
-    ).toThrow('userID must be a non-empty string');
+    ).toThrow('userID must be a non-empty well-formed string');
 });
 
 test('connect carries the upload delay given to openSyncline, and nothing without one', async () => {
@@ -172,9 +177,30 @@ test('resync carries discardPending, false unless asked', async () => {
   expect(worker().last('resync').call).toMatchObject({ discardPending: true });
 });
 
+test.for([
+  ['sync', {}],
+  ['resync', { discardPending: true }],
+] as const)('%s aborted while the space still connects is never sent, so resync keeps the pending writes', async ([method, options]) => {
+  const { space, instance, call } = opening();
+  const controller = new AbortController();
+  const called = space[method]({ ...options, signal: controller.signal });
+  controller.abort(new Error('left the screen'));
+  await expect(called).rejects.toThrow('left the screen');
+  const posted = worker().posted.length;
+  worker().deliver(instance, { type: 'reply', id: call.id ?? -1 });
+  await replying(instance)();
+  expect(
+    worker()
+      .posted.slice(posted)
+      .map(({ call: { type } }) => type),
+  ).toEqual(['connect', 'start']);
+});
+
 test('opening a shared space with an empty name throws and leaves the private space status reporting', async () => {
   const { space, instance } = await openedWith();
-  expect(() => space.openShared('', { schema: {}, url: 'https://sync.test/cabinet' })).toThrow('Shared space name must not be empty');
+  expect(() => space.openShared('', { schema: {}, url: 'https://sync.test/cabinet' })).toThrow(
+    'Shared space name must be non-empty well-formed text',
+  );
   const status = { ...offline, connected: true, pending: 0, hasSynced: true, updateNeeded: false };
   worker().deliver(instance, { type: 'status', channel: '', status: { ...status, downloadError: undefined, uploadError: undefined } });
   expect(space.status()).toMatchObject(status);

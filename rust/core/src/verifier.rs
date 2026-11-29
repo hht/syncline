@@ -273,3 +273,41 @@ fn update(db: &Connection, fields: &[(&str, Value)]) -> rusqlite::Result<()> {
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: f64 = 3_600_000.0;
+    const COOKIE: Cookie = Cookie { version: 1, nonce: 1 };
+
+    /// Checksum start and rows a new pull from an idle device asks for at `now`.
+    fn asked(verifier: &mut Verifier, db: &Connection, now: f64) -> (Option<String>, Option<i64>) {
+        let asked = verifier.request(db, true, false, now).unwrap();
+        (asked.checksum, asked.checksum_rows)
+    }
+
+    #[test]
+    fn a_spent_daily_budget_asks_for_nothing_until_the_day_is_over() {
+        let db = crate::internal::prepared_in_memory();
+        let mut verifier = Verifier::new(Some(300.0)).unwrap();
+        let start = 100.0 * HOUR;
+        assert_eq!(asked(&mut verifier, &db, start), (Some(String::new()), Some(300)));
+        verifier.advanced(&db, COOKIE, None, start).unwrap();
+        // Past the minute in which an unanswered request is not repeated.
+        assert_eq!(asked(&mut verifier, &db, start + 60_000.0), (None, None));
+        assert_eq!(asked(&mut verifier, &db, start + 24.0 * HOUR), (Some(String::new()), Some(300)));
+    }
+
+    #[test]
+    fn the_budget_day_starts_at_the_first_request_not_at_a_landing_that_asked_nothing() {
+        let db = crate::internal::prepared_in_memory();
+        let mut verifier = Verifier::new(Some(300.0)).unwrap();
+        let start = 100.0 * HOUR;
+        verifier.advanced(&db, COOKIE, None, start).unwrap();
+        assert_eq!(asked(&mut verifier, &db, start + 12.0 * HOUR), (Some(String::new()), Some(300)));
+        verifier.advanced(&db, COOKIE, None, start + 12.0 * HOUR).unwrap();
+        assert_eq!(asked(&mut verifier, &db, start + 24.0 * HOUR + 60_000.0), (None, None));
+        assert_eq!(asked(&mut verifier, &db, start + 36.0 * HOUR), (Some(String::new()), Some(300)));
+    }
+}

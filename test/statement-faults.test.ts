@@ -269,7 +269,7 @@ test('reading which tables a query reads', async () => {
     let tables: string[] = [];
     const steps = [
       async () => {
-        tables = device.tablesOf('SELECT note FROM workbook');
+        tables = await device.tablesOf('SELECT note FROM workbook');
       },
     ];
     return { storage, steps, state: () => tables };

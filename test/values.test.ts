@@ -1,9 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import type { Space } from '../src/cloud/space.ts';
 import type { Device } from './support/test-device.ts';
-import { closeInstalled, failure, holds, installed, mutate, rows, synced, upload } from './support/test-roundtrip.ts';
+import { closeInstalled, failure, holds, installed, mutate, rows, synced, syncedPair, upload } from './support/test-roundtrip.ts';
 import { write } from './support/test-schema.ts';
 import { cloudStorage } from './support/test-storage.ts';
 import { type ItemWrite, item, itemChange, itemRow, problems, readBack, reading, updated } from './support/test-values.ts';
@@ -46,11 +46,7 @@ test('device writes: values read back unchanged on the writer, the cloud, anothe
   await fc.assert(
     fc
       .asyncProperty(itemRow, fc.option(itemChange, { nil: undefined }), async (row, change) => {
-        const { cloud, space, devices } = await synced(2);
-        const [phone, tablet] = devices;
-        if (!phone || !tablet) throw new Error('two devices');
-        const online = [phone.device, tablet.device];
-        const copies = [phone.storage, tablet.storage, cloud];
+        const { space, phone, tablet, online, copies } = await syncedPair();
 
         const error = await failure(() => write(phone.device, (tx) => tx.insert(item).values(asInsert(row))));
         judged(error, row);
@@ -120,19 +116,48 @@ test('NaN and invalid dates are refused: a device write throws and stores nothin
   expect(phone.device.private.pending()).toEqual([]);
 });
 
+// Drizzle reads a timestamp column as a Date, which holds times within 8.64e15 ms of 1970; a stored number past that reads as an invalid Date.
+// @see https://tc39.es/ecma262/#sec-time-values-and-time-range
+test('timestamp columns refuse numbers past the range of a Date: a device write throws, a server write throws', async () => {
+  const { cloud, space, devices } = await synced(1);
+  const [phone] = devices;
+  if (!phone) throw new Error('one device');
+  const edge = { id: 'edge', at: new Date(-8.64e15), atMs: new Date(8.64e15) };
+  await phone.device.write(async (execute) => execute('INSERT INTO item (id, at, atMs) VALUES (?, ?, ?)', ['edge', -8.64e12, 8.64e15]));
+  await mutate(space, (tx) => tx.insert(item, { ...edge, id: 'edge2' }), [phone.device]);
+  for (const [column, value] of [
+    ['at', 8.64e12 + 1],
+    ['atMs', -8.64e15 - 1],
+  ] as const) {
+    expect(
+      await failure(() => phone.device.write(async (execute) => execute(`INSERT INTO item (id, ${column}) VALUES ('far', ?)`, [value]))),
+    ).toMatch('must be within the range of a Date');
+    // A server write takes a Date, which cannot be past the range, so only SQL can give it such a number.
+    expect(await failure(() => space.mutate((tx) => tx.insert(item, asInsert({ id: 'far', [column]: sql`${value}` }))))).toMatch(
+      'must be within the range of a Date',
+    );
+  }
+  expect(await phone.device.query('SELECT id, at, atMs FROM item ORDER BY id', [])).toEqual([
+    ['edge', -8.64e12, 8.64e15],
+    ['edge2', -8.64e12, 8.64e15],
+  ]);
+  expect(cloud.sql.exec("SELECT id FROM item WHERE id = 'far'").toArray()).toEqual([]);
+});
+
 // SQLite has no boolean type, storing true and false as the integers 1 and 0
 // @see <https://sqlite.org/datatype3.html#boolean_datatype>
-test('query parameters bind booleans as 1 and 0, byte arrays as blobs, and infinities as reals; an array that is not bytes, or an object that is not an infinity (NaN would bind as NULL), is refused', async () => {
+test('query parameters bind booleans as 1 and 0, byte arrays as blobs, and infinities as reals, which read back as infinities; any other value is refused', async () => {
   const { devices } = await synced(1);
   const [phone] = devices;
   if (!phone) throw new Error('one device');
   expect(await phone.device.query('SELECT ?, ?', [true, false])).toEqual([[1, 0]]);
   expect(await phone.device.query('SELECT ? > 1e308, ? < -1e308', [Infinity, -Infinity])).toEqual([[1, 1]]);
+  expect(await phone.device.query('SELECT ?, ?, 1e999', [Infinity, -Infinity])).toEqual([[Infinity, -Infinity, Infinity]]);
   expect(await phone.device.query("SELECT typeof(?1), hex(?1), ?1 = x'00ff'", [Uint8Array.of(0, 255)])).toEqual([['blob', '00FF', 1]]);
-  expect(await failure(() => phone.device.query('SELECT ?', [[1, 256]]))).toMatch('BLOB parameter must be an array of bytes');
-  for (const value of [{ day: 1 }, { real: 'soon' }, { real: 'NaN' }, { real: '1.5' }, { real: 'Infinity', day: 1 }])
+  // A JSON array or object stands for a byte array or an infinity on the way to the core, so a caller's array or object would pass as one.
+  for (const value of [[1, 2], { real: 'Infinity' }, { day: 1 }, 1n, new ArrayBuffer(1), new Date(0)])
     expect(await failure(() => phone.device.query('SELECT ?', [value]))).toMatch(
-      'parameters must be number, text, boolean, null, byte array, or infinity',
+      'Parameter must be a number, text, a boolean, null, or a Uint8Array',
     );
 });
 

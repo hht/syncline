@@ -1,6 +1,9 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
+import { among, tryIndex } from '../../src/sqlite/sql.ts';
+import { valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled } from '../support/test-schema.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
@@ -24,4 +27,92 @@ test('escapes double and single quotes in index names during batch pull landing 
   expect(storage.sql.exec(`SELECT count(*) AS n FROM note WHERE quoted LIKE 'item%'`).toArray()[0]?.n).toBe(600);
   new Device(storage, [plain], { retired: ['note.quoted'] });
   expect(storage.sql.exec('SELECT * FROM note LIMIT 1').toArray()[0]).not.toHaveProperty('quoted');
+});
+
+// SQLite runs an index's filter per row, refusing there what a compiled query takes.
+test('tryIndex throws what SQLite throws running a filter in an index on a row of nulls, and leaves storage and the enclosing transaction as they were', () => {
+  const storage = cloudStorage('CREATE TABLE project (id TEXT PRIMARY KEY, status TEXT NOT NULL)');
+  storage.sql.exec("INSERT INTO project VALUES ('p1', 'a')");
+  const run = (where: string) => () => tryIndex(storage, 'project', ['id'], where);
+  // Durable Object SQL limits LIKE and GLOB patterns to 50 bytes.
+  const pattern = (bytes: number) => `'${'a'.repeat(bytes)}'`;
+  for (const [where, error] of [
+    ["date('now') > '2000'", 'non-deterministic use of date() in an index'],
+    ['unixepoch() > 0', 'non-deterministic use of unixepoch() in an index'],
+    ['status > CURRENT_TIMESTAMP', 'non-deterministic functions prohibited in partial index WHERE clauses'],
+    ['random() > 0', 'non-deterministic functions prohibited in partial index WHERE clauses'],
+    [`status LIKE ${pattern(51)}`, 'LIKE or GLOB pattern too complex'],
+    [`status GLOB ${pattern(51)}`, 'LIKE or GLOB pattern too complex'],
+    ['nope = 1', 'no such column: nope'],
+  ] as const)
+    expect(run(where), where).toThrow(error);
+  const schema = () => storage.sql.exec('SELECT type, name, sql FROM sqlite_schema ORDER BY name').toArray();
+  const before = schema();
+  storage.transactionSync(() => {
+    storage.sql.exec("INSERT INTO project VALUES ('p2', 'b')");
+    for (const where of [`status LIKE ${pattern(50)}`, "date(status) > '2000'", "status = 'a'"]) expect(run(where), where).not.toThrow();
+    expect(run("date('now') > '2000'")).toThrow();
+  });
+  // Unchecked: a part of the filter the row of nulls skips.
+  expect(run("status = 'a' AND date('now') > '2000'")).not.toThrow();
+  expect(schema()).toEqual(before);
+  expect(storage.sql.exec('SELECT id FROM project ORDER BY id').toArray()).toEqual([{ id: 'p1' }, { id: 'p2' }]);
+});
+
+// Every other query running a filter reads the table under its own name, so a filter may name its columns through it. The table steps
+// aside for the check, past what reads it: references, indexes, views, and triggers.
+test('tryIndex takes a filter naming columns through their table, and leaves storage as it was, whatever reads the table', () => {
+  const storage = cloudStorage(
+    'CREATE TABLE project (id TEXT PRIMARY KEY, status TEXT NOT NULL)',
+    'CREATE TABLE task (id TEXT PRIMARY KEY, project TEXT REFERENCES project (id))',
+  );
+  storage.sql.exec(`
+    CREATE INDEX open ON project (id) WHERE project.status = 'open';
+    CREATE VIEW statuses AS SELECT project.status FROM project;
+    CREATE TRIGGER touched AFTER UPDATE ON project BEGIN UPDATE task SET project = new.id WHERE project = old.id; END;
+    INSERT INTO project VALUES ('p1', 'open');
+    INSERT INTO task VALUES ('t1', 'p1');
+  `);
+  const state = () =>
+    ['SELECT * FROM sqlite_schema ORDER BY name', 'SELECT * FROM project', 'SELECT * FROM task'].map((sql) =>
+      storage.sql.exec(sql).toArray(),
+    );
+  const before = state();
+  for (const where of ["project.status = 'a'", `"project"."status" = 'a'`, "main.project.status = 'a'"])
+    expect(() => tryIndex(storage, 'project', ['id'], where), where).not.toThrow();
+  expect(() => tryIndex(storage, 'project', ['id'], "project.status = 'a' OR date('now') > '2000'")).toThrow(
+    'non-deterministic use of date() in an index',
+  );
+  expect(state()).toEqual(before);
+});
+
+test('among batches each row once, in order, each batch within valueChars characters unless one longer value, ending only where the next value would cross it', () => {
+  // Lengths near the cap and its half, so batches end at it, one under, and one past.
+  const chars = fc.oneof(
+    fc.nat(10),
+    fc.integer({ min: valueChars / 2 - 8, max: valueChars / 2 + 8 }),
+    fc.integer({ min: valueChars - 8, max: valueChars + 8 }),
+  );
+  const rows = fc
+    .array(fc.tuple(chars, fc.nat(9)), { maxLength: 6 })
+    .map((sizes) => sizes.map(([length, n]) => ({ a: 'x'.repeat(length), n })));
+  // Each value ["x…",n] is 6 characters past its x's: two values and their comma reach the cap at 499,987 x's and pass it by one at 499,988.
+  const pair = (first: number, second: number) => [first, second].map((length) => ({ a: 'x'.repeat(length), n: 1 }));
+  const examples = [[], [{ a: 'x'.repeat(valueChars + 1), n: 1 }], pair(249_993, 249_994), pair(249_994, 249_994)].map(
+    (rows) => [rows] as [typeof rows],
+  );
+  fc.assert(
+    fc.property(rows, (rows) => {
+      const batches = among(['a', 'n'], rows).map(([, values]) => (JSON.parse(values) as unknown[]).map((value) => JSON.stringify(value)));
+      expect(batches.flat().map((value) => JSON.parse(value))).toEqual(rows.map(({ a, n }) => [a, n]));
+      for (const [index, batch] of batches.entries()) {
+        const span = batch.join(',').length;
+        expect(batch.length).toBeGreaterThan(0);
+        if (batch.length > 1) expect(span).toBeLessThanOrEqual(valueChars);
+        const next = batches[index + 1]?.[0];
+        if (next !== undefined) expect(span + 1 + next.length).toBeGreaterThan(valueChars);
+      }
+    }),
+    { examples, numRuns: 100 },
+  );
 });

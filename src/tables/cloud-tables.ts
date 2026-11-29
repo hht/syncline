@@ -1,6 +1,6 @@
 import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { keyColumns } from './keys.ts';
-import { defaultOf, type Schema, tableName } from './table-definitions.ts';
+import { defaultOf, tableName } from './table-definitions.ts';
 import { storageTypeOf } from './validation.ts';
 
 /**
@@ -10,7 +10,7 @@ import { storageTypeOf } from './validation.ts';
  * What this module must not know: how tables are created or written.
  */
 
-const byName = (schema: Schema) => Object.values(schema).map((table) => [tableName(table), table] as const);
+const byName = (tables: SQLiteTable[]) => tables.map((table) => [tableName(table), table] as const);
 
 const defaultText = (value: string | undefined) => (value === undefined ? 'no default' : `default ${value}`);
 
@@ -43,7 +43,7 @@ function checkStoredAlike(name: string, table: SQLiteTable, declared: SQLiteTabl
   const declaredKey = keyColumns(declared).join(', ');
   if (key !== declaredKey)
     throw new Error(
-      `Cloud table ${name} has primary key (${key}), but the schema declares (${declaredKey}); a cloud table must keep the primary key of the synced table it replaces, and key columns take the order the table declares its columns in`,
+      `Cloud table ${name} has primary key (${key}), but the schema declares (${declaredKey}); a cloud table must keep the primary key of the synced table it replaces, and key columns take the order primaryKey() lists them in`,
     );
 }
 
@@ -52,8 +52,8 @@ function checkStoredAlike(name: string, table: SQLiteTable, declared: SQLiteTabl
  * Throws unless each replacing cloud table declares every column of the synced table with its storage type and default, and its
  * primary key with the key columns in the same order.
  */
-export function cloudTables(schema: Schema, cloud: Schema = {}) {
-  const synced = new Map(byName(schema));
+export function cloudTables(tables: SQLiteTable[], cloud: SQLiteTable[]) {
+  const synced = new Map(byName(tables));
   const replacing = byName(cloud);
   for (const [name, table] of replacing) {
     const declared = synced.get(name);

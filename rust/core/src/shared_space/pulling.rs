@@ -124,11 +124,13 @@ impl SharedSpace {
         }
     }
 
-    /// Records target position (Deliver in model/Shared.tla): replaces if no target or target is from another incarnation; takes higher version within same incarnation
+    /// Records target position (Deliver in model/Shared.tla): replaces if no target or target is from another incarnation; within the same incarnation takes
+    /// a version at or above the target, so the cloud's hint replaces a spoofed one of the same version, which [`Self::settle_want`] would
+    /// clear when the pull it floored answers below it
     pub(super) fn want(&mut self, point: Point) {
         if self
             .wanted
-            .is_none_or(|want| want.incarnation != point.incarnation || point.cookie.version > want.cookie.version)
+            .is_none_or(|want| want.incarnation != point.incarnation || point.cookie.version >= want.cookie.version)
         {
             self.wanted = Some(point);
         }

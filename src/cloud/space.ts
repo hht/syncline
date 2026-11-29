@@ -5,7 +5,7 @@ import { type Change, type Chunk, type Cookie, chunkLimit, type Poke, type Reset
 import { type Pushed, parseChanges } from '../protocol/parse.ts';
 import type { PullRequest } from '../protocol/pull-url.ts';
 import type { CloudStorage, Query } from '../sqlite/storage.ts';
-import { type Declaration, readOnlyIn, readOnlyOf } from '../tables/declaration.ts';
+import { type Declaration, readOnlyIn, readOnlyOf, retiredOf, tableList } from '../tables/declaration.ts';
 import { prepareInternalTables } from '../tables/internal-tables.ts';
 import { Rows } from '../tables/rows.ts';
 import { type Validation, Validator } from '../tables/validation.ts';
@@ -58,13 +58,13 @@ export type Oversized = Omit<Poke, 'patch'>;
  * pushRows: maximum billed row writes per push batch (defaults to writeRows, reduced in tests).
  */
 type SpaceOptions = {
-  validation?: Validation;
+  validation?: Validation | undefined;
   shared?: Shared;
   events?: Events;
-  retired?: string[];
-  readOnly?: SQLiteTable[];
+  retired?: string[] | undefined;
+  readOnly?: SQLiteTable[] | undefined;
   commitFloor?: number;
-  checksum?: SpaceChecksum;
+  checksum?: SpaceChecksum | undefined;
   pushRows?: number | undefined;
 };
 
@@ -95,8 +95,13 @@ export class Space {
   readonly #writes: PushedWrites;
 
   constructor(storage: CloudStorage, tables: SQLiteTable[], options: SpaceOptions = {}) {
-    const { validation, shared, events = quiet, retired, readOnly = [], commitFloor, checksum, pushRows = writeRows } = options;
-    this.#readOnly = readOnlyOf(tables, readOnly);
+    const { validation, shared, events = quiet, commitFloor, checksum, pushRows = writeRows } = options;
+    const { retired = [], readOnly = [] } = options;
+    this.#readOnly = readOnlyOf(tables, tableList(readOnly, 'readOnly'));
+    const retiring = retiredOf(retired);
+    const chunkRows = shared && (shared.chunkRows === undefined ? defaultRows : shared.chunkRows);
+    if (chunkRows !== undefined && !(Number.isInteger(chunkRows) && chunkRows > 0))
+      throw new TypeError(`chunkRows must be a positive integer, got ${String(chunkRows)}`);
     this.#events = isolated(events);
     this.#checksum = checksum;
     this.#pushRows = pushRows;
@@ -106,7 +111,6 @@ export class Space {
     // Casts storage to DurableObjectStorage parameters expected by Drizzle.
     this.#db = drizzle(storage as unknown as Parameters<typeof drizzle>[0]);
     prepareInternalTables(storage);
-    const chunkRows = shared && (shared.chunkRows ?? defaultRows);
     const query = this.#query;
     this.#log = new Commits(query, { chunkRows, commitFloor });
     this.#held = new HeldWrites(query);
@@ -117,7 +121,7 @@ export class Space {
     const opened = this.#log.head();
     // Entering tables rescan from next commit version; revised bucket rules also rescan.
     const record = (keys: Keys) => this.#log.record(keys);
-    const evolved = evolveOnOpen(storage, query, tables, retired ?? [], opened.version === 0, record, this.#events);
+    const evolved = evolveOnOpen(storage, query, tables, retiring, opened.version === 0, record, this.#events);
     const counts = buckets && new BucketRows(storage, query, buckets, this.#reader.tables.order());
     this.bucketRows = counts;
     this.#context = { storage, commits: this.#log, query, rows: this.#rows, validator, buckets, bucketRows: counts };

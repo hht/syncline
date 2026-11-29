@@ -1,5 +1,6 @@
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { expect, test } from 'vitest';
+import { bindings, bound } from './support/test-bindings.ts';
 import { sqliteWasmStorage } from './support/test-sqlite-wasm.ts';
 
 // Official SQLite WASM used as Storage: bindings and result extraction follow SQLite semantics.
@@ -7,8 +8,9 @@ import { sqliteWasmStorage } from './support/test-sqlite-wasm.ts';
 const sqlite3 = await sqlite3InitModule();
 const opened = () => sqliteWasmStorage(sqlite3, new sqlite3.oo1.DB(':memory:'));
 
-test('every number is bound as a real, as Durable Object SQL binds it (test/cloudflare/values.workerd.test.ts)', () => {
-  expect(opened().sql.exec("SELECT typeof(?) AS type, ? || '' AS text", 5, 5).toArray()).toEqual([{ type: 'real', text: '5.0' }]);
+test('values are bound as Durable Object SQL binds them (test/cloudflare/values.workerd.test.ts)', () => {
+  const { exec } = opened().sql;
+  expect(bindings.map(([value]) => bound(exec, value))).toEqual(bindings.map(([, read]) => read));
 });
 
 test('integer values exceeding int64 (such as Number.MAX_VALUE) store as real without corruption', () => {

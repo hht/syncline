@@ -119,8 +119,11 @@ export function stamp(tree: string, version: string, digests: Record<string, str
   return ['package.json', digestsFile];
 }
 
-function setVersion(version: string, digests: Record<string, string>, message: string) {
-  run('git', ['commit', '-m', message, '--', ...stamp(root, version, digests)]);
+/** The message of a commit stamping `version`, its body naming package.json as the commit message gate requires of protected files. */
+export const versionMessage = (summary: string, version: string) => `${summary}\n\n- package.json: set the version to ${version}`;
+
+function setVersion(version: string, digests: Record<string, string>, summary: string) {
+  run('git', ['commit', '-m', versionMessage(summary, version), '--', ...stamp(root, version, digests)]);
 }
 
 const gh = (...args: string[]) => execFileSync('gh', args, { cwd: root, encoding: 'utf8' }).trim();

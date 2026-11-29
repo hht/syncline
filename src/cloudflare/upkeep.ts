@@ -28,7 +28,7 @@ export class Upkeep {
   readonly #keep: string[];
   readonly #timetable: Schedule;
   readonly #events: Events;
-  readonly #truncation: Truncation | undefined;
+  readonly #truncation: Truncation;
   readonly #counting: Counting | undefined;
 
   /**
@@ -41,7 +41,7 @@ export class Upkeep {
     keep: string[],
     timetable: Schedule,
     events: Events,
-    { truncation, counting }: { truncation?: Truncation; counting?: Counting | undefined } = {},
+    { truncation, counting }: { truncation: Truncation; counting?: Counting | undefined },
   ) {
     this.#query = query;
     this.#indexes = [...indexes];
@@ -50,7 +50,7 @@ export class Upkeep {
     this.#events = events;
     this.#truncation = truncation;
     this.#counting = counting;
-    if (truncation?.commitsOverLimit()) timetable.ensure(truncateName, Date.now());
+    if (truncation.commitsOverLimit()) timetable.ensure(truncateName, Date.now());
     if (counting?.pending()) timetable.ensure(countName, Date.now());
     const at = indexes.length > 0 ? Date.now() : nextDrop(query, keep)?.at;
     if (at !== undefined) timetable.ensure(name, at);
@@ -58,13 +58,12 @@ export class Upkeep {
 
   /** Checks commit log byte limits after a commit and schedules truncation if needed. */
   written() {
-    if (this.#truncation?.commitsOverLimit()) this.#timetable.by(truncateName, Date.now());
+    if (this.#truncation.commitsOverLimit()) this.#timetable.by(truncateName, Date.now());
   }
 
   /** Matches a registered task name in the schedule table and returns the corresponding Chore, or undefined. */
   chore(registered: string): Chore | undefined {
-    const truncation = this.#truncation;
-    if (registered === truncateName && truncation) return this.#chore('truncate', () => truncation.truncate());
+    if (registered === truncateName) return this.#chore('truncate', () => this.#truncation.truncate());
     const counting = this.#counting;
     if (registered === countName && counting) return this.#chore('count', () => counting.step());
     if (registered !== name) return undefined;

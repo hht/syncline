@@ -10,6 +10,9 @@ import { type Change, type Cookie, type KeyRange, type Mutation, type Progress, 
 type Json = Record<string, unknown>;
 
 export const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** A plain record, such as an object literal or a module namespace object, and not an array, a Date, a Map, or a class instance. */
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 export function invalid(what: string, value: unknown): never {

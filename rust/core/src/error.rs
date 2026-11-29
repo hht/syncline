@@ -19,16 +19,6 @@ pub enum Segment {
     Index(f64),
 }
 
-/// Formats matching JS `path.join('.')`: integer indexes format without decimal points.
-impl fmt::Display for Segment {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Segment::Key(key) => f.write_str(key),
-            Segment::Index(index) => index.fmt(f),
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum Error {
     Sql(rusqlite::Error),
@@ -65,16 +55,8 @@ impl fmt::Display for Error {
                     "account mismatch: local database belongs to {stored}, cloud is {cloud}; sync stopped, reopen with current account"
                 )
             }
-            Error::Invalid { table, issues } => {
-                let issues: Vec<String> = issues
-                    .iter()
-                    .map(|issue| {
-                        let path: Vec<String> = issue.path.iter().map(ToString::to_string).collect();
-                        format!("{} {}", path.join("."), issue.message)
-                    })
-                    .collect();
-                write!(f, "row in {table} fails declaration: {}", issues.join("; "))
-            }
+            // JavaScript rebuilds ValidationError, message included, from the table and issues.
+            Error::Invalid { table, .. } => write!(f, "row in {table} fails declaration"),
         }
     }
 }

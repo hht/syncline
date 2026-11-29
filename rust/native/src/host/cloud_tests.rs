@@ -66,14 +66,22 @@ pub(super) struct Device {
     ids: Cell<u64>,
     /// Latest sync status of each channel delivered so far.
     statuses: RefCell<HashMap<String, Json>>,
+    /// Last, so it outlives the joins in dropping the device.
+    _watchdog: std::sync::mpsc::Sender<()>,
 }
 
 impl Device {
     /// Opens a device on the private space `space`: a reader thread answers its token requests with a valid token (subscribing
     /// shared spaces to every bucket) and passes every write's validation, delivering the remaining instructions.
     pub(super) fn open(name: &str, space: &str) -> Device {
-        let directory = std::env::temp_dir().join(format!("syncline-cloud-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        Device::open_with(name, space, &synced())
+    }
+
+    /// Like [`Device::open`], with the opening options `options`.
+    fn open_with(name: &str, space: &str, options: &Json) -> Device {
+        // Every test opening a device syncs through the local cloud: started first, its startup does not count against the watchdog.
+        cloud();
+        let directory = crate::scratch(&format!("cloud-{name}"));
         let handle = Arc::new(Handle::start(directory.join("test.db")));
         let (deliver, delivered) = channel();
         let reader = {
@@ -106,8 +114,9 @@ impl Device {
             directory,
             ids: Cell::new(0),
             statuses: RefCell::default(),
+            _watchdog: crate::watchdog(),
         };
-        assert_eq!(device.call(json!({ "type": "open", "options": synced() })).get("error"), None);
+        assert_eq!(device.call(json!({ "type": "open", "options": options })).get("error"), None);
         device
     }
 
@@ -171,12 +180,9 @@ impl Device {
         }
     }
 
-    /// Takes the next delivered instruction, recording sync statuses, failing after 10 seconds without one.
+    /// Takes the next delivered instruction, recording sync statuses, failing as a hang without one.
     fn next(&self) -> Json {
-        let instruction = self
-            .delivered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("timed out waiting for an instruction");
+        let instruction = self.delivered.recv_timeout(crate::HANG).expect("no instruction came");
         if instruction["type"] == "status" {
             let channel = instruction["channel"].as_str().unwrap().to_owned();
             self.statuses.borrow_mut().insert(channel, instruction["status"].clone());
@@ -189,7 +195,7 @@ impl Device {
         self.statuses.borrow()[channel].clone()
     }
 
-    /// Waits until `channel` has synced and is connected live, failing after 10 seconds without news.
+    /// Waits until `channel` has synced and is connected live, failing as a hang without news.
     pub(super) fn until_live(&self, channel: &str) {
         let live = |status: Option<&Json>| status.is_some_and(|status| status["hasSynced"] == true && status["connected"] == true);
         while !live(self.statuses.borrow().get(channel)) {
@@ -201,9 +207,9 @@ impl Device {
         self.call(json!({ "type": "query", "sql": sql, "params": [] }))["value"].clone()
     }
 
-    /// Waits until `sql` reads `expected`, failing after 10 seconds.
+    /// Waits until `sql` reads `expected`, failing as a hang.
     pub(super) fn until(&self, sql: &str, expected: &Json) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::HANG;
         loop {
             let read = self.query(sql);
             if read == *expected {
@@ -238,6 +244,23 @@ fn a_write_reaches_a_connected_device_live_and_a_later_one_by_pull() {
     let later = Device::open("later", space);
     later.connect(cloud());
     later.until("SELECT id, text FROM note", &landed);
+}
+
+#[test]
+fn a_first_sync_spends_the_verification_budget_of_a_day_starting_at_the_current_time() {
+    let millis = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0;
+    let mut options = synced();
+    options["checksum"] = json!({});
+    let device = Device::open_with("budget", "budget", &options);
+    let before = millis();
+    device.connect(cloud());
+    device.until_live("");
+    let after = millis();
+    // A device that has never verified asks for a checksum on its first pull, spending rows from the day's budget.
+    let read = device.query("SELECT day, spent FROM _syncline_verified WHERE space = ''");
+    let (day, spent) = (read[0][0].as_f64().unwrap(), read[0][1].as_i64().unwrap());
+    assert!(before <= day && day <= after, "{before} <= {day} <= {after}");
+    assert!(spent > 0, "{spent}");
 }
 
 #[test]

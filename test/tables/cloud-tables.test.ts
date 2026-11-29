@@ -19,7 +19,7 @@ const link = sqliteTable('link', { source: text(), target: text() }, (table) => 
 test('rejects a cloud table that stores a synced table differently from the schema before creating tables', () => {
   const storage = cloudStorage();
   const define = (schema: Record<string, SQLiteTable>, cloud: Record<string, SQLiteTable>) =>
-    defineTables(storage, cloudTables(schema, cloud), Object.values(schema));
+    defineTables(storage, cloudTables(Object.values(schema), Object.values(cloud)), Object.values(schema));
   const withNote = (cloudNote: SQLiteTable) => define({ tag, note }, { note: cloudNote });
   expect(() => withNote(sqliteTable('note', { id: text().primaryKey(), body: text(), rank: text(), secret: text() }))).toThrow(
     'Cloud table column note.rank is text, but the schema declares integer',
@@ -38,9 +38,9 @@ test('rejects a cloud table that stores a synced table differently from the sche
     primaryKey({ columns: [table.id, table.body] }),
   ]);
   expect(() => withNote(wider)).toThrow('Cloud table note has primary key (id, body), but the schema declares (id)');
-  // Key columns are ordered as the table declares them, and the cloud reads rows in the schema's key order.
-  const reversed = sqliteTable('link', { target: text(), source: text() }, (table) => [
-    primaryKey({ columns: [table.source, table.target] }),
+  // Key columns take the order primaryKey() lists them in, and the cloud reads rows in the schema's key order.
+  const reversed = sqliteTable('link', { source: text(), target: text() }, (table) => [
+    primaryKey({ columns: [table.target, table.source] }),
   ]);
   expect(() => define({ link }, { link: reversed })).toThrow(
     'Cloud table link has primary key (target, source), but the schema declares (source, target)',
@@ -53,6 +53,18 @@ test('rejects a cloud table that stores a synced table differently from the sche
     sqliteTable('note', { secret: blob(), done: integer().default(0), rank: integer().default(0), body: text(), id: text().primaryKey() }),
   );
   expect(stored()).toEqual([{ name: 'note' }, { name: 'tag' }]);
+});
+
+// A cloud table may leave out NOT NULL, which storage does not hold, but the column added to stored rows is the schema's.
+test('a non-null synced column without a default cannot be added to a stored table, even through a cloud table declaring it nullable', () => {
+  const before = sqliteTable('note', { id: text().primaryKey() });
+  const after = sqliteTable('note', { id: text().primaryKey(), rank: integer().notNull() });
+  const storage = cloudStorage();
+  defineTables(storage, cloudTables([before], []), [before]);
+  const nullable = sqliteTable('note', { id: text().primaryKey(), rank: integer(), secret: text() });
+  expect(() => defineTables(storage, cloudTables([after], [nullable]), [after])).toThrow(
+    'Column note.rank is NOT NULL without a static default value',
+  );
 });
 
 test('indexes the foreign keys of the schema and of the cloud table, whichever declares them', () => {
@@ -71,7 +83,7 @@ test('indexes the foreign keys of the schema and of the cloud table, whichever d
   });
   const schema = { tag, parent, child };
   const define = (storage: ReturnType<typeof cloudStorage>) =>
-    defineTables(storage, cloudTables(schema, { child: cloudChild }), Object.values(schema));
+    defineTables(storage, cloudTables(Object.values(schema), [cloudChild]), Object.values(schema));
   const fresh = cloudStorage();
   expect(define(fresh)).toEqual([]);
   const indexes = fresh.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'index' ORDER BY name").toArray();

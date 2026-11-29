@@ -32,13 +32,13 @@ import type { Events } from './events.ts';
  * Returns pull scope information from the scope table.
  *
  * since returns the commit version at which each table most recently entered sync (or had columns or bucket rules revised), defaulting to 0.
- * scanSet returns tables entering between from (exclusive, or -1 for full pulls) and to (inclusive), sorted by table name.
+ * scanSet returns tables entering between from (exclusive, or -1 for full pulls) and to (inclusive), in the order of tables.
  */
 export function scopeOf(query: Query, tables: string[]) {
   const recorded = new Map(query('SELECT tbl, since FROM _syncline_scope').map(({ tbl, since }) => [String(tbl), Number(since)]));
   const since = (table: string) => recorded.get(table) ?? 0;
   const scanSet = (from: Cookie | null, to: Cookie) =>
-    tables.filter((table) => (from?.version ?? -1) < since(table) && since(table) <= to.version).sort();
+    tables.filter((table) => (from?.version ?? -1) < since(table) && since(table) <= to.version);
   return { since, scanSet };
 }
 
@@ -113,11 +113,16 @@ function retire(query: Query, declared: string[], now: number) {
   return new Set([...declared, ...recorded]);
 }
 
-/** Returns the earliest due table drop past the grace period among retired synced tables still present in SQLite and not in keep. */
+/**
+ * Returns the earliest due table drop past the grace period among retired synced tables still present in SQLite and not in keep. It never
+ * returns a table of Syncline, the Durable Object, or SQLite, which a release taking such names may have recorded: dropping one would break
+ * the space for good, or fail at every retry.
+ */
 export function nextDrop(query: Query, keep: string[]) {
   const [row] = query(
     `SELECT r.name, r.at FROM _syncline_retired r JOIN sqlite_schema s ON s.type = 'table' AND s.name = r.name
-       WHERE r.name NOT IN (SELECT value FROM json_each(?)) ORDER BY r.at, r.name LIMIT 1`,
+       WHERE r.name NOT IN (SELECT value FROM json_each(?)) AND NOT (r.name GLOB '_syncline_*' OR r.name GLOB '_cf_*' OR r.name GLOB 'sqlite_*')
+       ORDER BY r.at, r.name LIMIT 1`,
     JSON.stringify(keep),
   );
   return row && { name: String(row.name), at: Number(row.at) + retiredGrace };
@@ -136,17 +141,20 @@ export function dropRetired(query: Query, keep: string[], now = Date.now()) {
  * while entered items (including returning items) record their version in the scope table and produce a keyless commit
  * (prompting pulls to rescan the table). All entered tables are batched in a single commit; rollbacks, deployments,
  * and point-in-time recovery follow this path, recording drops before enters so devices clear before repopulating.
- * Newly created spaces without commits record the declaration directly without enters.
+ * Newly created spaces without commits record the declaration directly without enters, except for tables already holding rows.
  * @see https://electric-sql.com/docs/guides/shapes
  */
 function resync(query: Query, tables: SQLiteTable[], fresh: boolean, record: (keys: Keys) => number) {
   const before = new Set(query("SELECT tbl || '.' || col AS name FROM _syncline_synced").map(({ name }) => String(name)));
-  const after = tables.flatMap((table) => getTableConfig(table).columns.map((column) => `${tableName(table)}.${column.name}`));
-  const change: SchemaChange = { entered: [], left: [...before].filter((name) => !after.includes(name)) };
+  const after = new Set(tables.flatMap((table) => getTableConfig(table).columns.map((column) => `${tableName(table)}.${column.name}`)));
+  const change: SchemaChange = { entered: [], left: [...before].filter((name) => !after.has(name)) };
   if (change.left.length > 0) record(dropsOf(change.left, tables));
   const whole: string[] = [];
-  for (const table of before.size === 0 && fresh ? [] : tables) {
+  for (const table of tables) {
     const { name, columns } = getTableConfig(table);
+    // A space without commits or a record has nothing a device could have missed, unless the table already holds rows (a cloud-only
+    // table entering sync): a device synced at version 0 holds none of them.
+    if (before.size === 0 && fresh && query(`SELECT 1 FROM ${quote(name)} LIMIT 1`).length === 0) continue;
     const entered = columns.filter((column) => !before.has(`${name}.${column.name}`));
     if (entered.length === 0) continue;
     change.entered.push(...(entered.length === columns.length ? [name] : entered.map((column) => `${name}.${column.name}`)));
@@ -154,7 +162,7 @@ function resync(query: Query, tables: SQLiteTable[], fresh: boolean, record: (ke
   }
   rescan(query, whole, record);
   // Avoids rewrite when unchanged: invoked on every space open (wake from hibernation or deploy), where row writes incur billing.
-  if (before.size === after.length && after.every((name) => before.has(name))) return change;
+  if (before.size === after.size && [...after].every((name) => before.has(name))) return change;
   query('DELETE FROM _syncline_synced');
   for (const name of after) query('INSERT INTO _syncline_synced VALUES (?, ?)', ...tableAndColumn(name));
   return change;

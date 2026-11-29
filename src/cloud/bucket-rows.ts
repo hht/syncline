@@ -1,8 +1,7 @@
 import { quote, quoteAll } from '../sqlite/sql.ts';
 import type { CloudStorage, Query } from '../sqlite/storage.ts';
 import { rowId } from '../tables/keys.ts';
-import { bucketsAs } from './batches.ts';
-import type { Buckets, Subscription } from './buckets.ts';
+import { type Buckets, bucketsAs, type Subscription } from './buckets.ts';
 import { readRows } from './limits.ts';
 
 /**
@@ -123,10 +122,10 @@ export class BucketRows {
     return { total: Number(row?.rows), read: lanes.length };
   }
 
-  /** Performs one background step (a single transaction reading at most `rows` rows): counts rows for the next incomplete table by table name, or purges stale counts if all are counted; returns whether work remains. */
+  /** Performs one background step (a single transaction reading at most `rows` rows): counts rows for the next incomplete table in the order `tables` lists them, or purges stale counts if all are counted; returns whether work remains. */
   step(rows = readRows) {
     this.#storage.transactionSync(() => {
-      const table = [...this.#keys.keys()].sort().find((name) => this.#counted.get(name)?.after !== null);
+      const table = [...this.#keys.keys()].find((name) => this.#counted.get(name)?.after !== null);
       if (table !== undefined) this.#count(table, rows);
       else this.#purge(rows);
     });

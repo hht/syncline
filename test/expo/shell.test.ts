@@ -73,10 +73,15 @@ test('streaming response resets inactivity timer on each received chunk and comp
   const { armed, schedule } = timers();
   const { response, push, close } = streamed();
   const { received } = shell(async () => response, schedule);
+  // Each chunk replaces the armed timer with a fresh one.
+  let before = [...armed];
   await push('{"patch":');
   expect(armed.size).toBe(1);
+  expect([...armed]).not.toEqual(before);
+  before = [...armed];
   await push('[]}');
   expect(armed.size).toBe(1);
+  expect([...armed]).not.toEqual(before);
   await close();
   expect(received).toEqual([{ type: 'response', request: 1, status: 200, body: '{"patch":[]}' }]);
   expect(armed.size).toBe(0);
@@ -188,4 +193,111 @@ test('after close, inputs no longer reach the core: calls are answered "Local da
   closed.send({ type: 'token', request: 1, token: 't' });
   expect(inputs).toEqual([]);
   expect(delivered).toEqual([{ type: 'reply', id: 3, error: { message: 'Local database is closed' } }]);
+});
+
+test('the wait for a body starts when its headers arrive, and a request keeps its method', async () => {
+  const { armed, schedule } = timers();
+  const answered = Promise.withResolvers<Response>();
+  let method: string | undefined;
+  const core = {
+    control(text: string) {
+      const input = JSON.parse(text) as Input;
+      return input.type === 'go'
+        ? JSON.stringify([{ type: 'fetch', request: 1, url: 'https://sync.test/space', method: 'POST', headers: {}, body: '{}' }])
+        : '[]';
+    },
+  };
+  const fetch: Fetch = (_, init) => {
+    method = init.method;
+    return answered.promise;
+  };
+  const outer = new Shell(core, { fetch, schedule }, () => undefined);
+  outer.send({ type: 'go' });
+  expect(method).toBe('POST');
+  const before = [...armed];
+  answered.resolve(streamed().response);
+  await flush();
+  expect(armed.size).toBe(1);
+  expect([...armed]).not.toEqual(before);
+});
+
+test('closing cancels timers, closes sockets, and aborts requests, which then report nothing', async () => {
+  const { armed, schedule } = timers();
+  let signal: AbortSignal | undefined;
+  let closedSockets = 0;
+  const delivered: unknown[] = [];
+  const script = [
+    { type: 'connect', socket: 2, url: 'wss://sync.test/space', protocols: [] },
+    { type: 'fetch', request: 1, url: 'https://sync.test/space', headers: {} },
+    { type: 'schedule', timer: 3, delay: receiveTimeout },
+  ];
+  const outer = new Shell(
+    { control: (text: string) => ((JSON.parse(text) as Input).type === 'go' ? JSON.stringify(script) : '[]') },
+    {
+      socket: () => ({ close: () => (closedSockets += 1) }) as unknown as WebSocket,
+      fetch: (_, init) => {
+        signal = init.signal;
+        return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+      },
+      schedule,
+    },
+    (instructions) => delivered.push(...instructions),
+  );
+  outer.send({ type: 'go' });
+  expect(armed.size).toBe(2);
+  outer.close();
+  // The aborted request lets go of its own timer once its fetch rejects.
+  await flush();
+  expect([armed.size, closedSockets, signal?.aborted]).toEqual([0, 1, true]);
+  // The aborted request reports nothing, not even as a reply to a call of the same number.
+  expect(delivered).toEqual([]);
+});
+
+// Timer, request, and socket numbers never come back, so an entry kept after its end only grows: close shows it, ending it again.
+test('a timer that fired or was cancelled, a socket the cloud closed, and an answered request are let go: close ends none of them again', async () => {
+  const cancels = new Map<number, number>();
+  const runs = new Map<number, () => void>();
+  let socket: { onclose?: (event: { code: number; reason: string }) => void; closes: number } | undefined;
+  let signal: AbortSignal | undefined;
+  const script: Record<string, unknown[]> = {
+    go: [
+      { type: 'connect', socket: 2, url: 'wss://sync.test/space', protocols: [] },
+      { type: 'fetch', request: 1, url: 'https://sync.test/space', headers: {} },
+      { type: 'schedule', timer: 3, delay: 10 },
+      { type: 'schedule', timer: 4, delay: 10 },
+    ],
+    drop: [{ type: 'cancel', timer: 4 }],
+  };
+  const outer = new Shell(
+    { control: (text: string) => JSON.stringify(script[(JSON.parse(text) as Input).type] ?? []) },
+    {
+      socket: () => {
+        const opened = {
+          closes: 0,
+          close: () => {
+            opened.closes += 1;
+          },
+        };
+        socket = opened;
+        return opened as unknown as WebSocket;
+      },
+      fetch: async (_, init) => {
+        signal = init.signal;
+        return new Response('ok');
+      },
+      schedule: (run, delay) => {
+        const timer = delay === 10 ? (runs.has(3) ? 4 : 3) : 0;
+        runs.set(timer, run);
+        return () => cancels.set(timer, (cancels.get(timer) ?? 0) + 1);
+      },
+    },
+    () => undefined,
+  );
+  outer.send({ type: 'go' });
+  runs.get(3)?.();
+  outer.send({ type: 'drop' });
+  socket?.onclose?.({ code: 1000, reason: '' });
+  await flush();
+  outer.close();
+  expect([cancels.get(3), cancels.get(4), socket?.closes, signal?.aborted]).toEqual([undefined, 1, 0, false]);
 });

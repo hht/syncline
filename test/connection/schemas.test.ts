@@ -29,13 +29,15 @@ function setup(cloudTables: SQLiteTable[], deviceTables: SQLiteTable[], retired?
   let space: Space;
   let conflicts = 0;
   let mismatched = false;
+  // The cloud answering HTTP pulls, when another than the one holding the socket.
+  let pulls: Pick<Server<CloudEnd>, 'schemaConflict'> | undefined;
   let garbled = false;
   const network: Network = new Network(
     (items) => items[0],
     () => ({
       ...privateCloud(server),
       schemaConflict: (fingerprint) => {
-        const schema = server.schemaConflict(mismatched ? '' : fingerprint);
+        const schema = (pulls ?? server).schemaConflict(mismatched ? '' : fingerprint);
         if (schema) conflicts += 1;
         return schema && garbled ? '<html>' : schema;
       },
@@ -53,12 +55,34 @@ function setup(cloudTables: SQLiteTable[], deviceTables: SQLiteTable[], retired?
   const mismatch = () => {
     mismatched = true;
   };
+  /**
+   * A deploy retiring note.stars answers the pulls from now on while the socket stays open, as when the pull reaches the new object
+   * before the close of the old one's socket reaches the device.
+   */
+  const retireForPulls = () => {
+    pulls = new Server(
+      { acceptWebSocket: () => undefined, getWebSockets: () => [] },
+      new Space(cloudStorage(createNote), [note], { retired: ['note.stars'] }),
+    );
+  };
   /** The cloud answers a schema mismatch with a body that is not a schema (a proxy error page). */
   const garble = () => {
     garbled = true;
   };
   const run = (advance = true) => drain(network, { advance });
-  return { network, device, connection, deploy, run, conflicts: () => conflicts, mismatch, garble, head: () => space.head() };
+  return {
+    network,
+    device,
+    connection,
+    deploy,
+    run,
+    conflicts: () => conflicts,
+    mismatch,
+    garble,
+    retireForPulls,
+    head: () => space.head(),
+    server: () => server,
+  };
 }
 
 test('device includes undeployed columns (app released ahead): HTTP pull rejected, retries with backoff without updateNeeded', async () => {
@@ -108,6 +132,25 @@ test('cloud deploys retired column while connected: WebSocket closes with 4003, 
   expect(connection.status()).toMatchObject({ connected: false, connecting: false, updateNeeded: true });
   expect(connection.status().downloadError).toMatchObject({ kind: 'retired' });
   expect(network.fire()).toBe(false);
+});
+
+test('a pull while connected answered 412 retired stops sync with updateNeeded and closes the connection', async () => {
+  const { network, connection, run, retireForPulls, server } = setup([noteWithStars], [noteWithStars]);
+  connection.start();
+  await run();
+  expect(connection.status()).toMatchObject({ connected: true });
+  retireForPulls();
+  // Past socketLimit, too large to push live: the open connection hints, and the device pulls over HTTP.
+  server().mutate((tx) => {
+    for (let n = 0; n < 100; n += 1) tx.insert(noteWithStars, { id: `note-${'x'.repeat(300)}-${n}` });
+  });
+  await run(false);
+  // Stopped, with no connection left open and nothing scheduled to retry.
+  expect([connection.status(), network.accepted.size, network.fire()]).toMatchObject([
+    { connected: false, connecting: false, updateNeeded: true, downloadError: { kind: 'retired' } },
+    0,
+    false,
+  ]);
 });
 
 test('identical schemas match cloud fingerprint without round trip regardless of retired list differences', () => {

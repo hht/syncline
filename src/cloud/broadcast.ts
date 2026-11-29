@@ -58,6 +58,13 @@ const askInterval = 5000;
 export const defaultShards = 16;
 
 /**
+ * Most broadcast shards: a server write calls every shard in one invocation, and Cloudflare allows 10,000 subrequests per invocation
+ * unless the Worker raises it, so more shards would fail every server write.
+ * @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
+ */
+export const maxShards = 10_000;
+
+/**
  * Maximum character budget for a single broadcast notice across the shard: each connection copies the message on send,
  * so when notice characters × connection count exceeds this budget, the shard pushes hints instead of notices to keep memory within platform limits (128 MB per object).
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/
@@ -126,6 +133,8 @@ export class Broadcast<S extends Socket> {
   async accept(socket: S, cookie: Cookie | null, expiresAt: number, subscribed: Subscribed) {
     this.#sockets.acceptWebSocket(socket);
     socket.serializeAttachment({ expiresAt, ...subscribed } satisfies Attachment);
+    // Rejects expired auth forwarded by the shared space without sending catch-up, as a private space does.
+    if (Date.now() >= expiresAt) return closeSocket(this.#events, socket, expired, 'expired');
     // Devices always connect with a cookie (connecting only after pulling).
     if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
     // Query failures (shared space error or overload) report normally and push hints at the shard's known point (subsequent notices chain onto it); if nothing is known, catch-up is skipped and subsequent rounds push hints.
@@ -242,15 +251,23 @@ export class Broadcast<S extends Socket> {
 
   /**
    * Queries the shared space for the latest round: reuses the cached result if not older than `atLeast` (same incarnation, version not lower) and within askInterval;
-   * shares an in-flight query among concurrent callers (failing together), retrying if the result is older than `atLeast`: confirms received rounds without pushing stale data.
+   * shares an in-flight query among concurrent callers (failing together). A shared query may have started before the caller learned of
+   * `atLeast`: if its result is older, the caller takes one started since, which is the latest whatever its incarnation (`newer` holds
+   * both ways between incarnations, so comparing again would keep asking): confirms received rounds without pushing stale data.
    */
   async #ask(atLeast?: Point): Promise<Round> {
     const asked = this.#asked;
     if (asked && Date.now() - asked.at < askInterval && !(atLeast && newer(atLeast, pointOf(asked.round)))) return asked.round;
     if (this.#asking) {
       const round = await this.#asking;
-      return atLeast && newer(atLeast, pointOf(round)) ? this.#ask(atLeast) : round;
+      // The awaited query is no longer in flight here: one in flight now started after this call.
+      return atLeast && newer(atLeast, pointOf(round)) ? (this.#asking ?? this.#query()) : round;
     }
+    return this.#query();
+  }
+
+  /** Starts a query of the latest round, shared by callers until it settles, and caches its result. */
+  #query() {
     this.#asking = this.#latest()
       .then((round) => {
         this.#asked = { round, at: Date.now() };

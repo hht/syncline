@@ -50,6 +50,22 @@ test('verifies once caught up after connecting: refetches segment by range if lo
   }
 });
 
+test('a verification whose connection stops before it finishes ends without a result: nothing reported, no range marked for redownload', async () => {
+  const { device, connection, settle } = await corrupted();
+  const reported = captureReported();
+  try {
+    connection.onStatus(({ connected }) => {
+      if (connected) connection.stop();
+    });
+    connection.start();
+    await settle();
+    expect([reported, device.private.pullRequest().ranges]).toEqual([[], undefined]);
+  } finally {
+    connection.stop();
+    vi.useRealTimers();
+  }
+});
+
 test('a read error checking whether a failed verification left the device behind breaks the link: the range is refetched after reconnecting', async () => {
   const { storage, connection, settle, recovered } = await corrupted();
   const reported = captureReported();

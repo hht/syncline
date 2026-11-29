@@ -11,6 +11,8 @@
       { "name": "CABINET_BROADCAST", "class_name": "TestCabinetBroadcast" }
     ]
   },
+  // Destination of the D1 exporter's tests, which create its tables.
+  "d1_databases": [{ "binding": "EXPORTS", "database_name": "syncline-test-exports" }],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["TestSpace"] },
     { "tag": "v2", "new_sqlite_classes": ["TestCabinet", "TestCabinetBroadcast"] }

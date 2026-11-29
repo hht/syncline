@@ -16,13 +16,9 @@
 
 表或列的名字和每个 JavaScript 对象都有的属性同名时（例如 `constructor` 或 `toString`），应用打开数据库时会抛错。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 
-### BigInt 值抛出的是引擎自己的错误
+### 服务端写入以外，BigInt 值抛出的是引擎自己的错误
 
-BigInt 值会被拒绝。查询或写入传入 BigInt 时，抛出的是 `DrizzleQueryError`，引擎自己的错误在它的 `cause` 里，而不是 `ValidationError`。
-
-### SQLite 存不下的整数可能让服务端写入抛出引擎自己的错误
-
-服务端写入超出[值](limits.md#值)一节所说范围的整数时抛出 `ValidationError`。但在 STRICT 表中，大到 SQLite 无法存成整数的值会先失败，改为抛出 `DrizzleQueryError`，引擎自己的错误在它的 `cause` 里。除非某一列的类型 STRICT 表不接受（比如只在云端的 `numeric()` 列），Syncline 建的表都是 STRICT 表。
+BigInt 值会被拒绝。服务端写入给同步列传入 BigInt 时抛出 `ValidationError`，与其他类型不符的值一样。查询或本地写入传入 BigInt 时，抛出的则是 `DrizzleQueryError`。它的 `cause` 在云端是引擎自己的错误，在设备上是不支持的参数对应的错误。
 
 ### 负零存成零
 
@@ -113,6 +109,10 @@ BigInt 值会被拒绝。查询或写入传入 BigInt 时，抛出的是 `Drizzl
 
 ping 因较大的上传而暂停期间，连接悄悄断开不会被发现，直到暂停结束：一次 8 MiB 的写入最长约 2.3 小时。
 
+### iOS 和 Android 上被取消的下载仍会在后台收完
+
+在 iOS 和 Android 上，每个被取消的下载（比如因为 `resync()`、`reconnect()` 或 `close()`）都会继续接收它的这一块数据（最多约 15 MB），然后丢弃。短时间内连续取消多个，它们会同时继续接收。
+
 ### 传不完的写入会挡住它后面的写入
 
 一次写入整体上传：上传途中断线，下次连接从头再传。如果链路总在一次写入传完之前断开，这次写入和它后面的写入都传不上去。大内容放到对象存储（例如 R2），同步指向它的引用。
@@ -140,6 +140,10 @@ Syncline 引擎 panic 属于 bug。调用会失败，`downloadError` 在 iOS 和
 ### iOS 完全数据保护会让设备锁定期间无法同步
 
 在 iOS 上，数据库文件采用应用的数据保护等级。使用完全保护（`NSFileProtectionComplete`）时，设备锁定期间文件无法读写，因此 Syncline 在设备解锁前无法同步。见 [`complete`](https://developer.apple.com/documentation/foundation/fileprotectiontype/complete)。
+
+### 开启 suspense 时，查询可能错过 provider 挂载期间的改动
+
+如果 `QueryClient` 的默认选项开启了 `suspense`，`useQuery` 会在 `SynclineProvider` 挂载并监听改动之前就开始读取。在这次读取和挂载之间落地的改动不会刷新这条查询：它会一直显示旧的行，直到它读的表再次改动。Syncline 本身不使用 suspense。
 
 ## 共享空间
 
@@ -180,6 +184,22 @@ Syncline 引擎 panic 属于 bug。调用会失败，`downloadError` 在 iOS 和
 ### 正在连接的设备极少数情况下会停在最新改动之前
 
 正在连接的设备可能会停在最新改动之前，直到下一次改动送达，或者它的 token 过期、重新连接为止。这需要依次发生：云端已放弃的一次实时更新（因为超时，或共享空间重启）在分片重启之后才到达该分片，然后设备连接时，分片查询最新改动失败。
+
+### 过滤条件在已存的行上出错会让它的桶停下
+
+`where` 可能只在部分行上出错，比如对不是 JSON 的文本调用 `json_extract`，或者把[启动时会被拒绝](../../guides/zh-CN/bucket-rules.md#where-能读什么)的函数放在某个条件后面。空间照常启动，写入一行让它出错的数据会抛错。
+
+如果已存的某一行让它出错，下面这些都会失败，直到某次部署修改这条规则：
+
+- 这条规则的桶的拉取。
+- 对这一行的服务端写入，包括删除它，或删除会级联到它的父行。
+- 后台工作：建立索引和删除旧索引、删除已退役的表、为下载进度统计桶的行数。`upkeep.failed` 会在每次重试时报告它。
+
+请给这样的 `where` 加上保护，比如 `json_valid(meta) AND json_extract(meta, '$.status') = 'published'`。
+
+### 失效的视图或触发器会挡住新的过滤条件
+
+共享空间启动时会检查每个新增或修改的 `where`。如果 Durable Object 的存储里有无法解析的视图或触发器，比如读取一张已被删除的表，检查就会失败。报错会写出是哪个视图或触发器，修好或删掉它之前，空间不会启动。
 
 ## 云端
 

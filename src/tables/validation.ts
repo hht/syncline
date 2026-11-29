@@ -1,14 +1,14 @@
 import { getColumns } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { keyBytes, tableNameChars } from '../protocol/limits.ts';
+import { keyBytes, maxTextLength, tableNameChars } from '../protocol/limits.ts';
 import { foldCase, quote, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
-import { keyBytesOf, keyColumns, keyOf, primaryKey } from './keys.ts';
+import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
 
 /**
  * Schema constraint validation and Standard Schema evaluation for synced rows.
- * Validates SQLite column primitives (affinity types, NOT NULL, booleans, enums, length, JSON)
+ * Validates SQLite column primitives (affinity types, NOT NULL, booleans, timestamps, enums, length, JSON)
  * and decodes rows to evaluate developer-provided Standard Schema validators synchronously.
  * Row validation evaluates the entire row after writes commit.
  * Only TEXT, INTEGER, and REAL affinities are supported; BLOB and 64-bit bigints are rejected.
@@ -74,13 +74,14 @@ export function affinityOf(sqlType: string): 'integer' | 'real' | 'text' | undef
 }
 
 /**
- * Resolves the SQLite storage type for a declared Drizzle column.
+ * Resolves the SQLite storage type for a declared Drizzle column, checking first the length its type declares ({@link lengthOf}).
  * Only integer, real, and text storage types are supported in STRICT sync tables.
  * @see https://sqlite.org/datatype3.html#determination_of_column_affinity
  * @see https://sqlite.org/stricttables.html
  * @see https://docs.powersync.com/usage/sync-rules/types
  */
 export function storageTypeOf(table: string, column: SQLiteColumn): 'integer' | 'real' | 'text' {
+  lengthOf(table, column);
   if (column.dataType.startsWith('bigint'))
     throw new Error(`Column ${table}.${column.name} is bigint: integers beyond JavaScript safe range are not supported`);
   const upper = column.getSQLType().toUpperCase();
@@ -131,7 +132,7 @@ function checkCounted(table: string, column: SQLiteColumn) {
 
 /**
  * Validates declared schema tables before database initialization.
- * Verifies identifier naming rules, table names unique ignoring case, internal table name reservations, primary key presence, storage
+ * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
  * Tables are synced tables, which must not use autoIncrement, unless `localOnly` says they stay on the device.
  * @see https://sqlite.org/json1.html#path_arguments
@@ -147,10 +148,7 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     const same = seen.get(foldCase(name));
     if (same !== undefined) throw new Error(`Table names ${same} and ${name} differ only by case; table names ignore case, as in SQLite`);
     seen.set(foldCase(name), name);
-    if (name.startsWith('_syncline_'))
-      throw new Error(`Table name ${name}: names starting with _syncline_ are reserved for internal tables`);
-    if (primaryKey(table).length === 0)
-      throw new Error(`Table ${name} has no primary key; synced and local-only tables must declare a primary key`);
+    checkPrimaryKey(table, 'synced and local-only tables must declare a primary key');
     for (const column of columns) {
       checkColumnName(name, column.name);
       storageTypeOf(name, column);
@@ -158,6 +156,19 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     }
     checkReferences(table);
   }
+}
+
+/**
+ * Throws unless a table declares a primary key listing each column once: SQLite keeps a column listed twice once, so the stored key
+ * would never match the declared one again. `rule` says why a key is required.
+ */
+export function checkPrimaryKey(table: SQLiteTable, rule: string) {
+  const { name } = getTableConfig(table);
+  const key = keyColumns(table);
+  if (key.length === 0) throw new Error(`Table ${name} has no primary key; ${rule}`);
+  const repeated = key.find((column, index) => key.indexOf(column) !== index);
+  if (repeated !== undefined)
+    throw new Error(`Table ${name} lists primary key column ${repeated} more than once; list each key column once`);
 }
 
 // Validates that an identifier contains only ASCII alphanumeric characters and underscores and is not an Object prototype property.
@@ -168,25 +179,56 @@ function checkName(name: string, label = name) {
 
 function checkColumnName(table: string, column: string) {
   checkName(column, `${table}.${column}`);
-  if (column === '_extra')
-    throw new Error(`Column name ${table}._extra: column name is reserved for storing unrecognized cloud columns on devices`);
+  // In any case: SQLite matches column names ignoring it.
+  if (/^_extra$/i.test(column))
+    throw new Error(`Column name ${table}.${column}: column name is reserved for storing unrecognized cloud columns on devices`);
+}
+
+/**
+ * Largest magnitude a timestamp column holds, which Drizzle reads as a Date: a Date holds times within 8.64e15 ms of 1970, and a number
+ * past that reads as an invalid Date. Undefined for other columns.
+ * @see https://tc39.es/ecma262/#sec-time-values-and-time-range
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/columns/integer.ts
+ */
+export function dateRangeOf(column: SQLiteColumn) {
+  if (column.columnType !== 'SQLiteTimestamp') return undefined;
+  return (column as unknown as { mode: 'timestamp' | 'timestamp_ms' }).mode === 'timestamp' ? 8.64e12 : 8.64e15;
+}
+
+/**
+ * Most UTF-16 code units a text column holds, as `text({ length })` declares it, or undefined without one. Drizzle passes the option
+ * through unchecked, so this throws unless it is a positive integer of at most {@link maxTextLength}.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/column.ts
+ */
+export function lengthOf(table: string, column: SQLiteColumn) {
+  const { length } = column;
+  if (length === undefined) return undefined;
+  if (!(Number.isInteger(length) && length >= 1 && length <= maxTextLength))
+    throw new Error(`Column ${table}.${column.name} length must be a positive integer of at most ${maxTextLength}: ${String(length)}`);
+  return length;
 }
 
 function checkOf(table: string, column: SQLiteColumn): Check {
   const affinity = storageTypeOf(table, column);
-  if (affinity === 'integer')
-    return column.columnType === 'SQLiteBoolean'
-      ? (value) => (value === 0 || value === 1 ? undefined : 'must be 0 or 1')
-      : (value) => (Number.isSafeInteger(value) ? undefined : 'must be an integer');
+  if (affinity === 'integer') {
+    if (column.columnType === 'SQLiteBoolean') return (value) => (value === 0 || value === 1 ? undefined : 'must be 0 or 1');
+    const range = dateRangeOf(column) ?? Number.MAX_SAFE_INTEGER;
+    return (value) =>
+      !Number.isSafeInteger(value)
+        ? 'must be an integer'
+        : Math.abs(value as number) > range
+          ? 'must be within the range of a Date'
+          : undefined;
+  }
   // SQLite stores infinity, but JSON serializes it as null: reject non-finite numbers to prevent silent corruption.
   if (affinity === 'real') return (value) => (Number.isFinite(value) ? undefined : 'must be a finite number');
   const { enumValues } = column;
-  const length = 'length' in column && typeof column.length === 'number' ? column.length : undefined;
+  const length = lengthOf(table, column);
   const json = column.columnType === 'SQLiteTextJson';
   return (value) => {
     if (typeof value !== 'string') return 'must be text';
     if (enumValues && !enumValues.includes(value)) return `must be one of: ${enumValues.join(', ')}`;
-    if (length !== undefined && value.length > length) return `exceeds ${length} characters`;
+    if (length !== undefined && value.length > length) return `exceeds ${length} UTF-16 code units`;
     if (json && !isJson(value)) return 'must be valid JSON';
     return undefined;
   };
@@ -238,6 +280,11 @@ export class Validator {
 
   /** Tables are synced tables; localOnly are local-only tables, which only {@link Validator.checkSchema} checks. */
   constructor(tables: SQLiteTable[], validation?: Validation, localOnly: SQLiteTable[] = []) {
+    if (
+      validation !== undefined &&
+      !(validation instanceof Map && [...validation.values()].every((schema) => typeof schema?.['~standard']?.validate === 'function'))
+    )
+      throw new TypeError('validation must be a Map from tables to Standard Schema definitions');
     this.#tables = new Map(
       [...tables, ...localOnly].map((table) => {
         const { name } = getTableConfig(table);
@@ -279,26 +326,41 @@ export class Validator {
   checkSchema(table: string, stored: Record<string, unknown>) {
     const known = this.#tables.get(table);
     if (!known?.schema) return;
-    const { fields, schema } = known;
-    const decoded = Object.fromEntries(
-      fields.map(({ field, column }) => {
-        const value = stored[column.name];
-        return [field, value === null ? null : decode(column, value)];
-      }),
-    );
-    const result = schema['~standard'].validate(decoded);
-    if (result instanceof Promise)
-      throw new Error(`Standard Schema for table ${table} returned a Promise; validation must complete synchronously`);
-    if (result.issues)
-      throw new ValidationError(
-        table,
-        result.issues.map(({ message, path = [] }) => ({
-          path: path.map((segment) => {
-            const key = typeof segment === 'object' ? segment.key : segment;
-            return typeof key === 'symbol' ? String(key) : key;
-          }),
-          message,
-        })),
+    let issues: Issue[] | undefined;
+    try {
+      // Decoding runs the integrator's column types too
+      const decoded = Object.fromEntries(
+        known.fields.map(({ field, column }) => {
+          const value = stored[column.name];
+          return [field, value === null ? null : decode(column, value)];
+        }),
       );
+      issues = issuesOf(table, known.schema['~standard'].validate(decoded));
+    } catch (error) {
+      // Integrator code threw or broke Standard Schema: whatever its text says (it may echo the row), it is no storage error to retry.
+      throw Reject.of(error);
+    }
+    if (issues) throw new ValidationError(table, issues);
   }
+}
+
+/**
+ * Reads what a Standard Schema validate returned into issues of exact types (undefined when none), throwing on what the specification
+ * does not allow: issues travel as JSON to the device core and into the reasons of held writes, where such a value failed after the
+ * write began waiting for them. Symbol keys become text, as JSON has no symbols.
+ * @see https://github.com/standard-schema/standard-schema/blob/v1.0.0/packages/spec/src/index.ts
+ */
+function issuesOf(table: string, result: unknown): Issue[] | undefined {
+  const refused = (what: string) => new Error(`Standard Schema for table ${table} returned ${what}`);
+  if (typeof (result as { then?: unknown } | null)?.then === 'function') throw refused('a Promise; validation must complete synchronously');
+  const { issues } = result as { issues?: unknown };
+  if (!issues) return undefined;
+  // An array of its own whatever issues is, each element read below: one that is no array or iterable holds nothing, refusing the write
+  return Array.from(issues as ArrayLike<{ message?: unknown; path?: unknown }>, ({ message, path = [] }) => {
+    if (typeof message !== 'string' || !Array.isArray(path)) throw refused('an issue whose message is not text or path not an array');
+    const keys: unknown[] = path.map((part) => (typeof part === 'object' && part !== null ? part.key : part));
+    if (!keys.every((key): key is string | number | symbol => typeof key === 'string' || typeof key === 'symbol' || Number.isFinite(key)))
+      throw refused('an issue path segment that is not text, a finite number, or a symbol');
+    return { message, path: keys.map((key) => (typeof key === 'symbol' ? String(key) : key)) };
+  });
 }

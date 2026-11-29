@@ -26,7 +26,7 @@
 - **多人编辑同一段文本**：两台设备改同一列时，最后到达云端的写入生效。这种需求请用 [Yjs](https://yjs.dev) 这类 CRDT。
 - **文件和二进制数据**：不支持 BLOB 列，行的大小也有上限。
 - **Cloudflare 以外的后端**：云端只能运行在 Durable Objects 上。
-- **设备写入共享数据**：设备只能读取共享空间，由云端写入。
+- **设备直接写入共享数据**：设备只能读取共享空间，由云端写入。设备可以[发送请求](docs/guides/zh-CN/requests.md)，由云端稍后应用。
 - **Expo Go**：Syncline 需要开发构建。
 
 完整列表见[限制](docs/reference/zh-CN/limits.md)。
@@ -192,6 +192,7 @@ function Notes() {
 - [批量写入](docs/guides/zh-CN/bulk-writes.md)：向共享空间导入大量数据。
 - [测试](docs/guides/zh-CN/testing.md)：用 Vitest 测试云端。
 - [导出](docs/guides/zh-CN/exports.md)：把私有空间复制到另一个数据库。
+- [来自设备的请求](docs/guides/zh-CN/requests.md)：让设备请求云端修改共享数据。
 - [升级云端](docs/guides/zh-CN/upgrading.md)：版本之间哪些会保留，以及如何重建空间。
 
 参考：

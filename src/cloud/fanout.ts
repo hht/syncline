@@ -35,7 +35,7 @@ export class Fanout {
   #confirmed: Cookie | null;
   /** Version acknowledged per shard (in-memory only); unlisted shards default to #confirmed. */
   readonly #acked = new Map<string, Cookie | null>();
-  /** In-flight delivery promise per shard, and next queued delivery promise awaiting dispatch. */
+  /** Latest delivery promise per shard (in flight or settled: a later one chains onto it), and next queued delivery promise awaiting dispatch. */
   readonly #sending = new Map<string, Promise<boolean>>();
   readonly #queued = new Map<string, Promise<boolean>>();
   /** Cached rounds from distinct starting points to head: shards sharing the same starting version reuse the same round. */
@@ -83,10 +83,6 @@ export class Fanout {
     const round = prior ? prior.then(send, send) : send();
     if (prior) this.#queued.set(shard, round);
     this.#sending.set(shard, round);
-    const settled = () => {
-      if (this.#sending.get(shard) === round) this.#sending.delete(shard);
-    };
-    void round.then(settled, settled);
     return round;
   }
 
@@ -107,7 +103,6 @@ export class Fanout {
     this.#acked.set(shard, head);
     if (this.allAcked()) {
       this.#confirmed = head;
-      this.#acked.clear();
       this.#rounds = undefined;
       this.#host.confirmed({ cookie: head, shards: this.#host.shards });
     }

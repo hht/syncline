@@ -54,7 +54,8 @@ impl Verifier {
     /// # Errors
     /// Returns an error if reading or writing database fails (caller reports and aborts).
     pub fn step(&mut self, db: &Connection, moment: &Moment, effects: &mut Effects, now: f64) -> Result<Progress, Error> {
-        // Never empty: `Client` steps only a round `begin` started, and stops stepping once `Device::verify_step` ends it
+        // Never empty: `Client` steps only a round `begin` started, and stops stepping once a step returns anything but `More`, which
+        // leaves `running` taken; a round left behind by an error before stepping stays unread until a `begin` starting another replaces it
         let Some(mut running) = self.running.take() else {
             return Ok(Progress::Done(None));
         };
@@ -97,11 +98,6 @@ impl Verifier {
             }
         ));
         Ok(Progress::Done(Some(false)))
-    }
-
-    /// Aborts verification (error, database closed): discards ongoing verification.
-    pub fn stop(&mut self) {
-        self.running = None;
     }
 
     /// Can continue verifying over a live connection: database unchanged; if changed, halves range.

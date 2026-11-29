@@ -1,9 +1,12 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { expect, test } from 'vitest';
-import { lease, Schedule } from '../../src/cloudflare/schedule.ts';
+import { lease } from '../../src/cloud/limits.ts';
+import { Schedule } from '../../src/cloudflare/schedule.ts';
+import { eachHostile, refusal } from '../support/test-hostile.ts';
 import { fannedOut } from '../worker/test-shared.ts';
 import { alarmAfter, object, online, space, stamp } from '../worker/test-space.ts';
+import type { TestSpace } from '../worker/test-worker.ts';
 
 test('executes scheduled callback when due, multiplexes with exports, skips cancelled tasks, and rejects syncline: prefix and lone surrogates', async () => {
   const { name, phone } = await online(1);
@@ -14,6 +17,9 @@ test('executes scheduled callback when due, multiplexes with exports, skips canc
   await expect(() => object(name).remind('syncline:export:stats', Date.now())).rejects.toThrow('syncline:');
   // Stored as-is and read back replaced, such a name would never match its own row again.
   await expect(() => object(name).remind('cut\uD800', Date.now())).rejects.toThrow('well-formed');
+  // Cloudflare refuses an alarm at 0 or before: stored, the time would fail every start of the object.
+  for (const at of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    await expect(() => object(name).remind('soon', at)).rejects.toThrow('Schedule time must be epoch milliseconds of at least 1');
   phone.push(stamp);
   await phone.next();
   expect(Number(await object(name).alarmAt()) - Date.now()).toBeLessThanOrEqual(60_000);
@@ -224,4 +230,49 @@ test('a task that reset the object three times in a row waits a day before its n
   await alarmAfter(object(name), 86_400_000).catch(() => undefined);
   await alarmPastLease(name);
   expect(await paused()).toBe(true);
+});
+
+/**
+ * Schedules a task in a fresh object, returning the entries stored once the alarm is armed for the earliest, or the error refusing it;
+ * leaves no alarm. Entries are read before yielding: a time already past fires the alarm, which leases or runs the task.
+ */
+const scheduling = (name: unknown, at: unknown) =>
+  runInDurableObject(object(space()), async (instance: TestSpace, state) => {
+    const entries = () => state.storage.sql.exec('SELECT name, at FROM _syncline_schedule WHERE name NOT LIKE ?', 'syncline:%').toArray();
+    let stored: unknown;
+    const refused = await refusal(async () => {
+      instance.remind(name as string, at as number);
+      stored = { entries: entries() };
+      await state.blockConcurrencyWhile(async () => undefined);
+      // Read in one turn after the alarm: armed for the earliest entry, truncated to whole milliseconds, or, for a time already past,
+      // stored by Cloudflare as the moment it was set
+      const alarm = await state.storage.getAlarm();
+      const { earliest } = state.storage.sql.exec('SELECT min(at) AS earliest FROM _syncline_schedule').one();
+      if (earliest === null) expect(alarm).toBeNull();
+      else if (Number(earliest) > Date.now()) expect(alarm).toBe(Math.trunc(Number(earliest)));
+      else expect(alarm).toBeLessThanOrEqual(Date.now());
+    });
+    await state.storage.deleteAlarm();
+    return refused ?? stored;
+  });
+
+const later = Date.now() + 3_600_000;
+
+test('schedule stores a task under the name given, or throws naming the name', async () => {
+  await eachHostile(['weekly', 'syncline:x', 'a\0b'], async (name) => {
+    const outcome = await scheduling(name, later);
+    if (typeof name === 'string' && name.isWellFormed() && !name.startsWith('syncline:'))
+      expect(outcome).toMatchObject({ entries: [{ name, at: later }] });
+    else expect(outcome).toMatch(/schedule name/i);
+  });
+});
+
+test('schedule stores and arms a task at the time given, or throws naming the time', async () => {
+  // Cloudflare truncates to whole milliseconds and refuses 0 and before, and refuses past 2262 (9,223,372,036,854 ms, in nanoseconds
+  // the largest signed 64-bit integer).
+  await eachHostile([later, 0.5, 1, 1.5, 9_223_372_036_854, 9_223_372_036_855, 8.64e15], async (at) => {
+    const outcome = await scheduling('weekly', at);
+    if (typeof at === 'number' && at >= 1 && at <= 9_223_372_036_854) expect(outcome).toMatchObject({ entries: [{ name: 'weekly', at }] });
+    else expect(outcome).toMatch(/schedule time/i);
+  });
 });

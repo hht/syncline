@@ -21,7 +21,7 @@ async function shared() {
     await upload(space, tablet.device, [phone.device, tablet.device]);
     return [workbooks(phone.storage), workbooks(tablet.storage), workbooks(cloud)];
   };
-  return { space, phone, tablet, settle };
+  return { cloud, space, phone, tablet, settle };
 }
 
 test('row deleted on one device and recreated with same primary key on another: latest insert wins, achieving convergence', async () => {
@@ -80,4 +80,28 @@ test('local row differs from pending changeset (out-of-band table modification) 
   expect(workbooks(phone.storage)).toEqual(cloud);
   expect(phone.device.private.pending()).toEqual([]);
   expect(reported).toHaveLength(1);
+});
+
+test('a refetch a failed revert asked for survives an empty pull answer landing after it, and lands with the next pull', async () => {
+  const { cloud, space, phone, tablet } = await shared();
+  await write(phone.device, (tx) => tx.insert(workbook).values({ id: 'w2', note: 'added on phone' }));
+  phone.storage.sql.exec("DELETE FROM workbook WHERE id = 'w2'");
+  const reported = captureReported();
+  // A pull sent before the tablet's write: its answer has nothing new and confirms nothing.
+  const late = pulled(space, phone.device);
+  expect(late.patch).toEqual([]);
+  await write(tablet.device, (tx) => tx.update(workbook).set({ note: 'modified on tablet' }));
+  const poke = space.push(tablet.device.private.pending());
+  if (!poke) throw new Error('expected a poke');
+  // Heard live while that pull is out: reverting the phone's write fails, which asks for a refetch.
+  expect(await phone.device.private.notified(poke, true)).toBe(true);
+  expect(reported).toHaveLength(1);
+  expect(phone.device.private.pullRequest()).toMatchObject({ refetch: true });
+  await phone.device.private.receive(late);
+  expect(phone.device.private.pullRequest()).toMatchObject({ refetch: true });
+  expect(phone.device.private.behind()).toBe(true);
+  await phone.device.private.receive(pulled(space, phone.device));
+  // The refetch lands the tablet's write, and the phone's pending write replays on top.
+  expect(workbooks(phone.storage)).toEqual([...workbooks(cloud), { id: 'w2', note: 'added on phone' }]);
+  expect(phone.device.private.pullRequest()).not.toHaveProperty('refetch');
 });

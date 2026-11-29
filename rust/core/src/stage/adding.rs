@@ -39,9 +39,6 @@ impl Stage {
     }
 
     fn flush(&self, db: &Connection, rows: &mut Batch) -> rusqlite::Result<()> {
-        if rows.is_empty() {
-            return Ok(());
-        }
         db.prepare_cached(
             "INSERT INTO _syncline_staged SELECT ?, value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?) WHERE true ON CONFLICT DO UPDATE SET kind = excluded.kind, row = excluded.row",
         )?
@@ -132,10 +129,6 @@ impl Batch {
             self.index.insert((table.to_owned(), key), self.rows.len());
             self.rows.push(entry);
         }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.rows.is_empty()
     }
 
     /// Serializes to `[[table, primary_key, kind, row_or_key_json]]` and clears

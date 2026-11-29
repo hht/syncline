@@ -54,11 +54,14 @@ export function pullURL(url: string, { cookie, cursor, landed, atLeast, incarnat
   return target.href;
 }
 
-// Parses a non-negative integer query parameter or returns undefined when absent.
+// Parses a non-negative integer query parameter or returns undefined when absent: digits past the integers a number holds exactly
+// would stand for another number.
 function countOf(url: URL, name: string, what: string) {
   const text = url.searchParams.get(name);
-  if (text !== null && !/^\d+$/.test(text)) invalid(what, text);
-  return text === null ? undefined : Number(text);
+  if (text === null) return undefined;
+  const count = Number(text);
+  if (!/^\d+$/.test(text) || !isCount(count)) invalid(what, text);
+  return count;
 }
 
 /** Parses shared space pull query parameters, rejecting unrecognized parameters to protect CDN cache keys. */

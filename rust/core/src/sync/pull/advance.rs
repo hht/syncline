@@ -58,10 +58,20 @@ impl Connection {
         }
     }
 
-    /// Chunk pull completed (or errored): continues pulling if progressed; otherwise hands back to connection if before connecting, or waits with backoff if connected.
+    /// Chunk pull completed (or errored): continues pulling if progressed; otherwise hands back to connection if before connecting, or waits
+    /// with backoff if connected, unless the error stops sync (another account) or needs an app update, which fails the attempt.
     pub(super) fn stepped(&mut self, ctx: &mut Context, result: Result<Landed, Failure>) {
         let Some(pull) = &self.pull else { return };
         let (connected, before) = (pull.connected(), pull.before);
+        // Another account, or a cloud the app is too old for, ends the attempt as it does before connecting: retrying cannot help
+        if connected
+            && let Err(error) = &result
+            && (error.is_account() || error.needs_update())
+        {
+            let (attempt, error) = (pull.attempt, error.clone());
+            self.cancel(ctx.out);
+            return self.fail(ctx, attempt, error, Kind::Download);
+        }
         if connected && let Err(error) = &result {
             self.update_with_local(ctx, |status| status.download_error = Some(error.clone()));
             self.status.fail(ctx.out, error);

@@ -1,7 +1,9 @@
+import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk } from '../../src/protocol/messages.ts';
 import { admin, cabinet, contents, doc, project, pullAll, rules, subscribed, viewer } from '../support/test-cabinet.ts';
+import { cloudStorage } from '../support/test-storage.ts';
 
 // Row counts per bucket in shared spaces: used to compute total rows for full-pull progress; updated on writes,
 // recounted in background when rules change or tables enter sync; no progress reported until counting finishes.
@@ -69,7 +71,8 @@ test('writes occurring midway through background count: rows at or before counte
   const { cloud, publish } = cabinet();
   for (const id of ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']) publish(id, id < 'p4' ? 'draft' : 'published');
   const changed = new Space(cloud, [project, doc], { shared: { buckets: hidden, chunkRows: 3 } });
-  // Counts one table and at most 4 rows per step, alphabetical order counts doc first: two steps finish doc (6 rows), third step counts project through p4.
+  // Counts one table and at most 4 rows per step, in the order the space lists tables, by name: two steps finish doc (6 rows), the third
+  // counts project through p4.
   for (let step = 0; step < 3; step += 1) changed.bucketRows?.step(4);
   changed.mutate((tx) => {
     tx.delete(project, { id: 'p1' });
@@ -102,4 +105,65 @@ test('a synced table no bucket rule covers needs no background count: one step c
   // Doc holds three rows too, but they are in no bucket.
   expect(projects.bucketRows?.step(4)).toBe(false);
   expect(firstProgress(projects, subscribed(['all']))?.total).toBe(3);
+});
+
+// Each count step and each write behind the counted key compares whole primary keys, which reopening must read back as written.
+test('a table with a composite primary key counts across a write before counting starts, a reopen midway, and writes behind and past the counted key', () => {
+  const member = sqliteTable('member', { org: text().notNull(), id: text().notNull() }, (table) => [
+    primaryKey({ columns: [table.org, table.id] }),
+  ]);
+  const cloud = cloudStorage('CREATE TABLE member (org TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org, id))');
+  const open = () => new Space(cloud, [member], { shared: { buckets: { org: { member: { by: ['org'] } } } } });
+  const space = open();
+  space.mutate((tx) => {
+    for (const [org, id] of [
+      ['a', '1'],
+      ['a', '2'],
+      ['b', '1'],
+    ] as const)
+      tx.insert(member, { org, id });
+  });
+  // Counts (a, 1) and (a, 2).
+  space.bucketRows?.step(2);
+  const reopened = open();
+  reopened.mutate((tx) => {
+    tx.delete(member, { org: 'a', id: '1' });
+    tx.insert(member, { org: 'b', id: '0' });
+  });
+  countAll(reopened);
+  expect(reopened.bucketRows?.total(['["org","a"]']).total).toBe(1);
+  expect(reopened.bucketRows?.total(['["org","b"]']).total).toBe(2);
+});
+
+// Each count update is a billed row write.
+test('a write whose rows move between buckets without changing how many each holds leaves row counts untouched', () => {
+  const { cloud, space, publish } = cabinet();
+  publish('p1');
+  publish('p2', 'draft');
+  countAll(space);
+  const exec = cloud.sql.exec;
+  const counted: string[] = [];
+  cloud.sql.exec = (sql: string, ...bindings: unknown[]) => {
+    if (sql.includes('_syncline_bucket_rows')) counted.push(sql);
+    return exec(sql, ...bindings);
+  };
+  space.mutate((tx) => {
+    tx.update(project, { id: 'p1', status: 'draft' });
+    tx.update(project, { id: 'p2', status: 'published' });
+  });
+  cloud.sql.exec = exec;
+  expect(counted).toEqual([]);
+  expect(firstProgress(space, viewer)?.total).toBe(visible(space, viewer));
+});
+
+// Names in capitals sort before lowercase ones, so the purge must start before every name.
+test('purges superseded row counts of a table whose name sorts before lowercase letters', () => {
+  const label = sqliteTable('Label', { id: text().primaryKey() });
+  const cloud = cloudStorage('CREATE TABLE "Label" (id TEXT PRIMARY KEY)');
+  const open = (table: { where?: string }) => new Space(cloud, [label], { shared: { buckets: { all: { Label: table } } } });
+  const space = open({});
+  space.mutate((tx) => tx.insert(label, { id: 'a' }));
+  countAll(space);
+  countAll(open({ where: "id <> ''" }));
+  expect(cloud.sql.exec('SELECT gen, rows FROM _syncline_bucket_rows').toArray()).toEqual([{ gen: 2, rows: 1 }]);
 });

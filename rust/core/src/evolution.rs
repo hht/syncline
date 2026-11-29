@@ -274,3 +274,58 @@ pub fn redeclare(db: &rusqlite::Connection, effects: &mut Effects, space: &str, 
     }
     Ok(!back.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::Row;
+    use rusqlite::Connection;
+    use rusqlite::types::Value;
+
+    fn count(db: &Connection, sql: &str) -> i64 {
+        db.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn retiring_a_table_discards_its_retained_rows_in_every_space() {
+        let db = crate::internal::prepared_in_memory();
+        let key = Row(vec![("id".to_owned(), Value::Text("l1".to_owned()))]);
+        for space in ["", "cabinet"] {
+            UnknownRows::new(space).put(&db, "later", &key, &key).unwrap();
+        }
+        UnknownRows::new("").put(&db, "kept", &key, &key).unwrap();
+        retire(&db, &HashSet::from(["later".to_owned()])).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM _syncline_unknown WHERE name = 'later'"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM _syncline_unknown WHERE name = 'kept'"), 1);
+    }
+
+    // Shadow tables carry `_extra` and are never declared; `drop_orphan_shadows` drops them, and their names must never reach
+    // subscribers as changed tables.
+    #[test]
+    fn wiping_orphans_leaves_internal_tables_alone() {
+        let db = crate::internal::prepared_in_memory();
+        db.execute_batch(
+            "CREATE TABLE gone (id TEXT PRIMARY KEY, _extra TEXT); INSERT INTO gone (id) VALUES ('g1');
+             CREATE TABLE _syncline_shadow_workbook (id TEXT PRIMARY KEY, _extra TEXT); INSERT INTO _syncline_shadow_workbook (id) VALUES ('w1');",
+        )
+        .unwrap();
+        let mut effects = Effects::default();
+        wipe_orphans(&db, &mut effects, &[]).unwrap();
+        assert_eq!(effects.touched.into_iter().collect::<Vec<_>>(), ["gone"]);
+        assert_eq!(count(&db, "SELECT count(*) FROM gone"), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM _syncline_shadow_workbook"), 1);
+    }
+
+    // A table that left sync for local-only keeps `_extra`; its rows are the app's own, and the owner switch empties it apart (with
+    // every local-only table), after which the app's triggers may have written to it again.
+    #[test]
+    fn wiping_orphans_leaves_local_only_tables_alone() {
+        let db = crate::internal::prepared_in_memory();
+        db.execute_batch("CREATE TABLE notes (id TEXT PRIMARY KEY, _extra TEXT); INSERT INTO notes (id) VALUES ('n1');")
+            .unwrap();
+        let mut effects = Effects::default();
+        wipe_orphans(&db, &mut effects, &["notes".to_owned()]).unwrap();
+        assert!(effects.touched.is_empty());
+        assert_eq!(count(&db, "SELECT count(*) FROM notes"), 1);
+    }
+}

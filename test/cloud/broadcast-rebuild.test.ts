@@ -148,3 +148,12 @@ test('device cookie in prior incarnation with version higher than new incarnatio
   await pullAll();
   expect(projects()).toEqual([]);
 });
+
+test('devices connecting at once to a shard that has not heard of a rebuild ask the shared space twice in all, not once each', async () => {
+  const run = await setup();
+  run.rebuild();
+  const sockets = await Promise.all(Array.from({ length: 20 }, () => run.connect()));
+  // The first query may have started before a connection knew what it needs; one more, started after, answers every connection.
+  expect(run.asked).toEqual(['latest', 'latest']);
+  for (const socket of sockets) expect(hinted(socket)).toEqual(run.space().head());
+});

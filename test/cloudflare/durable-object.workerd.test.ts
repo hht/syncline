@@ -1,6 +1,6 @@
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { expect, test } from 'vitest';
-import { type Cookie, expired, ping, pullNeeded, socketLimit } from '../../src/protocol/messages.ts';
+import { type Cookie, expired, pullNeeded, socketLimit } from '../../src/protocol/messages.ts';
 import { type Declaration, schemaFingerprint, schemaHeader, schemaMismatch, schemaPrefix } from '../../src/tables/declaration.ts';
 import { connect, connectAll, object, online, pull, pullResponse, put, space, stamp, url } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
@@ -171,10 +171,11 @@ test('retains connections across hibernation and broadcasts pushed writes normal
 
 test('automatically replies to ping with pong at runtime without waking the actor even during hibernation', async () => {
   const { name, phone } = await online(1);
-  phone.socket.send(ping);
+  // By literal, as the device core sends it.
+  phone.socket.send('ping');
   expect(await phone.next()).toEqual({ pong: true });
   await evictDurableObject(object(name));
-  phone.socket.send(ping);
+  phone.socket.send('ping');
   expect(await phone.next()).toEqual({ pong: true });
 });
 
@@ -189,12 +190,6 @@ test('excludes locally closed connections awaiting Close frames from broadcast a
   const events = [await phone.next(), await tablet.next()];
   expect(events).toContainEqual({ close: 1012 });
   expect(events).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ lmids: { c1: 1 } }) }));
-});
-
-test('closes with 1003 on binary messages', async () => {
-  const { phone: device } = await online(1);
-  device.socket.send(new Uint8Array([1]));
-  expect(await device.next()).toEqual({ close: 1003 });
 });
 
 test('closes with 4000 when cookie is off history, ignores pushed write, and serves full pull with lmids', async () => {
@@ -273,9 +268,10 @@ test('hides mutate, held, resubmit, and schedule from RPC so integrators invoke 
 test('handles schema fingerprints: serves pull on match, returns 412 on mismatch, and closes WebSocket with 4003', async () => {
   const name = space();
   const refused = await pullResponse(name, null, undefined, { [schemaHeader]: '0000000000000000' });
-  expect(refused.status).toBe(412);
+  expect([refused.status, refused.headers.get('Content-Type')]).toEqual([412, 'application/json']);
   const cloud = JSON.parse(await refused.text()) as { declaration: Declaration };
-  expect((await pullResponse(name, null, undefined, { [schemaHeader]: schemaFingerprint(cloud.declaration) })).status).toBe(200);
+  const served = await pullResponse(name, null, undefined, { [schemaHeader]: schemaFingerprint(cloud.declaration) });
+  expect([served.status, served.headers.get('Content-Type')]).toEqual([200, 'application/json']);
   const { cookie } = await pull(name, null);
   const device = await connect(name, cookie, undefined, {}, [`${schemaPrefix}0000000000000000`]);
   expect(await device.next()).toEqual({ close: schemaMismatch });

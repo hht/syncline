@@ -28,6 +28,14 @@ Upload the user's writes first, then close the database:
 
 Opening the database for the next `userID` then clears this user's private data and local-only tables, keeping shared spaces. If writes are still pending, it fails with `PendingWritesError` and clears nothing. `delete()` removes the database at once, including writes not uploaded yet, without an error.
 
+### How do I delete a user's account?
+
+1. On the device, call `delete()` to remove the local database.
+2. In your Worker, make `verify` refuse the user's tokens, then call `eraseSpace` for the user's space.
+3. Delete the user's rows from your exporter destinations and shared spaces yourself. For D1, see [Exports](../guides/exports.md#after-a-rebuild-or-restore).
+
+See [`eraseSpace`](api.md#erasespacenamespace-name).
+
 ### How do I change my schema?
 
 Deploy the cloud first, then ship the app.

@@ -22,7 +22,7 @@ An unsupported type throws when the app opens the database. A changed storage ty
 - Don't start a name with a digit.
 - Table names hold at most 64 characters.
 - Table names ignore case: `Note` and `note` are the same table. Keep the spelling a table was first created with.
-- Don't start a table name with `_syncline_`, and don't name a column `_extra`. Syncline reserves both.
+- Don't start a table name with `_syncline_` or name a column `_extra`, in any case. Syncline reserves both.
 - A few more names are refused: see [Names every JavaScript object has](edge-cases.md#names-every-javascript-object-has-cannot-be-used).
 
 Breaking a rule throws when the app opens the database, except a table name spelled differently from the stored table, which fails opening the same way as a changed storage type. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
@@ -34,6 +34,7 @@ Breaking a rule throws when the app opens the database, except a table name spel
 - A foreign key can point only at the primary key of a synced table in the same space.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
 - The primary key of a synced row takes at most 512 bytes encoded as JSON (UTF-8).
+- A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.
 
 An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
@@ -41,12 +42,14 @@ A foreign key to another column fails opening the private space: `waitForReady()
 
 A foreign key column of another storage type throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
+A column listed twice in `primaryKey()` throws when the app opens the database. Key columns listed in an order other than the stored one fail opening the same way as a changed storage type; list them in the stored order. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw for both.
+
 A primary key that is too long fails the write with `ValidationError`.
 
 ### Indexes and defaults
 
 - Unique, partial, and expression indexes are not supported.
-- Default values must be constants.
+- Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created.
 
 Breaking a rule throws when the app opens the database.
 
@@ -56,8 +59,12 @@ Breaking a rule throws when the app opens the database.
 - Text must be valid UTF-16. Lone surrogates are refused.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
+- Timestamp columns hold only times a `Date` can hold.
+- A `text({ length })` column holds at most that many UTF-16 code units. The length must be a whole number from 1 to 4,294,967,295, or the table throws when it is created.
+- A server write takes each value as its column declares it: text, a number, a boolean, or a `Date`, and any value JSON can encode for a JSON column. A value of another type, such as text for a number column or a number for a boolean column, is refused. To store a time as a number, declare a plain `integer()` column.
+- On the device, a value given to raw SQL must be a number, text, a boolean, null, or a `Uint8Array`. Others throw, such as a `bigint`, an array, or a `Date`. Values written to columns are converted by their column first.
 
-A local write breaking a rule throws and rolls back. A server write breaking a text or number rule throws `ValidationError`, except that text and NaN given as SQL expressions or filled in by `$defaultFn` are not checked, and that [an integer too large for SQLite](edge-cases.md#an-integer-too-large-for-sqlite-can-fail-a-server-write-with-the-engines-own-error) can fail with the engine's own error, as the `cause` of `DrizzleQueryError`.
+A local write breaking a rule throws and rolls back. A server write breaking a rule other than the row size throws `ValidationError`, except that the type, lone surrogates, and NaN of values given as SQL expressions or filled in by `$defaultFn` are not checked.
 
 ## Writes
 
@@ -86,7 +93,7 @@ Two optional limits protect a private space from runaway uploads:
 - `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't.
 
-Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set.
+Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 
 ### Connections
 
@@ -122,18 +129,20 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 ## Cloud storage
 
 - One space holds at most 10 GB. Past that, writes fail and uploads keep failing (`push.failed`).
+- The cloud stores each synced table by its primary key (`WITHOUT ROWID`), so adding a row bills 1 row written. A row of about 1,000 to 1,500 bytes, primary key included, spills into a 4 KB page of its own and takes about 2 to 4.3 times the storage of a plain table (3.3 times for rows of 1,000 characters, measured on Cloudflare), so the space reaches 10 GB sooner. Other rows take at most about 12% more, and small rows less.
 - The cloud keeps a history of changes up to the greater of roughly 64 MiB and 1/4 of the data. A device offline for longer than that history downloads everything again, keeping its pending writes.
 
 ## Shared spaces
 
 - A device's subscription takes at most 8,192 bytes encoded as JSON, sorted bucket names included, and at most 256 bytes per bucket. That is about 150 buckets when rules have one UUID parameter.
 - The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
-- Live connections are spread over 16 broadcast shards by default (`shards`). Every server write sends one billed request to each shard and waits for all of them.
+- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000. Every server write sends one billed request to each shard and waits for all of them.
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
-- Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses.
-- A table can belong to at most 4,064 rules.
+- Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key, in any order, adds none.
+- The SQL of the rules covering one table fits in one 100 KB statement: about 2,300 rules without a filter or bucket columns, fewer with them, with longer rule names, or with many or long column names. `SynclineSharedSpace` throws beyond that, and for rules whose combined SQL SQLite refuses to compile, such as a long chain of `OR` conditions nested too deep.
 - New devices start from the nearest saved point, recorded every 1,000 modified rows by default (`chunkRows`).
 - After a deploy changes which rows a rule covers, the cloud recounts the table in steps of up to 20,000 rows.
+- Unlike the private space, a shared space does not check that the app declares its tables as the cloud does. Declare each shared table the same on both sides: where a column's storage type differs, values SQLite can convert are stored converted, and the others stay out of the table and are reported.
 
 ## Timing
 

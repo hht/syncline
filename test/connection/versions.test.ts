@@ -66,7 +66,7 @@ test.for(['HTTP chunk', 'WebSocket catch-up'])(
   },
 );
 
-test('cloud protocol version newer than device (HTTP pull returns 409): stops retrying, reports updateNeeded, sync() fails', async () => {
+test('cloud protocol version newer than device (HTTP pull returns 409): stops retrying, reports updateNeeded, sync() fails; once the cloud rolls back, resync() connects and clears it, so reconnect() works again', async () => {
   const { network, connection, run } = setup();
   network.cloudVersion = protocolVersion + 1;
   connection.start();
@@ -80,6 +80,13 @@ test('cloud protocol version newer than device (HTTP pull returns 409): stops re
   expect(network.ready()).toEqual([]);
   await expect(connection.sync()).rejects.toThrow(newer);
   expect(reported).toEqual([]);
+  network.cloudVersion = protocolVersion;
+  await Promise.all([connection.resync(), run(false)]);
+  expect(connection.status()).toMatchObject({ connected: true, updateNeeded: false });
+  connection.reconnect();
+  await flush();
+  expect(network.ready()).not.toEqual([]);
+  connection.stop();
 });
 
 test('cloud deploys newer protocol version while connected (WebSocket closes with 4002): stops and reports updateNeeded', async () => {

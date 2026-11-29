@@ -3,6 +3,7 @@ import type { Events, SynclineEvent } from '../../../src/cloud/events.ts';
 import { Space } from '../../../src/cloud/space.ts';
 import { Exports, exportChunk } from '../../../src/features/exports.ts';
 import type { Op } from '../../../src/protocol/messages.ts';
+import { withFakeTimers } from '../../support/test-drive.ts';
 import { captureReported } from '../../support/test-errors.ts';
 import { createWorkbook, tables, workbook } from '../../support/test-schema.ts';
 import { cloudStorage, restoredStorage } from '../../support/test-storage.ts';
@@ -64,7 +65,11 @@ test('write failure (destination does not save position) redelivers identical ch
   expect(exportAll(chunk, stats).flat()).toEqual(failed.patch);
   const reported = captureReported();
   expect(chunk({ position: 'not json' }).patch[0]).toEqual({ op: 'clear' });
-  expect(reported).toEqual([expect.stringContaining('not json')]);
+  expect(chunk({ position: `{${'x'.repeat(300)}` }).patch[0]).toEqual({ op: 'clear' });
+  expect(reported).toEqual([
+    'Syncline: Unrecognized export position, resuming with full export from scratch: not json',
+    `Syncline: Unrecognized export position, resuming with full export from scratch: {${'x'.repeat(199)}`,
+  ]);
 });
 
 test('history changes (point-in-time recovery): position not in history causes next chunk to deliver full snapshot marked reset; exporter discards previous exports before writing; exports are not device pulls and omit pulled chunk events', () => {
@@ -176,23 +181,69 @@ test('an export still catching up when its time budget ends stops there and asks
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
     let written = 0;
-    // Ten chunks until caught up; each write takes 400 ms of a 1,000 ms budget.
+    // Ten chunks until caught up; each write takes 500 ms of a 1,000 ms budget, the second ending as the budget does.
     const slow = {
       position: async () => undefined,
       write: async () => {
         written += 1;
-        vi.setSystemTime(Date.now() + 400);
+        vi.setSystemTime(Date.now() + 500);
       },
     };
     const exports = new Exports(
       idle(() => written >= 9),
       { exporters: { slow }, exportBudget: 1000 },
     );
-    expect([await exports.chore('syncline:export:slow', Date.now())?.run(), written]).toEqual([true, 3]);
+    expect([await exports.chore('syncline:export:slow', Date.now())?.run(), written]).toEqual([true, 2]);
   } finally {
     vi.useRealTimers();
   }
 });
+
+test('a write still running when the time budget ends finishes, and the run asks to run again instead of failing', () =>
+  withFakeTimers(async () => {
+    let written = 0;
+    // Each write takes 400 ms of a 1,000 ms budget: the third starts at 800 ms and ends at 1,200 ms.
+    const slow = {
+      position: async () => undefined,
+      write: () =>
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            written += 1;
+            resolve();
+          }, 400),
+        ),
+    };
+    const exports = new Exports(
+      idle(() => false),
+      { exporters: { slow }, exportBudget: 1000 },
+    );
+    const run = exports.chore('syncline:export:slow', Date.now())?.run();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect([await run, written]).toEqual([true, 3]);
+  }, ['Date', 'setTimeout', 'clearTimeout']));
+
+test('a call starting at the end of the default time budget fails 14 minutes after the alarm started, before the platform ends the run', () =>
+  withFakeTimers(async () => {
+    const late = {
+      position: () => new Promise<undefined>((resolve) => setTimeout(resolve, 599_999)),
+      write: () => new Promise<void>(() => undefined),
+    };
+    const exports = new Exports(
+      idle(() => false),
+      { exporters: { late } },
+    );
+    let outcome: string | undefined;
+    void exports
+      .chore('syncline:export:late', Date.now())
+      ?.run()
+      .catch((error: Error) => {
+        outcome = error.message;
+      });
+    await vi.advanceTimersByTimeAsync(839_999);
+    expect(outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBe('Export timed out: Destination did not respond in time');
+  }, ['Date', 'setTimeout', 'clearTimeout']));
 
 test('an exporter whose position never answers fails its run at the end of the time budget', async () => {
   const stalled = { position: () => new Promise<undefined>(() => undefined), write: async () => undefined };
@@ -232,4 +283,7 @@ test('a start stores the exporter names only when they changed, and schedules an
   expect(start('stats', 'search')).toEqual([[], 1]);
   expect(start('stats')).toEqual([[], 2]);
   expect(start('stats', 'search')).toEqual([['syncline:export:search'], 3]);
+  // A renamed exporter leaves as many names as before: the new set is still stored.
+  expect(start('stats', 'other')).toEqual([['syncline:export:other'], 4]);
+  expect(start('stats', 'other')).toEqual([[], 4]);
 });

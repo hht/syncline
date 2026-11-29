@@ -41,6 +41,20 @@ test('retiring a table that was local-only at the last open keeps its local writ
   expect(storage.sql.exec('SELECT id FROM crayon').toArray()).toEqual([{ id: 'draft' }]);
 });
 
+test('a shared space that stops declaring a table, owner unchanged: its rows zeroed in db file', async () => {
+  const secret = 'cabinet crayon payload'.repeat(20);
+  const storage = deviceStorage(createWorkbook, 'CREATE TABLE project (id TEXT PRIMARY KEY)', 'CREATE TABLE crayon (id TEXT PRIMARY KEY)');
+  const device = new Device(storage, tables, { owner: 'alice' });
+  const put = { op: 'put', table: 'crayon', key: { id: secret }, row: { id: secret } } as const;
+  await device.shared('cabinet', [project, crayon], 'admin').receive({ ...synced, patch: [put] });
+  device.close();
+  const reopened = new Device(storage, tables, { owner: 'alice' });
+  await reopened.shared('cabinet', [project], 'admin').opened();
+  reopened.close();
+  const image = new TextDecoder('utf-8', { fatal: false }).decode(storage.image());
+  expect([storage.sql.exec('SELECT id FROM crayon').toArray(), image.includes('cabinet crayon payload')]).toEqual([[], false]);
+});
+
 const plan = sqliteTable('plan', { id: text().primaryKey(), note: text() });
 const planSecret = 'alice plan payload'.repeat(20);
 const planRow = { op: 'put', table: 'plan', key: { id: 'p1' }, row: { id: 'p1', note: planSecret } } as const;
@@ -61,6 +75,38 @@ test.for([
   new Device(storage, tables, { owner: 'bob', discardPending: true, ...options }).close();
   const image = new TextDecoder('utf-8', { fatal: false }).decode(storage.image());
   expect(image.includes('alice plan payload')).toBe(false);
+});
+
+test('a table the app keeps outside sync keeps its rows on an owner switch: only tables synced earlier are wiped', () => {
+  const storage = deviceStorage(createWorkbook, 'CREATE TABLE notes (id TEXT PRIMARY KEY)');
+  new Device(storage, [workbook], { owner: 'alice' }).close();
+  storage.sql.exec("INSERT INTO notes VALUES ('n1')");
+  new Device(storage, tables, { owner: 'bob' }).close();
+  expect(storage.sql.exec('SELECT id FROM notes').toArray()).toEqual([{ id: 'n1' }]);
+});
+
+const holdsPlanSecret = (storage: ReturnType<typeof deviceStorage>) =>
+  new TextDecoder('utf-8', { fatal: false }).decode(storage.image()).includes('alice plan payload');
+
+test('a private table returning to sync under the same owner is wiped in the db file, not only emptied', async () => {
+  const storage = deviceStorage(createWorkbook);
+  const before = new Device(storage, [workbook, plan], { owner: 'alice' });
+  await before.private.receive({ ...synced, patch: [planRow] });
+  before.close();
+  new Device(storage, tables, { owner: 'alice' }).close();
+  expect(holdsPlanSecret(storage)).toBe(true);
+  const back = new Device(storage, [workbook, plan], { owner: 'alice' });
+  expect([await back.query('SELECT id FROM plan', []), holdsPlanSecret(storage)]).toEqual([[], false]);
+});
+
+test('a table turning local-only from a shared space has the rows it pulled wiped in the db file, not only emptied', async () => {
+  const storage = deviceStorage(createWorkbook, 'CREATE TABLE project (id TEXT PRIMARY KEY)');
+  const device = new Device(storage, tables, { owner: 'alice' });
+  await device.shared('cabinet', [project, plan], 'admin').receive({ ...synced, patch: [planRow] });
+  device.close();
+  expect(holdsPlanSecret(storage)).toBe(true);
+  new Device(storage, tables, { owner: 'alice', localOnly: [plan] }).close();
+  expect([storage.sql.exec('SELECT id FROM plan').toArray(), holdsPlanSecret(storage)]).toEqual([[], false]);
 });
 
 const planPut = (id: string, extra: Record<string, unknown> = {}) =>

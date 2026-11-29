@@ -14,7 +14,14 @@ const native = await vi.hoisted(async () =>
     remove: async (name: string) => void removed.push(name),
   }),
 );
-vi.mock('expo', () => ({ requireNativeModule: () => native.module }));
+/** Names of the native modules required. */
+const loads = vi.hoisted((): string[] => []);
+vi.mock('expo', () => ({
+  requireNativeModule: (name: string) => {
+    loads.push(name);
+    return native.module;
+  },
+}));
 
 const open = (name = 'native-test') =>
   openSyncline({ name, userID: 'u1', schema: {}, url: 'https://sync.test/space', token: async () => 'valid' });
@@ -24,6 +31,17 @@ test('reopening database under same name before close finishes does not throw "a
   void first.close().catch(() => undefined);
   expect(() => open()).not.toThrow();
   expect(started).toEqual(['native-test', 'native-test']);
+});
+
+test('a closed database takes no more messages: a status the core sends its handle after does not reach it', async () => {
+  const space = open('native-closed');
+  const handle = started.length;
+  const closing = space.close();
+  native.deliver({ handle, data: JSON.stringify([{ type: 'reply', id: sent.findLast(({ type }) => type === 'close')?.id }]) });
+  await closing;
+  const before = space.status();
+  native.deliver({ handle, data: JSON.stringify([{ type: 'status', channel: '', status: { connected: true } }]) });
+  expect(space.status()).toEqual(before);
 });
 
 test('deleting database after core thread panic succeeds without failing on panic error and removes file', async () => {
@@ -67,4 +85,10 @@ test('syncOnce opens without discardPending even when given it, so a background 
     type: 'open',
     options: expect.not.objectContaining({ discardPending: true }),
   });
+});
+
+test('the native module is required once, by the name the iOS and Android modules declare, however many databases open', () => {
+  open('native-first');
+  open('native-second');
+  expect(loads).toEqual(['Syncline']);
 });

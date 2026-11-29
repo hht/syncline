@@ -51,17 +51,17 @@ export function commitWrite(
   const tally = bucketRows?.tally();
   return storage.transactionSync(() => {
     const recording = commits.begin(client, id, { used, reserve: buckets?.reserve ?? 0 });
-    let count = 0;
+    let wrote = false;
     // Throws Reject if touched rows exceed the single-write limit (including cascade deletes; shared spaces have a separate limit due to bucket indexing): device writes are held, server writes throw to caller.
     const changed = limitRows(buckets ? sharedWriteRows : writeRows, (table, key, before) => {
-      count += 1;
+      wrote = true;
       const canonical = canonicalKey(key);
       recording.add(before ? [table, canonical, before] : [table, canonical]);
     });
     write(changed);
     checkReported(changed);
     // Device writes always record (advancing lmid, even when held); server writes touching no synced rows record nothing, creating no new version and emitting no poke.
-    if (client === null && count === 0) return commits.head();
+    if (client === null && !wrote) return commits.head();
     const head = recording.finish((keys) => {
       for (const [table, key] of changedRows(keys)) {
         const stored = validator.check(query, table, key);

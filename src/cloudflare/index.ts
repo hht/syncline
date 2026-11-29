@@ -9,10 +9,11 @@ import { SpaceObject, type SpaceOptions } from './durable-object.ts';
 export type { Bucket, BucketRules } from '../cloud/buckets.ts';
 export type { SynclineEvent } from '../cloud/events.ts';
 export type { Transaction } from '../cloud/transaction.ts';
+export { d1Exporter } from '../features/d1.ts';
 export type { Exporter } from '../features/exports.ts';
 export type { Change } from '../protocol/messages.ts';
 export { ValidationError } from '../tables/validation.ts';
-export { restoreSpace } from './durable-object.ts';
+export { eraseSpace, restoreSpace } from './durable-object.ts';
 export { forward, type Identity } from './forward.ts';
 export {
   forwardShared,

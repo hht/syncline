@@ -1,44 +1,88 @@
-import { readOnlyOf } from '../tables/declaration.ts';
+import { readOnlyOf, retiredOf, tableList, tablesOf } from '../tables/declaration.ts';
 import { deviceDefinitions, tableName } from '../tables/table-definitions.ts';
-import { checkDeclared } from '../tables/validation.ts';
 import type { OpenOptions, Schema } from './syncline.ts';
 
 /**
- * What the core's open call receives from the options of openSyncline: tables encoded as metadata, the owner, and checksum settings;
- * refuses options that would reach the core wrong (JSON writes NaN and infinities as null).
+ * What the core's open call receives from the options of openSyncline: tables encoded as metadata, the owner, and checksum settings,
+ * and what it receives from their token function; refuses options that would reach the core or the database file wrong (JSON writes
+ * NaN and infinities as null, other types fail to decode with no option named, and a name holding a path separator reaches another
+ * directory).
  * What this module must not know: how the call reaches the core or what the core does with it.
  */
 
 /** Longest timer the web runs (the shell caps longer ones to it), so the delay means the same on every platform. */
 const maxDelay = 2 ** 31 - 1;
 
+/** Throws naming the option unless ok, showing the value given. */
+function check(ok: boolean, option: string, rule: string, value: unknown) {
+  if (!ok) throw new TypeError(`${option} must be ${rule}, got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}`);
+}
+
+/** Text that JSON carries to the core as given: SQLite and the native strings replace a lone surrogate. */
+const isText = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.isWellFormed();
+const isOptional = (value: unknown, is: (value: unknown) => boolean) => value === undefined || is(value);
+const isBoolean = (value: unknown) => typeof value === 'boolean';
+const isCount = (value: unknown, max: number) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= max;
+
+/**
+ * What answers the core's token request: the text token() resolved to, or an error at once for anything else, which the core could
+ * not decode and would wait out until the token request times out. Names the value by its type, which reading never throws, unlike
+ * converting it or reading its Symbol.toStringTag, which a getter may throw from.
+ */
+export function tokenAnswer(value: unknown) {
+  if (typeof value === 'string' && value.isWellFormed()) return { token: value };
+  return { error: `token() must resolve to text without a lone surrogate, got ${value === null ? 'null' : typeof value}` };
+}
+
+/** Returns the tables of openShared's arguments, throwing naming any argument that is not as documented. */
+export function sharing(name: unknown, options: { schema: unknown; url: unknown; token?: unknown; userID?: unknown }) {
+  // The private space is the channel named '', so a shared space under that name would replace its status
+  check(isText(name), 'Shared space name', 'non-empty well-formed text', name);
+  check(isText(options.url), 'url', 'a non-empty well-formed string', options.url);
+  check(
+    isOptional(options.token, (value) => typeof value === 'function'),
+    'token',
+    'a function',
+    options.token,
+  );
+  check(isOptional(options.userID, isText), 'userID', 'a non-empty well-formed string', options.userID);
+  return tablesOf(options.schema, 'schema');
+}
+
 /** Serializes opening options for the core: encodes tables as metadata; leaves daily checksum rows to core defaults unless specified. */
 export function opening<S extends Schema>(options: OpenOptions<S>) {
-  const {
-    schema,
-    localOnly = {},
-    retired = [],
-    readOnly = [],
-    validation,
-    userID,
-    discardPending,
-    checksumRowsPerDay,
-    uploadDelay,
-  } = options;
+  const { name, url, token, allowCleartext, userID, discardPending, checksumRowsPerDay, uploadDelay } = options;
+  // Every platform stores the database as the name with .db added, in the app's own directory.
+  check(isText(name) && !/[/\\\0]/.test(name), 'name', 'non-empty well-formed text without /, \\, or NUL', name);
   // Without an owner the core records and clears nothing, so the next user to sign in would read this one's rows
-  if (typeof userID !== 'string' || userID === '') throw new TypeError(`userID must be a non-empty string, got ${JSON.stringify(userID)}`);
-  if (uploadDelay !== undefined && !(Number.isInteger(uploadDelay) && uploadDelay >= 1 && uploadDelay <= maxDelay))
-    throw new RangeError(`uploadDelay must be a positive integer of milliseconds at most ${maxDelay}, got ${uploadDelay}`);
-  const tables = Object.values(schema);
-  const localTables = Object.values(localOnly);
-  checkDeclared(tables);
+  check(isText(userID), 'userID', 'a non-empty well-formed string', userID);
+  check(isText(url), 'url', 'a non-empty well-formed string', url);
+  check(typeof token === 'function', 'token', 'a function', token);
+  check(isOptional(allowCleartext, isBoolean), 'allowCleartext', 'a boolean', allowCleartext);
+  check(isOptional(discardPending, isBoolean), 'discardPending', 'a boolean', discardPending);
+  check(
+    isOptional(uploadDelay, (value) => isCount(value, maxDelay)),
+    'uploadDelay',
+    `a positive integer of milliseconds at most ${maxDelay}`,
+    uploadDelay,
+  );
+  check(
+    isOptional(checksumRowsPerDay, (value) => isCount(value, Number.POSITIVE_INFINITY)),
+    'checksumRowsPerDay',
+    'a positive integer',
+    checksumRowsPerDay,
+  );
+  const tables = tablesOf(options.schema, 'schema');
+  const localTables = tablesOf(options.localOnly === undefined ? {} : options.localOnly, 'localOnly');
+  const readOnly = tableList(options.readOnly === undefined ? [] : options.readOnly, 'readOnly');
+  const retired = retiredOf(options.retired === undefined ? [] : options.retired);
   return {
     config: {
       synced: deviceDefinitions(tables),
       localOnly: deviceDefinitions(localTables, { localOnly: true }),
       readOnly: [...readOnlyOf(tables, readOnly)],
       retired,
-      schemas: [...tables, ...localTables].filter((table) => validation?.has(table)).map(tableName),
+      schemas: [...tables, ...localTables].filter((table) => options.validation?.has(table)).map(tableName),
     },
     owner: userID,
     ...(discardPending && { discardPending }),

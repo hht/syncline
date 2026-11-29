@@ -1,5 +1,5 @@
 import { defineBackgroundSync } from 'syncline/expo/background';
-import { note } from '../cloudflare/tables.ts';
+import { note, request, requestResult } from '../cloudflare/tables.ts';
 
 // Background sync of the example's private space on iOS and Android.
 
@@ -10,6 +10,13 @@ type Session = () => Promise<{ userID: string; token: () => Promise<string> } | 
 export function defineSync(session: Session) {
   defineBackgroundSync(async () => {
     const user = await session();
-    return user && { name: 'app', schema: { note }, url: 'https://api.example.com/sync', ...user };
+    if (!user) return undefined;
+    return {
+      name: 'app',
+      schema: { note, request, requestResult },
+      readOnly: [requestResult],
+      url: 'https://api.example.com/sync',
+      ...user,
+    };
   });
 }

@@ -38,6 +38,8 @@ pub struct Column {
     pub default: Option<String>,
     /// Boolean column: must be 0 or 1.
     pub boolean: bool,
+    /// Timestamp column: largest magnitude it holds, the range of a JS Date in the column's unit.
+    pub date_range: Option<f64>,
     /// Enum: text must be one of these values.
     pub values: Option<Vec<String>>,
     /// Maximum text length (JS UTF-16 code units).
@@ -61,7 +63,7 @@ pub struct Table {
     pub name: String,
     /// In order of table definition.
     pub columns: Vec<Column>,
-    /// Primary key columns in order of table definition.
+    /// Primary key columns in the order `primaryKey()` lists them.
     pub key: Vec<String>,
     pub indexes: Vec<Index>,
     pub foreign_keys: Vec<ForeignKey>,
@@ -219,7 +221,7 @@ fn check_key(table: &Table, stored: &[Stored]) -> Result<(), Error> {
         return Ok(());
     }
     Err(Error::Failed(format!(
-        "primary key of {} changed (database has {}, declared has {}): primary keys cannot change; use a new table",
+        "primary key of {} changed (database has {}, declared has {}): primary keys cannot change: when the columns are the same, list them in primaryKey() in the stored order, otherwise use a new table",
         table.name,
         key.join(", "),
         table.key.join(", ")
@@ -422,7 +424,7 @@ mod tests {
         let single = json!({ "name": "pair", "columns": [text("left"), text("right")], "key": ["left"], "indexes": [], "foreignKeys": [] });
         assert_eq!(
             incompatible(&db, json!([single])),
-            "primary key of pair changed (database has left, right, declared has left): primary keys cannot change; use a new table"
+            "primary key of pair changed (database has left, right, declared has left): primary keys cannot change: when the columns are the same, list them in primaryKey() in the stored order, otherwise use a new table"
         );
         define(&db, &declared(json!([pair()])), &[]).unwrap();
     }

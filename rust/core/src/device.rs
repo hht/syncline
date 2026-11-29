@@ -298,7 +298,12 @@ mod tests {
         armed.store(true, Ordering::Relaxed);
         assert!(device.shrink_step(512).is_err());
         assert_eq!(free(&device), before);
-        while device.shrink_step(512).unwrap() {}
+        // A step reporting more work has freed at least one page, so more steps than free pages mean shrinking never ends.
+        let mut steps = 0;
+        while device.shrink_step(512).unwrap() {
+            steps += 1;
+            assert!(steps <= before, "still shrinking after {steps} steps");
+        }
         assert_eq!(free(&device), 0);
     }
 }

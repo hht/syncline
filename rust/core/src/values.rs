@@ -94,16 +94,17 @@ pub fn value_of(json: &Json) -> Result<Value, Error> {
 }
 
 /// # Errors
-/// Returns an error on integers outside JS safe range, numbers not representable in JSON, or invalid UTF-8 text.
+/// Returns an error on integers outside JS safe range or invalid UTF-8 text.
 pub fn json_of(value: ValueRef<'_>) -> Result<Json, Error> {
     Ok(match value {
         ValueRef::Null => Json::Null,
         ValueRef::Integer(integer) if integer.unsigned_abs() <= MAX_SAFE_INTEGER.unsigned_abs() => Json::from(integer),
         ValueRef::Integer(integer) => return Err(Error::Failed(format!("integer outside JS safe integer range: {integer}"))),
-        // SQLite does not store NaN (stored as NULL); infinity cannot be written in JSON.
-        ValueRef::Real(real) => {
-            Json::Number(Number::from_f64(real).ok_or_else(|| Error::Failed(format!("number not representable in JSON: {real}")))?)
-        }
+        // SQLite stores NaN as NULL, so a real JSON cannot write is an infinity, returned as parameters take it.
+        ValueRef::Real(real) => Number::from_f64(real).map_or_else(
+            || serde_json::json!({ "real": if real > 0.0 { "Infinity" } else { "-Infinity" } }),
+            Json::Number,
+        ),
         ValueRef::Text(text) => Json::String(
             std::str::from_utf8(text)
                 .map_err(|error| Error::Failed(error.to_string()))?
@@ -111,4 +112,45 @@ pub fn json_of(value: ValueRef<'_>) -> Result<Json, Error> {
         ),
         ValueRef::Blob(bytes) => Json::from(bytes),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn written_counts_the_rows_this_statement_changed() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, note TEXT); INSERT INTO t (note) VALUES ('a'), ('b'), ('c')")
+            .unwrap();
+        let updated = execute(&db, "UPDATE t SET note = ? WHERE id <= 2", &[json!("z")]).unwrap();
+        assert_eq!(updated.written, 2);
+    }
+
+    // SQLite keeps integers and reals apart (typeof, text columns), and JS numbers within the safe range are integers.
+    #[test]
+    fn numbers_bind_as_integers_up_to_the_largest_safe_integer_and_as_reals_past_it() {
+        let db = Connection::open_in_memory().unwrap();
+        let kind = |number: Json| execute(&db, "SELECT typeof(?)", &[number]).unwrap().rows;
+        assert_eq!(kind(json!(5)), [[json!("integer")]]);
+        assert_eq!(kind(json!(-9_007_199_254_740_991_i64)), [[json!("integer")]]);
+        assert_eq!(kind(json!(9_007_199_254_740_992_i64)), [[json!("real")]]);
+        assert_eq!(kind(json!(1.5)), [[json!("real")]]);
+    }
+
+    // JS encodes only byte arrays and infinities as arrays and objects; anything else reaching the core is a malformed call.
+    #[test]
+    fn parameters_refuse_arrays_and_objects_that_stand_for_nothing() {
+        let refused = |json: Json| value_of(&json).err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(refused(serde_json::json!([1, 256])).contains("BLOB parameter must be an array of bytes"));
+        for json in [
+            serde_json::json!({ "day": 1 }),
+            serde_json::json!({ "real": "NaN" }),
+            serde_json::json!({ "real": "1.5" }),
+            serde_json::json!({ "real": "Infinity", "day": 1 }),
+        ] {
+            assert!(refused(json).contains("parameters must be number, text, boolean, null, byte array, or infinity"));
+        }
+    }
 }

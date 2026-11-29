@@ -49,6 +49,12 @@ impl SyncStatus {
         self.downloading = false;
         self.download_progress = None;
     }
+
+    /// Offline, retrying as a start does: an attempt that still finds the cloud too new for the app sets `update_needed` again.
+    pub fn restarting(&mut self) {
+        self.offline();
+        self.update_needed = false;
+    }
 }
 
 /// State portion stored in the local database.

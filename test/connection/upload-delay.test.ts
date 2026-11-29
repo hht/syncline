@@ -33,13 +33,28 @@ test('writes made within the window upload together when it closes, the window n
     connection.stop();
   }));
 
+/** Starts a heartbeat connection holding the write w1, made while stopped and so before any window. */
+async function restartedWithEarlierWrite() {
+  const harness = await heartbeat({ uploadDelay: delay });
+  harness.connection.stop();
+  await add(harness.device, 'w1');
+  harness.connection.start();
+  await flush();
+  return harness;
+}
+
+/** Lets the window pass: the write w2 made in it uploads after w1. */
+async function windowPasses({ connection, sockets }: Awaited<ReturnType<typeof heartbeat>>) {
+  vi.advanceTimersByTime(delay);
+  await flush();
+  expect(batches(sockets)).toEqual([['w1'], ['w2']]);
+  connection.stop();
+}
+
 test('writes from before the window upload at once while writes in it wait, also after the earlier batch confirms', () =>
   withFakeTimers(async () => {
-    const { device, connection, sockets, open, catchUp, confirm } = await heartbeat({ uploadDelay: delay });
-    connection.stop();
-    await add(device, 'w1');
-    connection.start();
-    await flush();
+    const harness = await restartedWithEarlierWrite();
+    const { device, sockets, open, catchUp, confirm } = harness;
     open();
     catchUp();
     await flush();
@@ -49,10 +64,20 @@ test('writes from before the window upload at once while writes in it wait, also
     confirm(0);
     await flush();
     expect(batches(sockets)).toEqual([['w1']]);
-    vi.advanceTimersByTime(delay);
+    await windowPasses(harness);
+  }));
+
+test('a write from before the window uploads when the socket opens, while the window opened before it waits', () =>
+  withFakeTimers(async () => {
+    const harness = await restartedWithEarlierWrite();
+    const { device, sockets, open, catchUp, confirm } = harness;
+    await add(device, 'w2');
+    open();
+    catchUp();
     await flush();
-    expect(batches(sockets)).toEqual([['w1'], ['w2']]);
-    connection.stop();
+    expect(batches(sockets)).toEqual([['w1']]);
+    confirm(0);
+    await windowPasses(harness);
   }));
 
 test('sync() closes the window, and writes made while it waits open none', () =>
