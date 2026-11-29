@@ -217,3 +217,18 @@ test('a landed subscription holding anything but bucket ids counts as absent whe
   expect(resumed(base64url(JSON.stringify([...viewer.subscription, 1])))).toEqual(resumed());
   expect(resumed(request.landed)).not.toEqual(resumed());
 });
+
+// Cookie and cursor are separate parameters: a cursor of an incremental pull sent with no cookie cannot resume it.
+test('a cursor sent without a cookie starts a full pull over, with a clear op, whatever pull the cursor resumed', () => {
+  const note = sqliteTable('note', { id: text().primaryKey() });
+  const space = new Space(cloudStorage('CREATE TABLE note (id TEXT PRIMARY KEY)'), [note]);
+  space.mutate((tx) => tx.insert(note, { id: 'n1' }));
+  const landed = space.pull({ cookie: null }, 1_000_000);
+  if (!('cookie' in landed)) throw new Error('the first pull should end in one chunk');
+  space.mutate((tx) => {
+    for (const id of ['n2', 'n3']) tx.insert(note, { id });
+  });
+  const cut = space.pull({ cookie: landed.cookie }, 1);
+  if (!('next' in cut)) throw new Error('the incremental pull should be cut');
+  expect(space.pull({ cookie: null, cursor: cut.next }, 1_000_000).patch[0]).toEqual({ op: 'clear' });
+});

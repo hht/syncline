@@ -1,4 +1,6 @@
 import { getEventListeners } from 'node:events';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test, vi } from 'vitest';
 import { abortable, type Call, Client, encode } from '../../src/expo/client.ts';
@@ -70,4 +72,20 @@ test('an abortable call stops listening to its signal once it settles or the sig
   aborted.abort(new Error('stop'));
   await expect(call).rejects.toThrow('stop');
   expect(getEventListeners(aborted.signal, 'abort')).toHaveLength(0);
+});
+
+// Call ids never come back, so a reply kept after its answer would only grow for as long as the database stays open.
+test('an answered call is let go: nothing keeps its promise once the caller drops it', async () => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+  const { client, sent, reply } = engine();
+  const answered = await (async () => {
+    const call = client.call({ type: 'tablesOf', sql: 'SELECT 1' } as never);
+    reply(sent.at(-1)?.type as string);
+    await call;
+    return new WeakRef(call);
+  })();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  collect();
+  expect(answered.deref()).toBeUndefined();
 });

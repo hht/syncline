@@ -170,3 +170,20 @@ test('a push arriving on a socket the cloud closed on accept is not executed: a 
   server.receive(phone, JSON.stringify([put(1)]));
   expect(rows(cloud)).toEqual([]);
 });
+
+// A device sends its writes again when an ack is lost: each is already confirmed, and reading the client's lmid once per batch keeps the
+// rows a push reads (which Cloudflare bills) from growing with the batch.
+test("a batch sent again reads its client's last confirmed write once, however many writes it holds", () => {
+  const cloud = cloudStorage(createNote);
+  const space = new Space(cloud, [note]);
+  const batch = Array.from({ length: 20 }, (_, index) => put(index + 1));
+  space.push(batch);
+  const exec = cloud.sql.exec;
+  let lookups = 0;
+  cloud.sql.exec = (sql: string, ...bindings: unknown[]) => {
+    if (sql.startsWith('SELECT lmid FROM _syncline_client')) lookups += 1;
+    return exec(sql, ...bindings);
+  };
+  space.push(batch);
+  expect(lookups).toBe(1);
+});

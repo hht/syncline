@@ -127,6 +127,25 @@ test('a connection expiring before the alarm moves it earlier, and one expiring 
   expect(await alarm()).toBe(minute(soon));
 });
 
+// Cloudflare bills each setAlarm as a row written, and connections arriving at once often expire in the same minute.
+test('connections expiring in the minute the alarm is already set for write the alarm once', async () => {
+  const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
+  const set: number[] = [];
+  await runInDurableObject(shard, (_, state) => {
+    const setAlarm = state.storage.setAlarm.bind(state.storage);
+    Object.assign(state.storage, {
+      setAlarm: (at: number) => {
+        set.push(at);
+        return setAlarm(at);
+      },
+    });
+  });
+  const soon = Date.now() + 120_000;
+  await connect(shard, soon);
+  await connect(shard, soon);
+  expect(set).toEqual([Math.ceil(soon / 60_000) * 60_000]);
+});
+
 test('a shard keeps an alarm already stored, as by its instance before a restart, when a later connection arrives', async () => {
   const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
   const soon = Math.ceil((Date.now() + 120_000) / 60_000) * 60_000;

@@ -183,3 +183,45 @@ test('a shared incremental pull adding a bucket sends its rows of tables in sync
   ]);
   expectCutOnlyByLimit(pull, uncut);
 });
+
+// A table a newly added bucket covers no row of is not scanned at all: scanning it would only pause the pull, cutting a chunk that could
+// have been the last.
+test('a shared incremental pull adding a bucket ends in the chunk sending its last row, past tables the bucket holds nothing of', () => {
+  const [u, w] = [tableOf('u'), tableOf('w')];
+  const storage = cloudStorage(createOf('u'), createOf('w'));
+  const space = new Space(storage, [u, w], { shared: { buckets: { kept: { w: {} }, added: { u: {} } }, chunkRows: 1 } });
+  space.mutate((tx) => {
+    tx.insert(u, { id: 'u1', n: 'x' });
+    tx.insert(w, { id: 'w1', n: 'x' });
+  });
+  const landed = space.pullShared({ cookie: null }, subscribed(['kept']));
+  if (!('cookie' in landed)) throw new Error('the first pull should end in one chunk');
+  const request = { cookie: landed.cookie, ...(landed.landed === undefined ? {} : { landed: landed.landed }) };
+  const chunk = space.pullShared(request, subscribed(['kept'], ['added']), 1);
+  expect(['cookie' in chunk, 'patch' in chunk && chunk.patch]).toEqual([true, [put('u', 'u1')]]);
+});
+
+// The rows of added buckets go out in the first round only: a later round, opened by a table entering sync while the pull chases the
+// head, would read and send them again.
+test('a shared incremental pull adding a bucket sends its rows once, though a table entering sync meanwhile opens another round', () => {
+  const [u, w, t] = [tableOf('u'), tableOf('w'), tableOf('t')];
+  const storage = cloudStorage(createOf('u'), createOf('w'), createOf('t'));
+  const rules = (tables: Record<string, object>) => ({ shared: { buckets: { kept: tables, added: { u: {} } }, chunkRows: 1 } });
+  const before = new Space(storage, [u, w], rules({ w: {} }));
+  before.mutate((tx) => {
+    for (const id of ['u1', 'u2']) tx.insert(u, { id, n: 'x' });
+    tx.insert(w, { id: 'w1', n: 'x' });
+  });
+  const landed = before.pullShared({ cookie: null }, subscribed(['kept']));
+  if (!('cookie' in landed)) throw new Error('the first pull should end in one chunk');
+  const request = { cookie: landed.cookie, ...(landed.landed === undefined ? {} : { landed: landed.landed }) };
+  const both = subscribed(['kept'], ['added']);
+  const first = before.pullShared(request, both, 1);
+  if (!('next' in first)) throw new Error('the pull should be cut');
+  storage.sql.exec("INSERT INTO t VALUES ('t1', 'x')");
+  const after = new Space(storage, [u, w, t], rules({ w: {}, t: {} }));
+  after.mutate((tx) => tx.insert(w, { id: 'w2', n: 'x' }));
+  const { next } = first;
+  const patches = [first.patch, ...chunksOf((cursor, limit) => after.pullShared({ ...request, cursor: cursor ?? next }, both, limit), 1)];
+  expect(patches.flat().filter((op) => op.op === 'put' && op.table === 'u')).toEqual([put('u', 'u1'), put('u', 'u2')]);
+});

@@ -6,8 +6,8 @@ import { rowId } from '../tables/keys.ts';
  * Finds runs: consecutive pushed writes of one client with contiguous IDs that commit as one write, leaving the same rows as executing
  * them one by one. Each row merges its columns in order, later values winning, and becomes a put if any write put it. A put that leaves
  * out a column patched before the row's first put would end differently depending on whether the row exists (patches skip missing
- * rows), so such a write cannot join. Rows are told apart by their JSON keys: keys that differ but name one SQLite row (1 and "1" in an
- * INTEGER column), which only a client not sending stored keys writes, may end with an earlier write's value there.
+ * rows), so such a write cannot join. Rows are told apart by their JSON keys, each naming one SQLite row, as a key value of another type
+ * than its column (text "1" for an INTEGER 1) is refused.
  * What it must not know: storage, lmids, holds, or which changes the cloud accepts.
  * @see Process in model/Private.tla
  */

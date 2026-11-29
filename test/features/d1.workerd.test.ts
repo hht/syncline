@@ -57,6 +57,23 @@ test('a chunk upserts its rows under the space, deletes its dels, and saves next
   expect(await pairs('s1')).toEqual([{ a: 'x', b: 2 }]);
 });
 
+// D1 bills each row written: a put of a row it already holds must leave it alone when no column besides the key could change.
+test('putting again a row of a table of key columns only writes no row', async () => {
+  const written: number[] = [];
+  const counting = {
+    prepare: (sql: string) => db.prepare(sql),
+    batch: async (statements: D1PreparedStatement[]) => {
+      const results = await db.batch(statements);
+      written.push(results[0]?.meta.rows_written ?? -1);
+      return results;
+    },
+  };
+  const exporter = d1Exporter(counting as never, env.SPACE.idFromName('s-keys'), { tables });
+  await send(exporter, 'p1', [{ op: 'clear' }, pair('k', 1)]);
+  await send(exporter, 'p2', [pair('k', 1)]);
+  expect([written.at(-1), await pairs('s-keys')]).toEqual([0, [{ a: 'k', b: 1 }]]);
+});
+
 test('a chunk of a run another run has since claimed the space from throws and writes nothing, whatever its from', async () => {
   const exporter = exporterOf('s2');
   await send(exporter, 'p1', [put('a', 'a')]);

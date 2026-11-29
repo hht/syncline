@@ -1,8 +1,9 @@
-import { foreignKey, integer, primaryKey, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { blob, foreignKey, integer, primaryKey, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { declare, retiredOf, SchemaMismatch, schemaFingerprint, tableList, tablesOf } from '../../src/tables/declaration.ts';
+import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device } from '../support/test-device.ts';
-import { deviceStorage } from '../support/test-storage.ts';
+import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 
 // Device schema compatibility against cloud schema, as the device judges it: tables and columns used by the device must exist in cloud sync declarations with matching shapes; omissions are compatible; retired references require app upgrades.
 
@@ -78,6 +79,12 @@ test('retired refuses the reserved table prefixes and the _extra column, in any 
   ])
     expect(() => retiredOf([name]), name).toThrow(`retired name ${name}: tables starting with _syncline_, _cf_, or sqlite_`);
   expect(retiredOf(['_cfg', 'syncline_x', 'note._extras', 'note.extra'])).toEqual(['_cfg', 'syncline_x', 'note._extras', 'note.extra']);
+});
+
+test('a declaration breaking several rules is refused for the first in declaration order', () => {
+  const table = sqliteTable('file', { id: text().primaryKey(), content: blob(), _extra: text() });
+  expect(() => new Device(deviceStorage(), [table])).toThrow('file.content is BLOB');
+  expect(() => defineTables(cloudStorage(), [table])).toThrow('file.content is BLOB');
 });
 
 test('treats device schemas with subsets of cloud tables and columns as compatible, as well as identical schemas', () => {

@@ -141,6 +141,30 @@ test("routes each WebSocket to a random one of the definition's broadcast shards
   expect(shards).toEqual(['cabinet#0', 'cabinet#15', 'cabinet#1']);
 });
 
+// Parsing the rules costs Worker CPU, which Cloudflare bills, so a definition's rules are parsed once, not on every request.
+test('the bucket rules of a definition are read once, however many requests it routes', async () => {
+  let reads = 0;
+  const rules = { public: { project: {} } };
+  const definition = {
+    schema: { project },
+    get rules() {
+      reads += 1;
+      return rules;
+    },
+  };
+  const route = {
+    entry: () => ({ fetch: async () => new Response('{}') }),
+    broadcast: { getByName: () => undefined },
+    space: 'cabinet',
+    definition,
+  };
+  for (const _ of [1, 2]) {
+    const request = new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer t' } });
+    await forwardShared(request, route as never, async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER }));
+  }
+  expect(reads).toBe(1);
+});
+
 // The headers are a contract between the entry and the space, which a gradual deployment may run at different versions.
 test('a WebSocket reaches its shard carrying its expiry, its subscription as JSON, and the hash of the subscription', async () => {
   const forwarded: Request[] = [];

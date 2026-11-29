@@ -105,6 +105,9 @@ test('verify sees only a token the request carries: none for a socket offering n
     { Upgrade: 'websocket' },
     { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': subprotocol },
     { Authorization: 'Basic Bearer t' },
+    // JavaScript's . stops at a line or paragraph separator, which workerd takes in a header value, encoding it as UTF-8.
+    { Authorization: 'Bearer t\u2028x' },
+    { Authorization: 'Bearer t\u2029x' },
   ]) {
     const response = await forward(new Request(pullURL(url, { cookie: null }), { headers }), {} as never, verify);
     expect(response.status).toBe(401);

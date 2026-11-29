@@ -33,3 +33,11 @@ test.each([
   fail(worker());
   expect(await reading).toBe(message);
 });
+
+test('a Worker breaking again fails only the instances opened since: one it already failed keeps its first error', async () => {
+  const { space } = await opened();
+  worker().onerror?.({ message: 'first' });
+  await opened();
+  worker().onerror?.({ message: 'second' });
+  expect(space.status().downloadError?.message).toBe('Syncline worker error: first');
+});

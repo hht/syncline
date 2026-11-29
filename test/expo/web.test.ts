@@ -233,6 +233,9 @@ test('deletes database file after closing, issuing separate removal instance to 
   worker().deliver(removal.instance, { type: 'reply', id: removal.call.id ?? -1 });
   await deleting;
   expect(worker().posted.filter(({ call }) => call.type === 'close')).toHaveLength(2);
+  // A number never comes back: a late message of a closed instance, such as its token, cannot reach the next database.
+  const next = await opened();
+  expect(new Set([instance, removal.instance, next.instance]).size).toBe(3);
 });
 
 test('deleting database after Worker crash succeeds by spawning a new Worker to remove file', async () => {
