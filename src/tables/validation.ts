@@ -132,7 +132,7 @@ function checkCounted(table: string, column: SQLiteColumn) {
 
 /**
  * Validates declared schema tables before database initialization.
- * Verifies identifier naming rules, table names unique ignoring case, internal table name reservations, primary key presence, storage
+ * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
  * Tables are synced tables, which must not use autoIncrement, unless `localOnly` says they stay on the device.
  * @see https://sqlite.org/json1.html#path_arguments
@@ -148,9 +148,6 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     const same = seen.get(foldCase(name));
     if (same !== undefined) throw new Error(`Table names ${same} and ${name} differ only by case; table names ignore case, as in SQLite`);
     seen.set(foldCase(name), name);
-    // In any case: SQLite matches table names ignoring it.
-    if (/^_syncline_/i.test(name))
-      throw new Error(`Table name ${name}: names starting with _syncline_, in any case, are reserved for internal tables`);
     checkPrimaryKey(table, 'synced and local-only tables must declare a primary key');
     for (const column of columns) {
       checkColumnName(name, column.name);

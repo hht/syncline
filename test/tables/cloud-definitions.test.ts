@@ -75,3 +75,12 @@ test('an existing table refuses another key order, another type for a cloud-only
   });
   expect(() => defineTables(storage, [withRank], [])).toThrow('Column audit.rank is NOT NULL without a static default value');
 });
+
+test('a cloud-only table named with the prefix of internal tables, in any case, is refused as a synced one is', () => {
+  for (const name of ['_syncline_audit', '_Syncline_audit', '_SYNCLINE_commit']) {
+    expect(() => defineTables(cloudStorage(), [sqliteTable(name, { id: text().primaryKey() })], [])).toThrow(
+      `Table name ${name}: names starting with _syncline_, in any case, are reserved for internal tables`,
+    );
+  }
+  defineTables(cloudStorage(), [sqliteTable('syncline_audit', { id: text().primaryKey() })], []);
+});

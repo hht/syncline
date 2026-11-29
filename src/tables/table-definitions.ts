@@ -245,8 +245,16 @@ export type TableDefinition = {
   foreignKeys: ReturnType<typeof foreignKeysOf>;
 };
 
+/** Throws if a table name starts with the prefix of internal tables, in any case, as SQLite matches table names ignoring it. */
+function checkReserved(tables: SQLiteTable[]) {
+  for (const { name } of tables.map(getTableConfig))
+    if (/^_syncline_/i.test(name))
+      throw new Error(`Table name ${name}: names starting with _syncline_, in any case, are reserved for internal tables`);
+}
+
 /** Builds table definitions passed to the Rust device core for local SQLite initialization, checked as {@link checkDeclared} checks them. */
 export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boolean } = {}): TableDefinition[] {
+  checkReserved(tables);
   checkDeclared(tables, kind);
   return tables.map((table) => {
     const { name } = getTableConfig(table);
@@ -282,6 +290,7 @@ export function defineTables(
   syncedTables: SQLiteTable[] = tables,
   bucketIndexes?: (table: string, built: ReadonlySet<string>) => Index[],
 ) {
+  checkReserved(tables);
   checkDeclared(syncedTables);
   for (const table of tables) checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
   const synced: Synced = new Map(
