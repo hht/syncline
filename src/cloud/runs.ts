@@ -20,15 +20,17 @@ export type Joinable = { keyed: Keyed[]; dropped: string[] | undefined };
 
 type Row = { op: 'put' | 'patch'; table: string; row: Record<string, Value>; patched: Set<string> };
 
-/** Joins a write's changes into rows; returns false, leaving rows unchanged, if the write cannot join or would exceed room rows. */
+/**
+ * Joins a write's changes into rows; returns false, leaving rows unchanged, if the write cannot join or would exceed room rows. A
+ * write names each row once (one naming a row twice cannot join), so its changes merge only into rows of earlier writes.
+ */
 function join(rows: Map<string, Row>, changes: Keyed[], room: number) {
   const next = new Map<string, Row>();
   for (const { change, key } of changes) {
     const id = rowId(change.table, key);
-    const known = next.get(id) ?? rows.get(id);
+    const known = rows.get(id);
     const columns = Object.keys(change.row);
     if (change.op === 'put' && known?.op === 'patch' && [...known.patched].some((column) => !columns.includes(column))) return false;
-    next.delete(id);
     next.set(id, {
       op: change.op === 'put' || known?.op === 'put' ? 'put' : 'patch',
       table: change.table,
