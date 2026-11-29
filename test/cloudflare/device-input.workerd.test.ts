@@ -31,10 +31,11 @@ test('a pull body split inside a character reads that character whole', async ()
   expect(lmids).toEqual({ 'c€': 1 });
 });
 
-test('closes with 1003 on binary messages, saying only text is taken', async () => {
-  const { phone: device } = await online(1);
+test('closes with 1003 on binary messages, saying only text is taken, and reports connection.closed as every close by the cloud', async () => {
+  const { name, phone: device } = await online(1);
   const reason = new Promise((resolve) => device.socket.addEventListener('close', (event) => resolve(event.reason)));
   device.socket.send(new Uint8Array([1]));
   expect(await device.next()).toEqual({ close: 1003 });
   expect(await reason).toBe('text only');
+  expect(await object(name).events()).toContain('connection.closed');
 });

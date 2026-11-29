@@ -2,7 +2,7 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { type Events, isolated, quiet } from '../cloud/events.ts';
 import { pullBytes } from '../cloud/limits.ts';
 import type { SpaceChecksum } from '../cloud/pulls.ts';
-import { type Quota, Server, serverLimits } from '../cloud/server.ts';
+import { closeSocket, type Quota, Server, serverLimits } from '../cloud/server.ts';
 import { Space } from '../cloud/space.ts';
 import type { ServerWrite } from '../cloud/transaction.ts';
 import { type Change, ping, pong, subprotocol, unsupportedMessage } from '../protocol/messages.ts';
@@ -158,7 +158,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
    * @see https://developers.cloudflare.com/workers/configuration/compatibility-flags/
    */
   override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    if (typeof message !== 'string') return socket.close(unsupportedMessage, 'text only');
+    if (typeof message !== 'string') return closeSocket(this.#events, socket, unsupportedMessage, 'text only');
     this.#afterWrite(() => this.#server.receive(socket, message));
   }
 
