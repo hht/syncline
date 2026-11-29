@@ -10,7 +10,7 @@ use crate::sync::Job;
 use crate::sync::connection::Opened;
 use crate::sync::instructions::{Instruction, Timer, Work};
 use crate::sync::mirror::Mirror;
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 /// Warning timeout for tasks queued behind an open local write (milliseconds).
 const STUCK_AFTER: f64 = 5000.0;
@@ -23,6 +23,11 @@ pub(super) enum Task {
         id: u64,
         sql: String,
         params: Vec<Json>,
+    },
+    /// Queued with queries, so a query reads the tables of a shared space opened before it.
+    TablesOf {
+        id: u64,
+        sql: String,
     },
     Begin {
         id: u64,
@@ -100,6 +105,10 @@ impl Client {
             Task::Query { id, sql, params } => {
                 let rows = self.read(&sql, &params);
                 self.reply(id, rows);
+            }
+            Task::TablesOf { id, sql } => {
+                let tables = self.tables_of(&sql).map(|tables| json!(tables));
+                self.reply(id, tables);
             }
             Task::Begin { id } => match self.device.begin_write() {
                 Ok(()) => {

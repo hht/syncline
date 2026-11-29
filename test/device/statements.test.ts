@@ -67,7 +67,7 @@ test.for(refused)('executing "%s" in UI read: rejected, database unaffected; tab
   const { device, notes } = opened();
   await expect(device.query(sql, [])).rejects.toThrow('is not allowed when reading the local database');
   // Compiles with EXPLAIN when resolving read tables: statements starting with QUERY PLAN become EXPLAIN QUERY PLAN and must also be rejected
-  expect(() => device.tablesOf(sql)).toThrow('is not allowed when reading the local database');
+  await expect(device.tablesOf(sql)).rejects.toThrow('is not allowed when reading the local database');
   await device.write(async (execute) => execute("INSERT INTO note (id) VALUES ('n1')", []));
   expect(notes()).toEqual([{ id: 'n1' }]);
   expect(await device.query('SELECT id FROM note', [])).toEqual([['n1']]);
@@ -78,11 +78,8 @@ async function pragmaStays(sql: string) {
   const { storage, device } = opened();
   await device.write(async (execute) => execute(sql, [])).catch(() => undefined);
   await device.query(sql, []).catch(() => undefined);
-  try {
-    device.tablesOf(sql);
-  } catch {
-    // Rejecting entirely is also valid
-  }
+  // Rejecting entirely is also valid
+  await device.tablesOf(sql).catch(() => undefined);
   expect(storage.sql.exec('PRAGMA ignore_check_constraints').toArray()).toEqual([{ ignore_check_constraints: 0 }]);
 }
 
@@ -131,7 +128,7 @@ test('standard reads and writes operate normally: WITH queries, commented insert
   expect(await device.query('WITH x AS (SELECT id FROM note) SELECT count(*) FROM x', [])).toEqual([[2]]);
   expect(await device.query('VALUES (1)', [])).toEqual([[1]]);
   await device.write(async (execute) => execute("REPLACE INTO note (id, body) VALUES ('n1', 'replaced')", []));
-  expect(device.tablesOf('SELECT id FROM note')).toEqual(['note']);
+  expect(await device.tablesOf('SELECT id FROM note')).toEqual(['note']);
 });
 
 test('transaction rolled back by SQLite inside local write (OR ROLLBACK on conflict): body swallowing error and continuing write is aborted, transaction voided and not staged', async () => {

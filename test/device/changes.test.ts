@@ -184,12 +184,11 @@ test('queries are read-only: mutating synced tables throws without modifying dat
 
 test('extracts tables read by query: includes join and subquery tables, maps index scans to underlying table', async () => {
   const { phone } = await withDevices();
-  expect(phone.device.tablesOf('SELECT note FROM workbook WHERE id = ?')).toEqual(['workbook']);
-  expect(phone.device.tablesOf('SELECT workbook_id FROM excerpt WHERE workbook_id = ?')).toEqual(['excerpt']);
-  expect(phone.device.tablesOf('SELECT w.id, (SELECT count(*) FROM excerpt e WHERE e.workbook_id = w.id) FROM workbook w').sort()).toEqual([
-    'excerpt',
-    'workbook',
-  ]);
+  expect(await phone.device.tablesOf('SELECT note FROM workbook WHERE id = ?')).toEqual(['workbook']);
+  expect(await phone.device.tablesOf('SELECT workbook_id FROM excerpt WHERE workbook_id = ?')).toEqual(['excerpt']);
+  expect(
+    (await phone.device.tablesOf('SELECT w.id, (SELECT count(*) FROM excerpt e WHERE e.workbook_id = w.id) FROM workbook w')).sort(),
+  ).toEqual(['excerpt', 'workbook']);
 });
 
 test('reopening with a pending write that no longer reverts: reports why, opens without reverting, keeps the write, and refetches in full', async () => {
