@@ -141,6 +141,10 @@ Syncline 引擎 panic 属于 bug。调用会失败，`downloadError` 在 iOS 和
 
 在 iOS 上，数据库文件采用应用的数据保护等级。使用完全保护（`NSFileProtectionComplete`）时，设备锁定期间文件无法读写，因此 Syncline 在设备解锁前无法同步。见 [`complete`](https://developer.apple.com/documentation/foundation/fileprotectiontype/complete)。
 
+### 开启 suspense 时，查询可能错过 provider 挂载期间的改动
+
+如果 `QueryClient` 的默认选项开启了 `suspense`，`useQuery` 会在 `SynclineProvider` 挂载并监听改动之前就开始读取。在这次读取和挂载之间落地的改动不会刷新这条查询：它会一直显示旧的行，直到它读的表再次改动。Syncline 本身不使用 suspense。
+
 ## 共享空间
 
 ### 切换用户会清空共享空间，即使它随后打开失败

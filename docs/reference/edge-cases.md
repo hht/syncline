@@ -139,6 +139,10 @@ To keep backing up your other data, exclude `<name>.db`, `<name>.db-wal`, and `<
 
 On iOS, the database file takes the app's Data Protection class. With Complete protection (`NSFileProtectionComplete`), files cannot be read or written while the device is locked, so Syncline cannot sync until the device is unlocked. See [`complete`](https://developer.apple.com/documentation/foundation/fileprotectiontype/complete).
 
+### With suspense on, a query can miss a change while the provider mounts
+
+If your `QueryClient` defaults turn on `suspense`, `useQuery` starts reading before `SynclineProvider` has mounted and listens for changes. A change that lands between that read and the mount does not refresh the query: it shows the older rows until its tables change again. Syncline does not use suspense itself.
+
 ## Shared spaces
 
 ### Switching users clears a shared space even when it then fails to open

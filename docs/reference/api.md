@@ -64,7 +64,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 
 - **Two ways to fail.** `openSyncline` throws for what it can see in the options alone: an option of another type or outside its range, an empty `userID`, or a table declaration breaking a rule such as an unsupported column type. What only shows once the database opens, such as a column whose type changed, rejects `waitForReady()` instead. [Schema](limits.md#schema) says which rule fails how, and [`waitForReady()` rejects](errors.md#waitforready-rejects) lists the other causes.
 - **iOS and Android: one open instance per name.** Opening a name that is already open in the foreground throws. Call `close()` first.
-- **Web: one database per tab, one tab per site.** Opening a database closes the one this tab has open, whatever its name; calls on the closed one fail with `Local database is closed`. A second tab [cannot open the database](errors.md#the-web-app-works-in-one-tab-only).
+- **Web: one database per tab, one tab per site.** Opening a database closes the one this tab has open, whatever its name; calls on the closed one fail with `Local database is closed`, and its `status()` keeps the last value it had. A second tab [cannot open the database](errors.md#the-web-app-works-in-one-tab-only).
 
 #### Switching users
 
