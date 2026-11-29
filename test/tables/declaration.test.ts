@@ -64,6 +64,22 @@ test('retired takes names only as strings: an array or object whose text reads a
   for (const name of [['gone'], { toString: () => 'gone' }]) expect(() => retiredOf([name])).toThrow(message);
 });
 
+// Retiring drops: a table of Syncline, the Durable Object, or SQLite, or the device's _extra column, which holds what the cloud sends of
+// columns the device does not declare.
+test('retired refuses the reserved table prefixes and the _extra column, in any case, and takes names merely like them', () => {
+  for (const name of [
+    '_syncline_commit',
+    '_SYNCLINE_COMMIT',
+    '_syncline_client.lmid',
+    '_cf_KV',
+    'sqlite_stat1',
+    'note._extra',
+    'note._EXTRA',
+  ])
+    expect(() => retiredOf([name]), name).toThrow(`retired name ${name}: tables starting with _syncline_, _cf_, or sqlite_`);
+  expect(retiredOf(['_cfg', 'syncline_x', 'note._extras', 'note.extra'])).toEqual(['_cfg', 'syncline_x', 'note._extras', 'note.extra']);
+});
+
 test('treats device schemas with subsets of cloud tables and columns as compatible, as well as identical schemas', () => {
   expect(
     judge([

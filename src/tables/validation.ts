@@ -148,8 +148,9 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     const same = seen.get(foldCase(name));
     if (same !== undefined) throw new Error(`Table names ${same} and ${name} differ only by case; table names ignore case, as in SQLite`);
     seen.set(foldCase(name), name);
-    if (name.startsWith('_syncline_'))
-      throw new Error(`Table name ${name}: names starting with _syncline_ are reserved for internal tables`);
+    // In any case: SQLite matches table names ignoring it.
+    if (/^_syncline_/i.test(name))
+      throw new Error(`Table name ${name}: names starting with _syncline_, in any case, are reserved for internal tables`);
     checkPrimaryKey(table, 'synced and local-only tables must declare a primary key');
     for (const column of columns) {
       checkColumnName(name, column.name);
@@ -181,8 +182,9 @@ function checkName(name: string, label = name) {
 
 function checkColumnName(table: string, column: string) {
   checkName(column, `${table}.${column}`);
-  if (column === '_extra')
-    throw new Error(`Column name ${table}._extra: column name is reserved for storing unrecognized cloud columns on devices`);
+  // In any case: SQLite matches column names ignoring it.
+  if (/^_extra$/i.test(column))
+    throw new Error(`Column name ${table}.${column}: column name is reserved for storing unrecognized cloud columns on devices`);
 }
 
 /**

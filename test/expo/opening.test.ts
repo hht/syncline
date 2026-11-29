@@ -29,6 +29,10 @@ test('openSyncline refuses each option of the wrong type, naming the option, its
     [{ schema: [note] }, 'schema must be a record of Drizzle SQLite tables'],
     [{ localOnly: [draft] }, 'localOnly must be a record of Drizzle SQLite tables'],
     [{ readOnly: { label } }, 'readOnly must be an array of Drizzle SQLite tables'],
+    [
+      { retired: ['note._extra'] },
+      'retired name note._extra: tables starting with _syncline_, _cf_, or sqlite_ and the _extra column cannot be retired',
+    ],
   ] as const)
     expect(() => open(options)).toThrow(new TypeError(message));
 });

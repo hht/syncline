@@ -42,10 +42,19 @@ export function tableList(list: unknown, option: string, shape = 'an array') {
   return list as SQLiteTable[];
 }
 
-/** Returns the retired option: names of tables and of columns ("table.column") as tables declare them; throws for any other value. */
+/**
+ * Returns the retired option: names of tables and of columns ("table.column") as tables declare them; throws for any other value, and, in
+ * any case, as SQLite matches names, for a table of Syncline (_syncline_), of the Durable Object (_cf_), or of SQLite (sqlite_), or the
+ * device's _extra column, which retiring would drop: the space's own state, or rows of the device.
+ */
 export function retiredOf(retired: unknown) {
   if (!(Array.isArray(retired) && retired.every((name) => typeof name === 'string' && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$/.test(name))))
     throw new TypeError('retired must be an array of table and column names ("table" or "table.column")');
+  const internal = retired.find((name: string) => /^(_syncline_|_cf_|sqlite_)|\._extra$/i.test(name));
+  if (internal !== undefined)
+    throw new TypeError(
+      `retired name ${internal}: tables starting with _syncline_, _cf_, or sqlite_ and the _extra column cannot be retired`,
+    );
   return retired as string[];
 }
 

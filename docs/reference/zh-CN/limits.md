@@ -24,7 +24,7 @@
 - 不能以数字开头。
 - 表名最多 64 个字符。
 - 表名不区分大小写：`Note` 和 `note` 是同一张表。请保持表第一次创建时的写法。
-- 表名不能以 `_syncline_` 开头，列名不能叫 `_extra`，这两个名字由 Syncline 保留。
+- 表名不能以 `_syncline_` 开头，列名不能叫 `_extra`（都不区分大小写），这两个名字由 Syncline 保留。
 - 还有少数名字会被拒绝：见[每个 JavaScript 对象都有的名字](edge-cases.md#不能使用每个-javascript-对象都有的名字)。
 
 违反规则时，应用打开数据库时会抛错；但表名写法与已存储的表不同时，会和改了存储类型一样让打开失败。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。

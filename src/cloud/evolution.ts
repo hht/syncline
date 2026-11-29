@@ -113,11 +113,16 @@ function retire(query: Query, declared: string[], now: number) {
   return new Set([...declared, ...recorded]);
 }
 
-/** Returns the earliest due table drop past the grace period among retired synced tables still present in SQLite and not in keep. */
+/**
+ * Returns the earliest due table drop past the grace period among retired synced tables still present in SQLite and not in keep. It never
+ * returns a table of Syncline, the Durable Object, or SQLite, which a release taking such names may have recorded: dropping one would break
+ * the space for good, or fail at every retry.
+ */
 export function nextDrop(query: Query, keep: string[]) {
   const [row] = query(
     `SELECT r.name, r.at FROM _syncline_retired r JOIN sqlite_schema s ON s.type = 'table' AND s.name = r.name
-       WHERE r.name NOT IN (SELECT value FROM json_each(?)) ORDER BY r.at, r.name LIMIT 1`,
+       WHERE r.name NOT IN (SELECT value FROM json_each(?)) AND NOT (r.name GLOB '_syncline_*' OR r.name GLOB '_cf_*' OR r.name GLOB 'sqlite_*')
+       ORDER BY r.at, r.name LIMIT 1`,
     JSON.stringify(keep),
   );
   return row && { name: String(row.name), at: Number(row.at) + retiredGrace };

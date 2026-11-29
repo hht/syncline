@@ -192,8 +192,8 @@ test('rejects non-alphanumeric identifiers, numbers at start, table names over 6
     [sqliteTable('__proto__', { id: text().primaryKey() }), '__proto__'],
     [sqliteTable('t', { id: text().primaryKey(), toString: text() }), 't.toString'],
     [sqliteTable('t', { id: text() }), 'Table t has no primary key; synced and local-only tables must declare a primary key'],
-    [sqliteTable('_syncline_t', { id: text().primaryKey() }), '_syncline_'],
-    [sqliteTable('t', { id: text().primaryKey(), _extra: text() }), '_extra'],
+    [sqliteTable('_SYNCLINE_t', { id: text().primaryKey() }), '_SYNCLINE_t: names starting with _syncline_, in any case'],
+    [sqliteTable('t', { id: text().primaryKey(), _EXTRA: text() }), 't._EXTRA: column name is reserved'],
   ] as const) {
     expect(() => new Device(deviceStorage(), [table])).toThrow(message);
     expect(() => defineTables(cloudStorage(), [table])).toThrow(message);
