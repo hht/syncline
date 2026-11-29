@@ -37,7 +37,18 @@ export const valueChars = valueBytes / 4;
  * Signals that a mutation failed validation, foreign-key constraints, or schema checks,
  * distinguishing application write rejections from transient database failures.
  */
-export class Reject extends Error {}
+export class Reject extends Error {
+  /** Wraps a value integrator code threw, kept as the cause; reading its text never throws, though the value can make that fail too. */
+  static of(thrown: unknown) {
+    let message: string;
+    try {
+      message = String(thrown instanceof Error ? thrown.message : thrown);
+    } catch {
+      message = 'Integrator code threw a value that cannot be read as text';
+    }
+    return new Reject(message, { cause: thrown });
+  }
+}
 
 /**
  * Checks whether a database error is transient and safe to retry.

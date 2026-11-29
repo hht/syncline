@@ -52,7 +52,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 | Option | Type | Description |
 |---|---|---|
 | `localOnly` | `{ tableName: drizzleTable }` | Tables kept on this device and never synced. Moving a table into or out of this list can wipe its rows: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). |
-| `validation` | `Map<drizzleTable, StandardSchema>` | A schema per table, checked on every write. It must answer synchronously: a schema that returns a Promise fails the write. |
+| `validation` | `Map<drizzleTable, StandardSchema>` | A schema per table, checked on every write. It must answer synchronously: a schema that returns a Promise fails the write, as does an issue whose `message` is not text or whose `path` is not an array of text, finite numbers, symbols, or `{ key }` holding one of them. |
 | `readOnly` | `drizzleTable[]` | Synced tables only the cloud writes. A local write to one throws and rolls back. Each must be in `schema` and can reference only read-only tables, or `openSyncline` throws. Pass the same list in the cloud. |
 | `retired` | `string[]` | Tables and columns (`'table.column'`) removed from sync for good. Opening drops the retired columns, and the retired tables a space declared when it last opened: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). Pass the same list in the cloud. A retired name can never be declared again, in any list or for a table of your own: use a new name. See [How do I change my schema?](faq.md#how-do-i-change-my-schema) |
 | `discardPending` | `boolean` | Drops the previous user's pending writes when `userID` changes. See [Switching users](#switching-users). |

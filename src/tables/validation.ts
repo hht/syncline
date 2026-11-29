@@ -326,33 +326,41 @@ export class Validator {
   checkSchema(table: string, stored: Record<string, unknown>) {
     const known = this.#tables.get(table);
     if (!known?.schema) return;
-    const { fields, schema } = known;
-    let result: ReturnType<StandardSchema['~standard']['validate']>;
+    let issues: Issue[] | undefined;
     try {
       // Decoding runs the integrator's column types too
       const decoded = Object.fromEntries(
-        fields.map(({ field, column }) => {
+        known.fields.map(({ field, column }) => {
           const value = stored[column.name];
           return [field, value === null ? null : decode(column, value)];
         }),
       );
-      result = schema['~standard'].validate(decoded);
+      issues = issuesOf(table, known.schema['~standard'].validate(decoded));
     } catch (error) {
-      // The integrator's code threw: whatever its message says (it may echo the row), it is no storage error to retry.
-      throw new Reject(error instanceof Error ? error.message : String(error), { cause: error });
+      // Integrator code threw or broke Standard Schema: whatever its text says (it may echo the row), it is no storage error to retry.
+      throw Reject.of(error);
     }
-    if (result instanceof Promise)
-      throw new Error(`Standard Schema for table ${table} returned a Promise; validation must complete synchronously`);
-    if (result.issues)
-      throw new ValidationError(
-        table,
-        result.issues.map(({ message, path = [] }) => ({
-          path: path.map((segment) => {
-            const key = typeof segment === 'object' ? segment.key : segment;
-            return typeof key === 'symbol' ? String(key) : key;
-          }),
-          message,
-        })),
-      );
+    if (issues) throw new ValidationError(table, issues);
   }
+}
+
+/**
+ * Reads what a Standard Schema validate returned into issues of exact types (undefined when none), throwing on what the specification
+ * does not allow: issues travel as JSON to the device core and into the reasons of held writes, where such a value failed after the
+ * write began waiting for them. Symbol keys become text, as JSON has no symbols.
+ * @see https://github.com/standard-schema/standard-schema/blob/v1.0.0/packages/spec/src/index.ts
+ */
+function issuesOf(table: string, result: unknown): Issue[] | undefined {
+  const refused = (what: string) => new Error(`Standard Schema for table ${table} returned ${what}`);
+  if (typeof (result as { then?: unknown } | null)?.then === 'function') throw refused('a Promise; validation must complete synchronously');
+  const { issues } = result as { issues?: unknown };
+  if (!issues) return undefined;
+  // An array of its own whatever issues is, each element read below: one that is no array or iterable holds nothing, refusing the write
+  return Array.from(issues as ArrayLike<{ message?: unknown; path?: unknown }>, ({ message, path = [] }) => {
+    if (typeof message !== 'string' || !Array.isArray(path)) throw refused('an issue whose message is not text or path not an array');
+    const keys: unknown[] = path.map((part) => (typeof part === 'object' && part !== null ? part.key : part));
+    if (!keys.every((key): key is string | number | symbol => typeof key === 'string' || typeof key === 'symbol' || Number.isFinite(key)))
+      throw refused('an issue path segment that is not text, a finite number, or a symbol');
+    return { message, path: keys.map((key) => (typeof key === 'symbol' ? String(key) : key)) };
+  });
 }
