@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
+import { PendingWritesError } from '../../src/expo/errors.ts';
 import { type Declaration, declare, schemaFingerprint } from '../../src/tables/declaration.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled, upload, write } from '../support/test-schema.ts';
@@ -42,6 +43,15 @@ async function synced() {
   await device.private.receive(pulled(space, device));
   return { cloud, space, storage, device };
 }
+
+test('a release retiring a column, opened by another user while the previous one has pending writes: refused before upgrading, so the column stays', async () => {
+  const storage = deviceStorage(createWorkbook);
+  const device = new Device(storage, [workbookWithRuns], { owner: 'alice' });
+  await write(device, (tx) => tx.insert(workbookWithRuns).values({ id: 'w1', runs: 6 }));
+  device.close();
+  expect(() => new Device(storage, [workbook], { owner: 'bob', retired: ['workbook.runs'] })).toThrow(PendingWritesError);
+  expect(storage.sql.exec('SELECT id, runs FROM workbook').toArray()).toEqual([{ id: 'w1', runs: 6 }]);
+});
 
 test('retired columns and tables: physically removed on open (including indexes on the columns), even with pending writes (rollback, remove, then replay); no longer synced, writes recorded earlier upload as-is', async () => {
   const { cloud, storage, device } = await synced();

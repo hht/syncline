@@ -70,9 +70,19 @@ impl Device {
     }
 
     /// Completes initialization: upgrades tables, claims owner, and discards stale staged chunks.
+    /// Returns [`Error::PendingWrites`] before changing anything if another owner opens while unuploaded writes remain and `discard_pending` is false.
     fn settle_open(&mut self, owner: Option<&str>, discard_pending: bool) -> Result<(), Error> {
+        if let Some(owner) = owner
+            && !discard_pending
+            && let Some(previous) = owner::stored(self.db.connection(), "")?.filter(|stored| stored != owner)
+        {
+            let count = UploadQueue::count(self.db.connection())?;
+            if count > 0 {
+                return Err(Error::PendingWrites { owner: previous, count });
+            }
+        }
         self.upgrade(owner)?;
-        self.claim(owner, discard_pending)?;
+        self.claim(owner)?;
         self.commit(|device| {
             // Shadow tables exist only during chunked pulls and match their synced tables: if deployment changed synced tables or rolled back, discard partial pull and restart from scratch
             let db = device.db.connection();
@@ -133,26 +143,18 @@ impl Device {
         }
     }
 
-    /// Sets the owner of this space: clears previous owner data (zeroing it in the database file) on user switch, allowing same user to continue; ignored if owner is None.
-    /// Returns [`Error::PendingWrites`] if unuploaded writes remain and `discard_pending` is false.
-    fn claim(&mut self, owner: Option<&str>, discard_pending: bool) -> Result<(), Error> {
+    /// Sets the owner of this space: clears previous owner data and pending writes (zeroing them in the database file) on user switch, allowing same user to continue; ignored if owner is None.
+    fn claim(&mut self, owner: Option<&str>) -> Result<(), Error> {
         let Some(owner) = owner else { return Ok(()) };
         let stored = owner::stored(self.db.connection(), "")?;
         if stored.as_deref() == Some(owner) {
             return Ok(());
         }
-        if let Some(previous) = stored {
+        if stored.is_some() {
             owner::securely(
                 self,
                 |device| device.db.connection(),
                 |device| {
-                    let pending = UploadQueue::count(device.db.connection())?;
-                    if pending > 0 && !discard_pending {
-                        return Err(Error::PendingWrites {
-                            owner: previous,
-                            count: pending,
-                        });
-                    }
                     device.reset(true)?;
                     device
                         .db
