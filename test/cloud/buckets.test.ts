@@ -284,6 +284,9 @@ test('an index name is the table prefix, the rule name, and a fingerprint that c
   const name = (table: BucketRules[string][string]) => new Buckets([doc], { org: { doc: table } }).indexes('doc')[0]?.name;
   expect(name({ where: "id = 'a'" })).toMatch(/^_syncline_bucket\.doc\.org\.[0-9a-f]+$/);
   expect(name({ where: "id = 'a'" })).toBe(name({ where: "id = 'a'" }));
+  // Read as the rule definition is, so an edit changing only spacing or the case of SQL outside string literals builds nothing again
+  expect(name({ where: "ID  =\n'a'" })).toBe(name({ where: "id = 'a'" }));
+  expect(name({ where: "id = 'A'" })).not.toBe(name({ where: "id = 'a'" }));
   const names = [{ where: "id = 'a'" }, { where: "id = 'b'" }, { by: ['project_id'] }, { by: ['project_id'], where: "id = 'a'" }].map(name);
   expect(new Set(names).size).toBe(names.length);
 });

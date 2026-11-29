@@ -269,7 +269,8 @@ export class Buckets {
    * Defines cloud SQLite indexes for table bucket rules: one index per rule with filters or bucket columns, indexed by bucket columns then primary key columns, partial on rule filter.
    * A rule without a filter whose bucket columns are the leading primary key columns, in any order, gets none: a bucket fixes each of
    * them, so the primary key already orders its rows, and each index costs a billed row write per insert.
-   * Index name embeds a fingerprint of the definition; rule changes generate new index names while stale indexes are purged in upkeep.
+   * Index name embeds a fingerprint of the definition, its filter normalized as definitionOf reads it: rule changes generate new index
+   * names while stale indexes are purged in upkeep, and an edit to spacing or case alone keeps the index.
    * Each index names its `rule`.
    * @see https://sqlite.org/partialindex.html
    */
@@ -279,7 +280,7 @@ export class Buckets {
       const key = this.#keys.get(table);
       if (!key) throw new Error(`Table ${table} is not a synced table of this shared space`);
       if (member.where === undefined && member.by.every((column) => key.slice(0, member.by.length).includes(column))) return [];
-      const definition = JSON.stringify([member.where ?? null, member.by]);
+      const definition = JSON.stringify([member.where === undefined ? null : normalized(member.where), member.by]);
       return [
         {
           rule: name,
