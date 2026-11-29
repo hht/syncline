@@ -146,8 +146,8 @@ export function dropRetired(query: Query, keep: string[], now = Date.now()) {
  */
 function resync(query: Query, tables: SQLiteTable[], fresh: boolean, record: (keys: Keys) => number) {
   const before = new Set(query("SELECT tbl || '.' || col AS name FROM _syncline_synced").map(({ name }) => String(name)));
-  const after = tables.flatMap((table) => getTableConfig(table).columns.map((column) => `${tableName(table)}.${column.name}`));
-  const change: SchemaChange = { entered: [], left: [...before].filter((name) => !after.includes(name)) };
+  const after = new Set(tables.flatMap((table) => getTableConfig(table).columns.map((column) => `${tableName(table)}.${column.name}`)));
+  const change: SchemaChange = { entered: [], left: [...before].filter((name) => !after.has(name)) };
   if (change.left.length > 0) record(dropsOf(change.left, tables));
   const whole: string[] = [];
   for (const table of tables) {
@@ -162,7 +162,7 @@ function resync(query: Query, tables: SQLiteTable[], fresh: boolean, record: (ke
   }
   rescan(query, whole, record);
   // Avoids rewrite when unchanged: invoked on every space open (wake from hibernation or deploy), where row writes incur billing.
-  if (before.size === after.length && after.every((name) => before.has(name))) return change;
+  if (before.size === after.size && [...after].every((name) => before.has(name))) return change;
   query('DELETE FROM _syncline_synced');
   for (const name of after) query('INSERT INTO _syncline_synced VALUES (?, ?)', ...tableAndColumn(name));
   return change;

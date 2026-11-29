@@ -88,7 +88,8 @@ function beginShared(commits: Commits, reader: Reader, { cookie, cursor, landed 
   if (cursor !== undefined && !resumed) return undefined;
   // Newly added buckets: present in current subscription but absent in landed subscription (evaluated on round 1 of resumption; requests include landed subscription).
   const before = decodeLanded(landed);
-  const added = new Set(before ? subscription.filter((bucket) => !before.includes(bucket)) : []);
+  const landedSet = new Set(before);
+  const added = new Set(before ? subscription.filter((bucket) => !landedSet.has(bucket)) : []);
   if (resumed?.sub === sub) return { position: resumed, fresh: false, carried: resumed.carried, added };
   const watermark = commits.watermark();
   const now = new Set(subscription);
