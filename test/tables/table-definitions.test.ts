@@ -13,7 +13,8 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defineTables, deviceDefinitions } from '../../src/tables/table-definitions.ts';
+import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
+import { defineTables } from '../../src/tables/table-definitions.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 
 // Table creation matching Drizzle schemas: STRICT on device with indexes on declared fields and first foreign key column; WITHOUT ROWID on cloud with foreign key composite indexes; additive column migrations.
@@ -191,7 +192,7 @@ test('cloud: creates WITHOUT ROWID tables and indexes foreign key columns withou
   const rim = sqliteTable('rim', { id: text().primaryKey(), excerpt: text(), position: integer() }, (table) => [
     foreignKey({ columns: [table.excerpt, table.position], foreignColumns: [set.excerpt, set.position] }),
   ]);
-  defineTables(storage, [excerpt, set, rim]);
+  defineTables(storage, [workbook, excerpt, set, rim]);
   expect(schemaOf(storage)).toEqual([
     [
       'excerpt',
@@ -201,6 +202,7 @@ test('cloud: creates WITHOUT ROWID tables and indexes foreign key columns withou
     ['rim', 'CREATE TABLE "rim" ("id" TEXT, "excerpt" TEXT, "position" INTEGER, PRIMARY KEY ("id")) STRICT, WITHOUT ROWID'],
     ['rim.excerpt.position', 'CREATE INDEX "rim.excerpt.position" ON "rim" ("excerpt", "position")'],
     ['set', 'CREATE TABLE "set" ("excerpt" TEXT, "position" INTEGER, PRIMARY KEY ("excerpt", "position")) STRICT, WITHOUT ROWID'],
+    ['workbook', 'CREATE TABLE "workbook" ("id" TEXT, "title" TEXT, "done" INTEGER DEFAULT 0, PRIMARY KEY ("id")) STRICT, WITHOUT ROWID'],
   ]);
 });
 

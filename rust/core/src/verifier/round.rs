@@ -3,7 +3,7 @@
 //! What it should not know: when verification is due, what pull requests carry.
 
 use super::{Moment, Progress, Verifier, state, update};
-use crate::checksum::{self, BATCH, Position};
+use crate::checksum::{self, BATCH, Position, RANGE_ROWS};
 use crate::effects::Effects;
 use crate::error::Error;
 use crate::protocol::{Checksum, ChecksumPart, PullRange};
@@ -131,7 +131,7 @@ impl Verifier {
         Ok(true)
     }
 
-    /// Range passed: final range completes round, recording timestamp; next round starts from beginning with maximum range size; otherwise records next range starting position and requests immediately.
+    /// Range passed: final range completes round, recording timestamp; next round starts from beginning with maximum range size; otherwise records next range starting position, doubles the range size up to the maximum, and requests immediately.
     fn passed(&mut self, db: &Connection, next: Option<String>, now: f64) -> rusqlite::Result<()> {
         match next {
             None => update(
@@ -144,7 +144,16 @@ impl Verifier {
                 ],
             )?,
             Some(next) => {
-                update(db, &[("repaired", Value::Integer(0)), ("next", Value::Text(next))])?;
+                // A range halved while the database changed would otherwise stay small for the rest of the round, each range a pull
+                let rows = state(db)?.rows.saturating_mul(2).min(RANGE_ROWS);
+                update(
+                    db,
+                    &[
+                        ("repaired", Value::Integer(0)),
+                        ("next", Value::Text(next)),
+                        ("rows", Value::Integer(rows)),
+                    ],
+                )?;
                 self.asked_at = f64::NEG_INFINITY;
             }
         }

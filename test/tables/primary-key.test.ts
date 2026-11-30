@@ -1,6 +1,7 @@
 import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defineTables, deviceDefinitions } from '../../src/tables/table-definitions.ts';
+import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
+import { defineTables } from '../../src/tables/table-definitions.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 
 // SQLite keeps a column listed twice in PRIMARY KEY once, so the stored key would never match the declared one again.

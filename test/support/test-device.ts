@@ -1,4 +1,4 @@
-import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { answerToken, decodeRows, encode, localWrite, validated } from '../../src/expo/client.ts';
 import { deserializeError, deserializeStatus } from '../../src/expo/errors.ts';
 import type { Execute } from '../../src/expo/remote-database.ts';
@@ -10,7 +10,7 @@ import type { Chunk, Cookie, Hint, Mutation, Poke, Reset } from '../../src/proto
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
 import { type Incompatibility, readOnlyOf } from '../../src/tables/declaration.ts';
 import { checkDeclared } from '../../src/tables/declared.ts';
-import { deviceDefinitions, tableName } from '../../src/tables/table-definitions.ts';
+import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
 import { type Validation, Validator } from '../../src/tables/validation.ts';
 import { Calls, call, type Database, type rustStorage } from './test-rust.ts';
 
@@ -86,7 +86,7 @@ export class Device {
       localOnly: deviceDefinitions(localOnly, { localOnly: true }),
       readOnly: [...readOnlyOf(tables, readOnly)],
       retired,
-      schemas: [...tables, ...localOnly].filter((table) => validation?.has(table)).map(tableName),
+      schemas: [...tables, ...localOnly].filter((table) => validation?.has(table)).map((table) => getTableConfig(table).name),
     };
     const host = { randomUUID: randomUUID ?? (() => crypto.randomUUID()), random: () => this.#random() };
     const opened = call(() => db.open(JSON.stringify({ config, owner, discardPending, ...(checksum && { checksum }) }), host, Date.now()));

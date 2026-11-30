@@ -1,6 +1,7 @@
 import { blob, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defineTables, deviceDefinitions } from '../../src/tables/table-definitions.ts';
+import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
+import { defineTables } from '../../src/tables/table-definitions.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 
 // Column defaults written into table definitions: only values SQL reads back as written.

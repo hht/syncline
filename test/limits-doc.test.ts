@@ -198,6 +198,8 @@ const outside = [
   'tried 3 times, then once a day',
   'a compatibility date of 2026-04-07 or later',
   'object storage such as R2',
+  'a virtual table such as an FTS5 index',
+  "an FTS5 index's internal tables",
   'such as `text({ length: 40 })`',
   'a boolean, null, or a `Uint8Array`',
   // Measured on Durable Objects, comparing tables with and without rowids.

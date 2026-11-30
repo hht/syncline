@@ -13,7 +13,7 @@ use serde::Deserialize;
 use std::fmt;
 
 pub mod indexes;
-use indexes::missing_indexes;
+use indexes::{missing_indexes, refuse_repeated_indexes, replaced_indexes};
 
 /// How a column is stored in the database.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,6 +86,7 @@ pub struct ForeignKey {
 /// # Errors
 /// Returns `Error::Failed` if declarations conflict with existing database tables (primary key or column type altered, not-null column added without fixed default; requires table rename or declaration fix); returns `Error::Sql` on SQL execution failure.
 pub fn define(db: &Connection, synced: &[Table], local_only: &[Table]) -> Result<(), Error> {
+    refuse_repeated_indexes(synced.iter().chain(local_only))?;
     let empty: bool = db.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))?;
     if empty {
         db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL")?;
@@ -97,6 +98,10 @@ pub fn define(db: &Connection, synced: &[Table], local_only: &[Table]) -> Result
         .chain(local_only.iter().map(|table| (table, false)));
     for (table, synced) in tables {
         define_table(&tx, table, synced)?;
+        for name in replaced_indexes(&tx, table)? {
+            tx.execute_batch(&format!("DROP INDEX {}", quote(&name)))?;
+        }
+        // An index another table holds under the name stays, until a release retiring that table drops it
         for index in missing_indexes(&tx, table)? {
             tx.execute_batch(&format!(
                 "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
@@ -193,6 +198,7 @@ fn define_table(db: &Connection, table: &Table, synced: bool) -> Result<(), Erro
         return Ok(());
     }
     check_case(db, &table.name)?;
+    check_column_case(table, &stored)?;
     check_key(table, &stored)?;
     check_types(table, &stored)?;
     add_columns(db, table, &stored)
@@ -210,6 +216,23 @@ fn check_case(db: &Connection, name: &str) -> Result<(), Error> {
         ))),
         _ => Ok(()),
     }
+}
+
+/// Refuses a declared column stored under another case: SQLite column names ignore case, while Syncline compares them as given, so the
+/// column would be added again and refused as a duplicate.
+fn check_column_case(table: &Table, stored: &[Stored]) -> Result<(), Error> {
+    for column in &table.columns {
+        if let Some(existing) = stored
+            .iter()
+            .find(|existing| existing.name.eq_ignore_ascii_case(&column.name) && existing.name != column.name)
+        {
+            return Err(Error::Failed(format!(
+                "{}.{} is stored as {}: column names ignore case, so declare the stored name or choose another",
+                table.name, column.name, existing.name
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Existing table primary key must match declaration: SQLite cannot alter table primary keys; writing or scanning with mismatched primary keys leads to errors or omitted rows.

@@ -1,6 +1,6 @@
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { notifyAll, report } from '../listeners.ts';
-import { deviceDefinitions } from '../tables/table-definitions.ts';
+import { deviceDefinitions } from '../tables/device-definitions.ts';
 import { ValidationError, Validator } from '../tables/validation.ts';
 import { deserializeError, deserializeStatus } from './errors.ts';
 import { opening, sharing, tokenAnswer } from './opening.ts';

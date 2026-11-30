@@ -78,11 +78,40 @@ pub struct Rows {
 
 mod foreign_keys;
 
+/// Refuses a foreign key of the synced tables of a space unless it references the primary key of one of them: a parent outside the space
+/// is missing on the remote side, so every write would reject for its missing parent row, and offline devices cannot keep any other column
+/// unique, so a row referencing one by value would have no single parent. Called before tables are created too: a column added for a
+/// refused reference would refuse the corrected declaration as a changed storage type.
+///
+/// # Errors
+/// `Error::Failed` naming the first refused foreign key.
+pub fn refuse_parents(tables: &[Table]) -> Result<(), Error> {
+    for table in tables {
+        for foreign_key in &table.foreign_keys {
+            let from = format!("{}.{}", table.name, foreign_key.columns.join(","));
+            let Some(target) = tables.iter().find(|target| target.name == foreign_key.parent) else {
+                return Err(Error::Failed(format!(
+                    "{from} references {}, which is not a synced table in this space: foreign keys can only reference synced tables in the same space",
+                    foreign_key.parent
+                )));
+            };
+            if foreign_key.to.len() != target.key.len() || !target.key.iter().all(|column| foreign_key.to.contains(column)) {
+                return Err(Error::Failed(format!(
+                    "{from} references {}.{}, which is not its primary key: foreign keys must reference the parent table's primary key",
+                    foreign_key.parent,
+                    foreign_key.to.join(",")
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Rows {
     /// tables contains synced tables in this space, columns provides local columns for a table (declared plus existing in database: if app rolls back to a release with fewer columns, newly added columns are still written)
     ///
     /// # Errors
-    /// Foreign key references a table not synced in this space: missing on the remote side, every write would reject due to missing parent row.
+    /// A foreign key [`refuse_parents`] refuses.
     pub fn new(tables: &[Table], columns: impl Fn(&str) -> Vec<String>) -> Result<Self, Error> {
         let mut rows = Rows {
             tables: tables
@@ -98,6 +127,7 @@ impl Rows {
             parents: HashMap::new(),
             children: HashMap::new(),
         };
+        refuse_parents(tables)?;
         for table in tables {
             for foreign_key in &table.foreign_keys {
                 let reference = Reference {
@@ -106,24 +136,6 @@ impl Rows {
                     parent: foreign_key.parent.clone(),
                     to: foreign_key.to.clone(),
                 };
-                let Some(target) = rows.tables.get(&reference.parent) else {
-                    return Err(Error::Failed(format!(
-                        "{}.{} references {}, which is not a synced table in this space: foreign keys can only reference synced tables in the same space",
-                        reference.table,
-                        reference.columns.join(","),
-                        reference.parent
-                    )));
-                };
-                // Offline devices cannot keep any other column unique, so a row referencing one by value would have no single parent.
-                if reference.to.len() != target.key.len() || !target.key.iter().all(|column| reference.to.contains(column)) {
-                    return Err(Error::Failed(format!(
-                        "{}.{} references {}.{}, which is not its primary key: foreign keys must reference the parent table's primary key",
-                        reference.table,
-                        reference.columns.join(","),
-                        reference.parent,
-                        reference.to.join(",")
-                    )));
-                }
                 rows.parents.entry(reference.table.clone()).or_default().push(reference.clone());
                 rows.children.entry(reference.parent.clone()).or_default().push(reference);
             }

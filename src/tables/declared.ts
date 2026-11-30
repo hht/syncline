@@ -34,6 +34,31 @@ function checkReferences(table: SQLiteTable) {
   }
 }
 
+/**
+ * Throws unless every foreign key of the synced tables of a space references the primary key of one of them: offline devices cannot keep
+ * any other column unique, so a row referencing one by value would have no single parent, and a parent outside the space is missing on
+ * the other side, so every write would lack its parent. Checked before any table is created: a column added for a refused reference
+ * would refuse the corrected declaration as a changed storage type.
+ */
+export function checkParents(tables: SQLiteTable[]) {
+  const keys = new Map(tables.map((table) => [getTableConfig(table).name, keyColumns(table)]));
+  for (const table of tables)
+    for (const reference of getTableConfig(table).foreignKeys.map((foreignKey) => foreignKey.reference())) {
+      const from = `${getTableConfig(table).name}.${reference.columns.map(({ name }) => name).join(',')}`;
+      const parent = getTableConfig(reference.foreignTable).name;
+      const to = reference.foreignColumns.map(({ name }) => name);
+      const key = keys.get(parent);
+      if (!key)
+        throw new Error(
+          `Foreign key ${from} references ${parent}, which is not a synced table in this space; foreign keys must target synced tables in the same space`,
+        );
+      if (to.length !== key.length || !key.every((column) => to.includes(column)))
+        throw new Error(
+          `Foreign key ${from} references ${parent}.${to.join(',')}, which is not its primary key; foreign keys must reference the parent table's primary key`,
+        );
+    }
+}
+
 // Throws for a key SQLite counts up, which each device does on its own.
 // @see https://sqlite.org/autoinc.html
 function checkCounted(table: string, column: SQLiteColumn) {

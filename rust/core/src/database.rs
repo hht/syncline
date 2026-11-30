@@ -30,19 +30,20 @@
 //! @see <https://docs.rs/self_cell/1/self_cell/macro.self_cell.html>
 
 use rusqlite::config::DbConfig;
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::hooks::{Action, AuthAction, AuthContext, Authorization};
 use rusqlite::session::{ChangesetItem, ConflictAction, ConflictType, Session, invert_strm};
 use rusqlite::{CachedStatement, Connection};
 use self_cell::self_cell;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "testing")]
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Told, in test builds, of each action a statement compiling takes.
 #[cfg(feature = "testing")]
 type Compiling = Arc<Mutex<Box<dyn FnMut(&AuthAction<'_>) + Send>>>;
+
+/// Tables changed while noting, shared with the update hook.
+type Noted = Arc<Mutex<Option<BTreeSet<String>>>>;
 
 /// Active session recordings by ID.
 type Sessions<'conn> = HashMap<u32, Session<'conn>>;
@@ -63,6 +64,8 @@ pub struct Database {
     guarding: Arc<AtomicBool>,
     /// Indicates a revert is applying: the commit hook turns every commit into a rollback.
     reverting: Arc<AtomicBool>,
+    /// Tables the update hook saw change since [`Database::note`] (`None` when not noting).
+    noted: Noted,
     #[cfg(feature = "testing")]
     compiling: Compiling,
 }
@@ -70,7 +73,7 @@ pub struct Database {
 impl Database {
     /// # Errors
     ///
-    /// Returns an error if SQLite fails to turn off foreign key enforcement, enable defensive mode, or register the authorizer or commit hook.
+    /// Returns an error if SQLite fails to turn off foreign key enforcement, enable defensive mode, or register the authorizer, commit hook, or update hook.
     ///
     /// # Panics
     ///
@@ -112,11 +115,13 @@ impl Database {
         let reverting = Arc::new(AtomicBool::new(false));
         let refusing = reverting.clone();
         connection.commit_hook(Some(move || refusing.load(Ordering::Relaxed)))?;
+        let noted = noted(&mut connection)?;
         Ok(Database {
             cell: Cell::new(connection, |_| HashMap::new()),
             next: 0,
             guarding,
             reverting,
+            noted,
             #[cfg(feature = "testing")]
             compiling,
         })
@@ -150,6 +155,20 @@ impl Database {
     #[must_use]
     pub fn in_transaction(&self) -> bool {
         !self.connection().is_autocommit()
+    }
+
+    /// Starts noting the main database's tables that change, Syncline's own (`_syncline_`) excluded, as SQLite's update hook reports
+    /// them: rows of rowid tables, written by statements and by the app triggers they fire, but not rows of `WITHOUT ROWID` tables, rows
+    /// a `REPLACE` conflict deletes, or rows a `DELETE` without `WHERE` truncates. Noting does not nest.
+    /// @see <https://sqlite.org/c3ref/update_hook.html>
+    pub fn note(&self) {
+        let previous = self.noted.lock().unwrap_or_else(PoisonError::into_inner).replace(BTreeSet::new());
+        debug_assert!(previous.is_none(), "noting does not nest");
+    }
+
+    /// Stops noting and returns the tables noted since [`Database::note`].
+    pub fn noted(&self) -> BTreeSet<String> {
+        self.noted.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default()
     }
 
     /// Begins recording changes on `tables` (`None` records all tables), returning recording ID.
@@ -214,6 +233,22 @@ impl Database {
         self.reverting.store(false, Ordering::Relaxed);
         reverted
     }
+}
+
+/// Registers the update hook noting changed tables for [`Database::note`]: it stays registered, as registering needs exclusive access
+/// to the connection, which the recordings borrow.
+fn noted(connection: &mut Connection) -> rusqlite::Result<Noted> {
+    let noted: Noted = Arc::new(Mutex::new(None));
+    let noting = noted.clone();
+    connection.update_hook(Some(move |_: Action, database: &str, table: &str, _: i64| {
+        if let Some(tables) = noting.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
+            && database == "main"
+            && !table.starts_with("_syncline_")
+        {
+            tables.insert(table.to_owned());
+        }
+    }))?;
+    Ok(noted)
 }
 
 #[cfg(test)]
@@ -350,6 +385,33 @@ mod tests {
         let changeset = device.stop(id).unwrap().unwrap();
         assert_eq!(changeset, Vec::<u8>::new());
         device.revert(&changeset).unwrap();
+    }
+
+    #[test]
+    fn noting_reports_main_rowid_tables_a_statement_and_its_triggers_change_but_not_syncline_or_without_rowid_tables_nor_other_schemas() {
+        let device = opened();
+        device
+            .connection()
+            .execute_batch(
+                "CREATE TABLE log (event TEXT); CREATE TABLE keyed (id TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE _syncline_probe (id INTEGER);
+                 CREATE TRIGGER logged AFTER INSERT ON workbook BEGIN
+                   INSERT INTO log VALUES (NEW.id); INSERT INTO keyed VALUES (NEW.id); INSERT INTO _syncline_probe VALUES (1);
+                 END;",
+            )
+            .unwrap();
+        device.note();
+        device
+            .connection()
+            .execute_batch("INSERT INTO workbook VALUES ('w2', 'brick'); CREATE TEMP TABLE pad (x); INSERT INTO pad VALUES (1);")
+            .unwrap();
+        let tables = device.noted();
+        device.connection().execute_batch("INSERT INTO scratch VALUES ('s1')").unwrap();
+        device.note();
+        let later = device.noted();
+        assert_eq!(
+            (tables, later),
+            (BTreeSet::from(["log".to_owned(), "workbook".to_owned()]), BTreeSet::new())
+        );
     }
 
     #[test]

@@ -119,6 +119,21 @@ function changes(table: SQLiteTable, row: Record<string, unknown>) {
 }
 
 /**
+ * Values an upsert sets on conflict: the columns {@link changes} gives, each set to the value the insert proposed instead of binding it
+ * again, as Durable Object SQL binds at most 100 parameters, which binding twice passes for a table of more than 50 columns.
+ * @see https://sqlite.org/lang_upsert.html
+ * @see https://developers.cloudflare.com/durable-objects/platform/limits/
+ */
+function proposed(table: SQLiteTable, row: Record<string, unknown>) {
+  const columns = getTableColumns(table);
+  return Object.fromEntries(
+    Object.entries(changes(table, row))
+      .filter(([field, value]) => Object.hasOwn(columns, field) && value !== undefined)
+      .map(([field]) => [field, sql`excluded.${sql.identifier((columns[field] as SQLiteColumn).name)}`]),
+  );
+}
+
+/**
  * Returns tx with every method throwing once close is called: a call after the server write returned (an async write past its await)
  * would run outside its commit, unrecorded and unvalidated.
  */
@@ -198,7 +213,7 @@ export function transaction(
     upsert: (table: SQLiteTable, row: Record<string, unknown>) => {
       flush();
       wellFormed(table, row);
-      const conflict = { target: primaryKey(table).map(([, column]) => column), set: changes(table, row) };
+      const conflict = { target: primaryKey(table).map(([, column]) => column), set: proposed(table, row) };
       const located = locate(table, row);
       prior(table, located);
       for (const written of db.insert(table).values(row).onConflictDoUpdate(conflict).returning(located.stored).all())

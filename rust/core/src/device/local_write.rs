@@ -76,7 +76,7 @@ impl Device {
     /// See [`Recorder::run`] and [`UploadQueue::add`]; callers invoke `abort_write` on failure.
     pub fn commit_write(&mut self) -> Result<(), Error> {
         if let Some((changes, recorded)) = self.finished.take() {
-            let changeset = self.recorder.run(&mut self.db, &changes, Some(&recorded))?;
+            let changeset = self.noting(|device| device.recorder.run(&mut device.db, &changes, Some(&recorded)))?;
             let written = self.uploads.add(self.db.connection(), &changes, &changeset)?;
             for change in changeset::parse(&changeset)? {
                 self.effects.touch(change.table());

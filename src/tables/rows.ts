@@ -4,6 +4,7 @@ import { writeKeyBytes } from '../protocol/limits.ts';
 import type { Change, Value } from '../protocol/messages.ts';
 import { among, quote, quoteAll, sizedBy, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
+import { checkParents } from './declared.ts';
 import { keyBytesOf, keyColumns, keyOf, rowId } from './keys.ts';
 import { foreignKeysOf, tableName } from './table-definitions.ts';
 import { storageTypeOf } from './validation.ts';
@@ -87,20 +88,10 @@ export class Rows {
         return [name, { columns, key: keyColumns(table) }];
       }),
     );
+    checkParents(tables);
     for (const table of tables)
       for (const foreignKey of foreignKeysOf(table)) {
         const reference = { table: tableName(table), ...foreignKey };
-        // Target table must exist in the synced tables for this space.
-        const target = this.#tables.get(reference.parent);
-        if (!target)
-          throw new Error(
-            `Foreign key ${reference.table}.${reference.columns.join(',')} references ${reference.parent}, which is not a synced table in this space; foreign keys must target synced tables in the same space`,
-          );
-        // Offline devices cannot keep any other column unique, so a row referencing one by value would have no single parent.
-        if (reference.to.length !== target.key.length || !target.key.every((column) => reference.to.includes(column)))
-          throw new Error(
-            `Foreign key ${reference.table}.${reference.columns.join(',')} references ${reference.parent}.${reference.to.join(',')}, which is not its primary key; foreign keys must reference the parent table's primary key`,
-          );
         this.#parents.set(reference.table, [...(this.#parents.get(reference.table) ?? []), reference]);
         this.#children.set(reference.parent, [...(this.#children.get(reference.parent) ?? []), reference]);
       }

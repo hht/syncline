@@ -1,7 +1,7 @@
 //! How the device verifies checksums: when to verify and what to do on mismatch. Verification is due when never verified (new install, after reset) or 24 hours after previous round finished:
 //! pulls with checksum when device is idle; cloud computes checksum for a range on the final chunk version on the fly; device reads the same range locally by primary key to compute its own and compares them; requests next range on match;
 //! matching the final range completes a round. Where the next range starts is recorded in the database, resuming across app restarts. Reads in batches (`step`), yielding the thread between batches; if the database changes concurrently (local write, received changes),
-//! verification aborts and the range size is halved (down to at most one batch); aborts without changing range size if connection stops or local database closes. Up to `rows_per_day` rows verified per day, waiting until next day when exhausted.
+//! verification aborts and the range size is halved (down to at most one batch), and doubled again (up to the maximum) on moving on to the next range; aborts without changing range size if connection stops or local database closes. Up to `rows_per_day` rows verified per day, waiting until next day when exhausted.
 //! Mismatches are reported, recording parts of the range; next pull redownloads this range by key ranges, then re-verifies it; if mismatch persists after redownload, reports and skips to next range. Recorded in `_syncline_verified`.
 //! Timestamp in milliseconds supplied by outer layer each time: core does not read system clock.
 //! What it should not know: how local rows are read, how ranges are redownloaded.

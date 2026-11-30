@@ -5,7 +5,7 @@
 
 use super::{shadow_of, shadowed};
 use crate::sql::{quote, quote_all};
-use crate::tables::indexes::indexes_on;
+use crate::tables::indexes::{generation_base, indexes_on};
 use rusqlite::Connection;
 use std::collections::{BTreeSet, HashSet};
 
@@ -99,16 +99,17 @@ fn definition(column: &StoredColumn) -> String {
     )
 }
 
-/// Recreates indexes on shadow table matching table indexes: named "original#generation" using next unused generation number in database
+/// Recreates indexes on shadow table matching table indexes: named "original#generation" using next unused generation number in database,
+/// compared ignoring ASCII case as SQLite compares index names
 fn copy_indexes(db: &Connection, table: &str, shadow: &str) -> rusqlite::Result<()> {
     let mut names: HashSet<String> = db
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'index'")?
+        .prepare("SELECT lower(name) FROM sqlite_schema WHERE type = 'index'")?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for (name, columns) in indexed(db, table)? {
         let base = generation_base(&name);
         let mut generation = 1;
-        while names.contains(&format!("{base}#{generation}")) {
+        while names.contains(&format!("{base}#{generation}").to_ascii_lowercase()) {
             generation += 1;
         }
         let index = format!("{base}#{generation}");
@@ -116,15 +117,7 @@ fn copy_indexes(db: &Connection, table: &str, shadow: &str) -> rusqlite::Result<
             &format!("CREATE INDEX {} ON {} ({})", quote(&index), quote(shadow), quote_all(&columns)),
             [],
         )?;
-        names.insert(index);
+        names.insert(index.to_ascii_lowercase());
     }
     Ok(())
-}
-
-/// Strips trailing "#generation" suffix from index name
-fn generation_base(name: &str) -> &str {
-    match name.rfind('#') {
-        Some(at) if at + 1 < name.len() && name[at + 1..].bytes().all(|byte| byte.is_ascii_digit()) => &name[..at],
-        _ => name,
-    }
 }

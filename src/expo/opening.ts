@@ -1,5 +1,6 @@
 import { readOnlyOf, retiredOf, tableList, tablesOf } from '../tables/declaration.ts';
-import { deviceDefinitions, tableName } from '../tables/table-definitions.ts';
+import { deviceDefinitions } from '../tables/device-definitions.ts';
+import { tableName } from '../tables/table-definitions.ts';
 import type { OpenOptions, Schema } from './syncline.ts';
 
 /**

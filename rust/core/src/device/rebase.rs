@@ -34,20 +34,22 @@ impl Device {
                 revert_failed = Some(cause);
                 return Err(Error::Failed("failed to revert pending writes".to_owned()));
             }
-            change(device)?;
-            let Device {
-                db,
-                uploads,
-                recorder,
-                synced,
-                retired,
-                effects,
-                ..
-            } = device;
-            confirmed = uploads.rebase(db, pending, lmids, |db, changes| {
-                replay(db, recorder, synced.declaration(), retired, effects, changes)
-            })?;
-            Ok(())
+            device.noting(|device| {
+                change(device)?;
+                let Device {
+                    db,
+                    uploads,
+                    recorder,
+                    synced,
+                    retired,
+                    effects,
+                    ..
+                } = device;
+                confirmed = uploads.rebase(db, pending, lmids, |db, changes| {
+                    replay(db, recorder, synced.declaration(), retired, effects, changes)
+                })?;
+                Ok(())
+            })
         });
         match (result, revert_failed) {
             (Ok(()), _) => Ok(Some(confirmed)),
@@ -65,14 +67,15 @@ impl Device {
     /// Reverts pending writes in reverse order, returning the cause if one cannot be reverted (local rows conflict with it); transient
     /// storage errors propagate.
     pub(super) fn revert(&mut self, pending: &[Pending]) -> Result<Option<String>, Error> {
-        for write in pending.iter().rev() {
-            if let Err(error) = self.db.revert(&write.changeset) {
-                let error = Error::from(error);
-                if error.is_transient() {
-                    return Err(error);
-                }
-                return Ok(Some(error.to_string()));
+        let reverted = self.noting(|device| pending.iter().rev().try_for_each(|write| device.db.revert(&write.changeset)));
+        if let Err(error) = reverted {
+            let error = Error::from(error);
+            if error.is_transient() {
+                return Err(error);
             }
+            return Ok(Some(error.to_string()));
+        }
+        for write in pending {
             for row in changeset::parse(&write.changeset)? {
                 self.effects.touch(row.table());
             }
