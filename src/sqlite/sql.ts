@@ -79,7 +79,7 @@ export function readsElsewhere(condition: string) {
  * The words a condition writes in double quotes, unescaped, skipping those inside string literals and comments and those before a dot,
  * which qualify a name. SQLite reads any other such word naming no column as text, and Durable Object SQL keeps that on.
  * Laws: a quoted name followed by anything but a dot comes back as written; one followed by a dot, or inside a string literal or a
- * comment, never comes back. A comment between a name and its dot is not seen through, so that name comes back.
+ * comment, never comes back. A comment or a byte order mark between a name and its dot is not seen through, so that name comes back.
  * @see https://sqlite.org/quirks.html#double_quoted_string_literals_are_accepted
  * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/build/BUILD.sqlite3 (no SQLITE_DQS)
  */
@@ -94,10 +94,11 @@ const tokens = new RegExp(`(${quoted.source})`);
 /**
  * Conservative condition normalization, so text SQLite reads the same does not mark rules changed: comments become a space, then
  * whitespace outside quotes collapses and ASCII letters outside string literals are lowercased (quoted identifiers too, as SQLite matches
- * them ignoring ASCII case only). Whitespace is the ASCII SQLite separates words with; any other character may be part of a name.
+ * them ignoring ASCII case only). Only space, tab, LF, FF, and CR collapse: a byte order mark, which SQLite reads as a space where a
+ * token starts and otherwise as part of the token it follows, stays as written, so an edit to one counts as a change.
  * Idempotent; text differing in a string literal, in a quoted identifier's whitespace, in a character past ASCII, or in what a comment
  * hides or where it ends, stays different.
- * @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/tokenize.c (CC_SPACE, CC_ID)
+ * @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/tokenize.c (CC_SPACE, CC_ID, CC_BOM)
  */
 export const normalized = (condition: string) =>
   condition

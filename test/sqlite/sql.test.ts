@@ -127,9 +127,11 @@ test('doubleQuoted gives back a quoted name unless a dot follows it or a string 
       expect(doubleQuoted(`x = 1 -- ${quote(name).replaceAll('\n', '')}`)).toEqual([]);
     }),
   );
-  // SQLite counts only these as spaces: a name before another space character and a dot is no qualifier.
+  // SQLite reads a no-break space as part of a name, so a name before it and a dot is no qualifier.
   expect(doubleQuoted('"a"\u00a0.x')).toEqual(['a']);
+  // SQLite skips a comment or a byte order mark there and reads a qualifier, which doubleQuoted does not see through: refused, never missed.
   expect(doubleQuoted('"a"/* c */.x')).toEqual(['a']);
+  expect(doubleQuoted('"a"\ufeff.x')).toEqual(['a']);
 });
 
 // A filter whose normalized text stays the same is not rescanned, so text SQLite reads differently must normalize differently.
@@ -150,6 +152,8 @@ test('normalized reads comments and quoted identifiers as SQLite does: what a co
   differ('a\u00a0b = 1', 'a b = 1');
   differ('a\u3000b = 1', 'a b = 1');
   differ('x = a\u00a0', 'x = a');
+  // SQLite reads a byte order mark as a space only where a token starts; kept everywhere, an edit to one rescans rather than misses rows.
+  differ('\ufeffx = 1', 'x = 1');
   // SQLite folds ASCII case only, so names differing past ASCII are different names.
   differ('Äx = 1', 'äx = 1');
   differ('\u212Aind = 1', 'kind = 1');

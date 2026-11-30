@@ -84,7 +84,8 @@ impl Device {
 /// Replays a single pending write (stripping modifications to retired tables and columns), returning a new changeset.
 /// If replay fails (referenced row deleted by server, constraint violation with server values), local prediction failed:
 /// records an empty changeset, preserves write in upload queue to upload normally, and defers resolution to cloud.
-/// Returns error and aborts ingestion only on storage I/O errors or when SQLite rolls back the transaction.
+/// Returns error and aborts ingestion when the replayed write fails transiently (`Error::is_transient`) or SQLite rolls back the transaction,
+/// and when its savepoint statements or reading back its changeset fail.
 /// @see <https://github.com/rocicorp/mono/pull/6555>
 fn replay(
     db: &mut Database,
