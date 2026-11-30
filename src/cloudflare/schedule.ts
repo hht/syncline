@@ -68,7 +68,7 @@ export class Schedule {
     return row ? Number(row.at) : undefined;
   }
 
-  /** Schedules an integrator chore due no later than at epoch ms, re-arming the alarm. */
+  /** Schedules an integrator chore due no later than at epoch ms; returns re-arming the alarm, for the object to hold with waitUntil. */
   own(name: string, at: number) {
     this.#check(name);
     // SQLite stores a lone surrogate as-is and reads it back replaced, so the entry would never match its own row again.
@@ -78,14 +78,14 @@ export class Schedule {
     if (!(typeof at === 'number' && at >= 1 && at <= maxAlarm))
       throw new Error(`Schedule time must be epoch milliseconds of at least 1 and at most ${maxAlarm}: ${String(at)}`);
     this.by(name, at);
-    void this.arm();
+    return this.arm();
   }
 
-  /** Cancels an integrator chore by name and re-arms the alarm. */
+  /** Cancels an integrator chore by name; returns re-arming the alarm, for the object to hold with waitUntil. */
   disown(name: string) {
     this.#check(name);
     this.cancel(name);
-    void this.arm();
+    return this.arm();
   }
 
   #check(name: string) {

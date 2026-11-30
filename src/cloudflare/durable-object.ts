@@ -256,7 +256,8 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       if (this.#space.head().version !== before) {
         this.#chores.written();
         this.#upkeep.written();
-        void this.timetable.arm();
+        // Held, as scheduling holds it, so an idle space still wakes for its exports
+        this.ctx.waitUntil(this.timetable.arm());
       }
     }
   }

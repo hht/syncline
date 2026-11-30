@@ -11,10 +11,14 @@ export abstract class ScheduledObject<Env> extends DurableObject<Env> {
     this.timetable = new Schedule(ctx.storage);
   }
 
-  /** Schedules an integrator callback to run no later than at epoch ms; name must not start with syncline:. */
-  protected readonly schedule = (name: string, at: number) => this.timetable.own(name, at);
+  /**
+   * Schedules an integrator callback to run no later than at epoch ms; name must not start with syncline:. Arming the alarm is held with
+   * waitUntil: a promise left unheld does not keep the object from eviction, which would leave the callback without an alarm.
+   * @see https://developers.cloudflare.com/durable-objects/api/state/#waituntil
+   */
+  protected readonly schedule = (name: string, at: number) => this.ctx.waitUntil(this.timetable.own(name, at));
 
-  protected readonly unschedule = (name: string) => this.timetable.disown(name);
+  protected readonly unschedule = (name: string) => this.ctx.waitUntil(this.timetable.disown(name));
 
   /** Invoked when an integrator scheduled task is due; subclasses may override. */
   protected scheduled: (name: string) => void | Promise<void> = () => undefined;
