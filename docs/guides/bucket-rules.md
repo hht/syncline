@@ -8,7 +8,7 @@ Bucket rules decide which rows of a shared space each device downloads. Read [Sh
 
 `where` is a SQL condition on one row. It can read only that row's columns: subqueries and other tables are refused when the space starts.
 
-Write text in single quotes, as in `status = 'draft'`. Double quotes may hold only column names, and names before a dot, such as the table's. SQLite reads `"draft"` as text only while no column is named `draft`, so the space refuses it when it starts.
+Write text in single quotes, as in `status = 'draft'`. Double quotes may hold only column names, and names before a dot, such as the table's. SQLite reads `"draft"` as text only while no column is named `draft`, so the space refuses it when it starts. It refuses a function, collation, or type name in double quotes too, such as `COLLATE "nocase"`: write it without quotes.
 
 `where` must give the same answer every time it reads the same row, so it cannot call functions whose result changes over time, such as `random()`, `date('now')`, or `unixepoch()`. It cannot hold `LIKE` or `GLOB` patterns over 50 bytes either. The space refuses both when it starts, unless a condition before them skips them for a row whose columns are all null. It must also never fail on a row: see [A filter failing on a stored row stops its buckets](../reference/edge-cases.md#a-filter-failing-on-a-stored-row-stops-its-buckets).
 

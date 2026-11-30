@@ -225,9 +225,12 @@ test('check refuses a double-quoted word naming no column of its table, matching
     ['status = "project"', 'project'],
     // The query sizing rows names its result bytes, which a filter would read there and as text elsewhere.
     ['"bytes" > 0', 'bytes'],
+    // Function, collation, and type names name no column either.
+    ['status = \'a\' COLLATE "nocase"', 'nocase'],
+    ['"lower"(status) = \'a\'', 'lower'],
   ] as const)
     expect(check(where)).toThrow(
-      `Bucket rule "r" filter on "project" holds ${JSON.stringify(word)} in double quotes, which hold only column names and qualifiers: write text in single quotes`,
+      `Bucket rule "r" filter on "project" holds ${JSON.stringify(word)} in double quotes, which hold only column names and qualifiers: write text in single quotes, and a function, collation, or type name without quotes`,
     );
   for (const where of [
     `"STATUS" = 'a'`,

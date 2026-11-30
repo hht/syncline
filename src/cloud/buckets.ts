@@ -135,7 +135,7 @@ export class Buckets {
           const text = doubleQuoted(member.where ?? '').find((word) => !columns.has(foldCase(word)));
           if (text !== undefined)
             throw new Error(
-              `Bucket rule "${name}" filter on "${table}" holds ${JSON.stringify(text)} in double quotes, which hold only column names and qualifiers: write text in single quotes`,
+              `Bucket rule "${name}" filter on "${table}" holds ${JSON.stringify(text)} in double quotes, which hold only column names and qualifiers: write text in single quotes, and a function, collation, or type name without quotes`,
             );
           run(
             `SELECT 1 FROM ${quote(table)} WHERE ${memberWhere(member, [])} LIMIT 0`,
