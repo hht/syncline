@@ -275,7 +275,7 @@ export class Buckets {
    * A rule without a filter whose bucket columns are the leading primary key columns, in any order, gets none: a bucket fixes each of
    * them, so the primary key already orders its rows, and each index costs a billed row write per insert.
    * Index name embeds a fingerprint of the definition, its filter normalized as definitionOf reads it: rule changes generate new index
-   * names while stale indexes are purged in upkeep, and an edit to spacing or case alone keeps the index.
+   * names while stale indexes are purged in upkeep, and an edit to spacing or case that normalizing drops keeps the index.
    * Each index names its `rule`.
    * @see https://sqlite.org/partialindex.html
    */

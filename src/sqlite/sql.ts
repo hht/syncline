@@ -93,8 +93,11 @@ const tokens = new RegExp(`(${quoted.source})`);
 
 /**
  * Conservative condition normalization, so text SQLite reads the same does not mark rules changed: comments become a space, then
- * whitespace outside string literals collapses and ASCII letters in the rest are lowercased (quoted identifiers too, as SQLite matches
- * them ignoring ASCII case only). Idempotent; text differing in a string literal, or in what a comment hides or where it ends, stays different.
+ * whitespace outside quotes collapses and ASCII letters outside string literals are lowercased (quoted identifiers too, as SQLite matches
+ * them ignoring ASCII case only). Whitespace is the ASCII SQLite separates words with; any other character may be part of a name.
+ * Idempotent; text differing in a string literal, in a quoted identifier's whitespace, in a character past ASCII, or in what a comment
+ * hides or where it ends, stays different.
+ * @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/tokenize.c (CC_SPACE, CC_ID)
  */
 export const normalized = (condition: string) =>
   condition
@@ -102,9 +105,9 @@ export const normalized = (condition: string) =>
     .map((part, index) => (index % 2 === 1 && /^(?:--|\/\*)/.test(part) ? ' ' : part))
     .join('')
     .split(tokens)
-    .map((part, index) => (index % 2 === 1 && part.startsWith("'") ? part : foldCase(part.replace(/\s+/g, ' '))))
+    .map((part, index) => (index % 2 === 0 ? foldCase(part.replace(/[ \t\n\f\r]+/g, ' ')) : part.startsWith("'") ? part : foldCase(part)))
     .join('')
-    .trim();
+    .replace(/^ | $/g, '');
 
 /**
  * Builds an index on `columns` filtered by `where` over a copy of `table`'s columns taking a row of nulls, then rolls back, throwing what

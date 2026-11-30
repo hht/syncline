@@ -142,14 +142,30 @@ test('normalized reads comments and quoted identifiers as SQLite does: what a co
   differ("status = 'a' -- note\nOR status = 'b'", "status = 'a' -- note OR status = 'b'");
   same("status = 'a' -- note\nOR status = 'b'", "status = 'a' -- other\nOR status = 'b'");
   same('status = 1 /* a */ OR id = 2', 'STATUS = 1 OR id = 2');
+  // A quoted name keeps its whitespace, so names differing only there are different names.
+  differ('"a  b" = 1', '"a b" = 1');
+  differ('`a\tb` = 1', '`a b` = 1');
+  differ('[a\n b] = 1', '[a b] = 1');
+  // SQLite counts every character past ASCII as part of a name, the space-like ones too, so those never collapse or trim.
+  differ('a\u00a0b = 1', 'a b = 1');
+  differ('a\u3000b = 1', 'a b = 1');
+  differ('x = a\u00a0', 'x = a');
   // SQLite folds ASCII case only, so names differing past ASCII are different names.
   differ('Äx = 1', 'äx = 1');
   differ('\u212Aind = 1', 'kind = 1');
   // The text of a filter without comments stays as stored before, so a deploy rescans nothing.
   expect(normalized("  Status\n\t=  'Draft  It''s'  OR \"Id\" = 'X' ")).toBe("status = 'Draft  It''s' or \"id\" = 'X'");
   fc.assert(
-    fc.property(fc.stringMatching(/^[ \n'"`[\]\-/*aB=]*$/), (text) => {
+    fc.property(fc.stringMatching(/^[ \t\n\f\r\u00a0'"`[\]\-/*aB=]*$/), (text) => {
       expect(normalized(normalized(text))).toBe(normalized(text));
+    }),
+  );
+  // Names SQLite matches as different, differing past ASCII case, stay different.
+  const name = fc.string({ unit: fc.constantFrom(' ', '\t', '\n', '\f', '\r', '\u00a0', '"', 'a', 'A', 'é', 'É') });
+  fc.assert(
+    fc.property(name, name, (a, b) => {
+      fc.pre(a.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) !== b.replace(/[A-Z]/g, (letter) => letter.toLowerCase()));
+      expect(normalized(`${quote(a)} = 1`)).not.toBe(normalized(`${quote(b)} = 1`));
     }),
   );
 });

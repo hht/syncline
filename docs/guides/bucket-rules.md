@@ -112,7 +112,7 @@ Each rule with a `where` or `by` on a table adds one billed row write per insert
 
 Changing which rules cover a table makes every device download that whole table again. Devices keep showing the old rows until the new ones land.
 
-- Whitespace, letter case, and comments outside string literals don't count as a change.
+- These edits don't count as a change: a run of spaces, tabs, or line breaks outside quotes swapped for another, ASCII letter case outside single quotes, and a comment's text.
 - Adding or removing a rule on a table counts: the table is downloaded again.
 - After the deploy, the cloud [recounts the table](../reference/limits.md#shared-spaces).
 - Online devices [hear about the change late](../reference/edge-cases.md#online-devices-hear-about-changed-rules-late).
