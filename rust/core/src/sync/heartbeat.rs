@@ -1,5 +1,6 @@
 //! Tracks liveness of a WebSocket connection: handshake and catch-up must arrive within `RECEIVE_TIMEOUT`
-//! (cloud always sends an initial message on accept); resets timer on each message received; sends ping
+//! (a private space sends one on accept; a shared space shard sends none when its query for the latest point fails before it knows
+//! one, so the device reconnects after the timeout); resets timer on each message received; sends ping
 //! on idle timeout (cloud runtime responds with pong); assumes connection lost if no message follows,
 //! without waiting for a close handshake.
 //! When a large push batch is sent, ping queues behind it and only reaches cloud after transfer completes:

@@ -258,13 +258,15 @@ test('forward routes to the space verify returns and carries it to the object un
   );
 });
 
-test('forward carries the expiresAt verify returns to the object unchanged, or throws naming expiresAt', async () => {
-  await eachHostile([Number.MAX_SAFE_INTEGER, 1e21, 0.1], async (expiresAt) => {
+test('forward carries the expiresAt verify returns to the object unchanged, refuses one already past, or throws naming expiresAt', async () => {
+  await eachHostile([Number.MAX_SAFE_INTEGER, 1e21, 0.1, Date.now(), Date.now() + 60_000], async (expiresAt) => {
     const outcome = await forwarded({ expiresAt });
     const documented = typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > 0;
     if (typeof outcome === 'string') {
       expect(documented).toBe(false);
       expect(outcome).toContain('expiresAt');
+    } else if ((expiresAt as number) <= Date.now()) {
+      expect(outcome).toEqual({ names: [], headers: undefined });
     } else {
       expect(documented).toBe(true);
       expect(Number(outcome.headers?.get('Syncline-Expires'))).toBe(expiresAt);

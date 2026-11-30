@@ -49,7 +49,7 @@ A primary key that is too long fails the write with `ValidationError`.
 ### Indexes and defaults
 
 - Unique, partial, and expression indexes are not supported.
-- Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created.
+- Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 
 Breaking a rule throws when the app opens the database.
 
@@ -136,7 +136,8 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 
 - A device's subscription takes at most 8,192 bytes encoded as JSON, sorted bucket names included, and at most 256 bytes per bucket. That is about 150 buckets when rules have one UUID parameter.
 - The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
-- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000. Every server write sends one billed request to each shard and waits for all of them.
+- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000 shards. Every server write sends one billed request to each shard and waits for all of them.
+- Unlike a private space, a shared space does not limit connections: every device `verify` accepts can connect, and every download the cache misses reaches the one shared space object. Limit the requests of each user on the route to `forwardShared`, for example with [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
 - Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key, in any order, adds none.
 - The SQL of the rules covering one table fits in one 100 KB statement: about 2,300 rules without a filter or bucket columns, fewer with them, with longer rule names, or with many or long column names. `SynclineSharedSpace` throws beyond that, and for rules whose combined SQL SQLite refuses to compile, such as a long chain of `OR` conditions nested too deep.

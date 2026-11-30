@@ -60,6 +60,8 @@ A device reconnects for a new token between 1 and 4 minutes before its token exp
 
 A token with less time left is used until it expires. The cloud then closes the connection with code 4001, which shows in `downloadError`, and the device reconnects with a new token. A shared space closes the connection within a minute of the expiry; a private space closes it at its next change or upload.
 
+A download that outlasts its token is refused with 401 at its next piece, which also shows in `downloadError`; the device gets a new token and resumes where it stopped.
+
 Nothing is lost. To keep the code out of `downloadError`, have `token` return tokens with more than 4 minutes left.
 
 ### Dropping pending writes can clear the synced tables
@@ -86,6 +88,8 @@ Keep the spelling a table was first created with.
 ### Rows deleted before a user switch can stay in free space
 
 Switching users zeroes the wiped rows on disk. Rows deleted earlier may stay in the file's free space until overwritten.
+
+If another program has the database file open, such as a second SQLite library reading it, the wiped rows can stay on disk.
 
 ### An app that keeps writing without ever syncing eventually cannot download
 
@@ -171,6 +175,10 @@ A server write cut short by a restart of the shared space (the write throws) may
 
 After a shared space is rebuilt, devices may first get old data from cache. The cloud then makes them download again.
 
+### A download resumed later can briefly show rows deleted since it started
+
+A download that stops partway, for example when the app closes, resumes where it stopped. For up to 1 day, its remaining pieces can come from cache as they were when it started, or shortly before, including rows deleted or moved out of the device's buckets since then. The device removes them once the download finishes and it catches up.
+
 ### Shards past the subrequest limit get a change late
 
 One request can await about 625 publishes before reaching Cloudflare's subrequest limit. Shards past the limit get the change about 1 second later.
@@ -227,7 +235,9 @@ A task that keeps resetting the object pauses for a day after 3 tries in a row, 
 
 ### Building an index on a very large table can run past the CPU time limit
 
-Building an index on a very large table can run past the CPU time limit. Raise `limits.cpu_ms` in wrangler if that happens.
+Building an index on a very large table can run past the CPU time limit. A deploy builds one when it adds or changes a rule's `where` or `by`, adds a table to a rule, or adds a foreign key. Measured on Cloudflare, a bucket rule's index on 800,000 short rows took about 0.7 seconds of CPU, growing slightly faster than the rows: the default 30 seconds runs out before 30,000,000 such rows, and sooner for wider rows. Before such a deploy on a table of more than a few million rows, raise `limits.cpu_ms` in wrangler, up to 5 minutes.
+
+A build that runs past the limit is rolled back, but its rows written are still billed, up to one per row of the table. It is [tried 3 times, then once a day](#a-task-that-keeps-resetting-the-object-pauses-for-a-day), until it fits, billing each time, and `upkeep.failed` reports each pause. Later index builds and drops wait behind it.
 
 ### A new space has no restorable history at first
 

@@ -75,11 +75,21 @@ export function readsElsewhere(condition: string) {
   return undefined;
 }
 
-/** Conservative condition normalization: collapses whitespace outside string literals and lowercases SQL tokens; identical semantics avoid marking rules changed. */
+/** `quoted` capturing each token, so splitting by it puts the tokens at odd indexes. */
+const tokens = new RegExp(`(${quoted.source})`);
+
+/**
+ * Conservative condition normalization, so text SQLite reads the same does not mark rules changed: comments become a space, then
+ * whitespace outside string literals collapses and the rest is lowercased (quoted identifiers too, as SQLite matches them ignoring
+ * ASCII case). Idempotent; text differing in a string literal, or in what a comment hides or where it ends, stays different.
+ */
 export const normalized = (condition: string) =>
   condition
-    .split(/('(?:[^']|'')*')/)
-    .map((part, index) => (index % 2 === 1 ? part : part.replace(/\s+/g, ' ').toLowerCase()))
+    .split(tokens)
+    .map((part, index) => (index % 2 === 1 && /^(?:--|\/\*)/.test(part) ? ' ' : part))
+    .join('')
+    .split(tokens)
+    .map((part, index) => (index % 2 === 1 && part.startsWith("'") ? part : part.replace(/\s+/g, ' ').toLowerCase()))
     .join('')
     .trim();
 

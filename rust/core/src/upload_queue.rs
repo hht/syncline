@@ -336,6 +336,39 @@ mod tests {
     }
 
     #[test]
+    fn listed_changes_format_back_to_the_text_stored_and_measured() {
+        let (database, queue) = queue();
+        let db = database.connection();
+        let values = [
+            Value::Real(12_345_678_901_234_568.0),
+            Value::Real(9_007_199_254_740_992.0),
+            Value::Real(3.0),
+            Value::Real(-1.5e-7),
+            Value::Real(1e21),
+            Value::Integer(-7),
+            Value::Text("é\"\n\u{1}".to_owned()),
+            Value::Null,
+        ];
+        let row = Row(values
+            .into_iter()
+            .enumerate()
+            .map(|(column, value)| (format!("c{column}"), value))
+            .collect());
+        queue
+            .add(
+                db,
+                &[Change::Put {
+                    table: "t".to_owned(),
+                    row,
+                }],
+                b"",
+            )
+            .unwrap();
+        let stored: String = db.query_row("SELECT changes FROM _syncline_pending", [], |row| row.get(0)).unwrap();
+        assert_eq!(changes_json(&UploadQueue::list(db, None).unwrap()[0].changes), stored);
+    }
+
+    #[test]
     fn batch_takes_prefix_by_bytes_at_least_one() {
         let (database, queue) = queue();
         let db = database.connection();

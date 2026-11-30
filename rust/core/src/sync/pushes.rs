@@ -4,6 +4,7 @@
 //! `push` reports bytes sent, `confirm` reports whether pushed mutations on this connection have finished uploading, which the caller conveys to heartbeat.
 //! What it should not know: how connections are opened or closed; does not invoke heartbeat directly, only returns what it needs.
 
+use crate::change::{changes_json, text_json};
 use crate::sync::SOCKET_LIMIT;
 use crate::sync::instructions::{Instruction, Out};
 use crate::upload_queue::Mutation;
@@ -67,9 +68,8 @@ impl Pushes {
 
     /// Pushes first batch of pending mutations on opened socket (`pending(limit)` returns first ~`limit` bytes of pending mutations); returns bytes sent (`None` if nothing sent):
     /// waits for confirmation if previous batch on this connection is still unconfirmed.
-    ///
-    /// # Panics
-    /// Panics if pending mutations cannot be serialized to JSON (contains only numbers, strings, nulls).
+    /// Writes each mutation's changes as `changes_json` does, the text `UploadQueue::add` holds to `WRITE_BYTES`: serde writes some numbers
+    /// longer (`1.2345678901234568e+16` for `12345678901234568`), which could take a write past the cloud's push limit and refuse every push after.
     pub fn push(&mut self, out: &mut Out, socket: u32, pending: impl FnOnce(f64) -> Vec<Mutation>) -> Option<usize> {
         if self.refused.is_some() || self.in_flight.as_ref().is_some_and(|batch| batch.socket == socket) {
             return None;
@@ -101,7 +101,19 @@ impl Pushes {
             self.in_flight = Some(last.clone());
             return None;
         }
-        let text = serde_json::to_string(&pending).expect("pending mutations serialize to JSON");
+        let mutations: Vec<String> = pending
+            .iter()
+            .map(|mutation| {
+                let first = if mutation.first { r#","first":true"# } else { "" };
+                format!(
+                    r#"{{"client":{},"id":{},"changes":{}{first}}}"#,
+                    text_json(&mutation.client),
+                    mutation.id,
+                    changes_json(&mutation.changes)
+                )
+            })
+            .collect();
+        let text = format!("[{}]", mutations.join(","));
         let bytes = text.len();
         out.push(Instruction::Send { socket, data: text });
         self.elsewhere = self.in_flight.take();
@@ -144,7 +156,9 @@ impl Pushes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::change::{Change, Row};
     use crate::protocol::Lmids;
+    use rusqlite::types::Value;
 
     fn mutation(client: &str, id: i64) -> Mutation {
         Mutation {
@@ -213,5 +227,38 @@ mod tests {
         assert!(pushes.confirm(1, &lmids).is_some());
         pushes.push(&mut out, 1, |_| vec![mutation("own", 3)]);
         assert_eq!(sent(&mut out), [1]);
+    }
+
+    #[test]
+    fn a_batch_writes_numbers_as_js_does_so_it_is_as_large_as_the_write_limit_measured() {
+        let (mut pushes, mut out) = (Pushes::default(), Out::default());
+        let numbers = [12_345_678_901_234_568.0, 9_007_199_254_740_992.0, -1.5e-7];
+        let row = Row(numbers
+            .iter()
+            .zip(["a", "b", "c"])
+            .map(|(number, column)| (column.to_owned(), Value::Real(*number)))
+            .collect());
+        let changes = vec![Change::Put {
+            table: "t".to_owned(),
+            row,
+        }];
+        let bytes = pushes.push(&mut out, 1, |_| {
+            vec![Mutation {
+                changes,
+                first: true,
+                ..mutation("own", 1)
+            }]
+        });
+        // JSON.stringify([{ client: 'own', id: 1, changes: [{ op: 'put', table: 't', row: { a: 12345678901234568, b: 9007199254740992, c: -1.5e-7 } }], first: true }])
+        let expected = r#"[{"client":"own","id":1,"changes":[{"op":"put","table":"t","row":{"a":12345678901234568,"b":9007199254740992,"c":-1.5e-7}}],"first":true}]"#;
+        let sent: Vec<String> = out
+            .take()
+            .into_iter()
+            .filter_map(|instruction| match instruction {
+                Instruction::Send { data, .. } => Some(data),
+                _ => None,
+            })
+            .collect();
+        assert_eq!((sent, bytes), (vec![expected.to_owned()], Some(expected.len())));
     }
 }

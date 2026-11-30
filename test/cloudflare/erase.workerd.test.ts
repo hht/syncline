@@ -140,3 +140,16 @@ test('restoreSpace takes a positive finite time, or throws naming at without rea
     }
   });
 });
+
+test.for(['deleteAll', 'sync'])(
+  'when %s fails, eraseSpace rejects and the space restarts rather than serving from dropped tables',
+  async (call) => {
+    const { name } = await online(1);
+    await runInDurableObject(object(name), (_: TestSpace, state) => {
+      const real = state.storage[call as 'sync'].bind(state.storage);
+      Object.assign(state.storage, { [call]: async () => Promise.reject(new Error('Internal error')).finally(real) });
+    });
+    await expect(eraseSpace(env.SPACE, name)).rejects.toThrow('Space erase not confirmed: Internal error');
+    expect(await pull(name, null)).toHaveProperty('cookie');
+  },
+);

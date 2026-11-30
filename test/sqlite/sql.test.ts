@@ -2,7 +2,7 @@ import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
-import { among, tryIndex } from '../../src/sqlite/sql.ts';
+import { among, normalized, tryIndex } from '../../src/sqlite/sql.ts';
 import { valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled } from '../support/test-schema.ts';
@@ -114,5 +114,24 @@ test('among batches each row once, in order, each batch within valueChars charac
       }
     }),
     { examples, numRuns: 100 },
+  );
+});
+
+// A filter whose normalized text stays the same is not rescanned, so text SQLite reads differently must normalize differently.
+test('normalized reads comments and quoted identifiers as SQLite does: what a comment hides or ends changes the text, the comment itself does not', () => {
+  const same = (a: string, b: string) => expect(normalized(a)).toBe(normalized(b));
+  const differ = (a: string, b: string) => expect(normalized(a)).not.toBe(normalized(b));
+  differ("status = 'a' -- it's\nOR status = 'B'", "status = 'a' -- it's\nOR status = 'b'");
+  differ("status = 'a' /* it's */ OR status = 'B'", "status = 'a' /* it's */ OR status = 'b'");
+  differ("\"it's\" = 'A'", "\"it's\" = 'a'");
+  differ("status = 'a' -- note\nOR status = 'b'", "status = 'a' -- note OR status = 'b'");
+  same("status = 'a' -- note\nOR status = 'b'", "status = 'a' -- other\nOR status = 'b'");
+  same('status = 1 /* a */ OR id = 2', 'STATUS = 1 OR id = 2');
+  // The text of a filter without comments stays as stored before, so a deploy rescans nothing.
+  expect(normalized("  Status\n\t=  'Draft  It''s'  OR \"Id\" = 'X' ")).toBe("status = 'Draft  It''s' or \"id\" = 'X'");
+  fc.assert(
+    fc.property(fc.stringMatching(/^[ \n'"`[\]\-/*aB=]*$/), (text) => {
+      expect(normalized(normalized(text))).toBe(normalized(text));
+    }),
   );
 });

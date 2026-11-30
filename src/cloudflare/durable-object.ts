@@ -224,8 +224,13 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
    * @see https://developers.cloudflare.com/durable-objects/api/state/ for abort
    */
   async erase() {
-    await this.ctx.storage.deleteAll();
-    await this.ctx.storage.sync();
+    try {
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.sync();
+    } catch (error) {
+      // Tables may be gone, or go at the next flush, under a space still running on them: restart it either way.
+      this.ctx.abort(`Space erase not confirmed: ${error instanceof Error ? error.message : String(error)}`);
+    }
     try {
       // Staging the erased state restores to what is already there, unless a restore is staged: the platform refuses a second one.
       await this.ctx.storage.onNextSessionRestoreBookmark(await this.ctx.storage.getCurrentBookmark());

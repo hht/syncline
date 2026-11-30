@@ -58,8 +58,8 @@ async function crossOrigin(request: Request, handle: () => Promise<Response>) {
 
 /**
  * Shared admission pipeline for sync entry points, open to pages on any origin ({@link crossOrigin}):
- * validates protocol version (rejecting mismatches), authenticates tokens via verify (returning 401 on failure; throwing if
- * `expiresAt` is not a positive finite number, an integrator error), and parses pull URL query parameters (returning 400 on malformed
+ * validates protocol version (rejecting mismatches), authenticates tokens via verify (returning 401 on failure or when `expiresAt` has
+ * passed; throwing if `expiresAt` is not a positive finite number, an integrator error), and parses pull URL query parameters (returning 400 on malformed
  * queries without waking the Durable Object), then hands the request's identity to `admitted`.
  */
 export function admit<T extends { expiresAt: number }>(
@@ -87,6 +87,8 @@ async function identify<T extends { expiresAt: number }>(
   // Cloudflare refuses an alarm at 0 or before, which a shared space sets to close the connection when it expires.
   if (!(Number.isFinite(identity.expiresAt) && identity.expiresAt > 0))
     throw new Error(`verify returned expiresAt ${String(identity.expiresAt)}: expiresAt must be a positive finite number`);
+  // A connection would close as expired at once: an HTTP pull must not serve what the connection refuses.
+  if (Date.now() >= identity.expiresAt) return new Response(null, { status: 401 });
   try {
     parsePullRequest(url);
   } catch {

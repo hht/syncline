@@ -133,7 +133,7 @@ const stated = [
   `at most ${count(bucketBytes)} bytes per bucket`,
   `That is about ${Math.round(subscriptionBytes / bucketEntry / 10) * 10} buckets when rules have one UUID parameter.`,
   `(\`#${defaultShards - 1}\` with the default ${count(defaultShards)} shards), fits in ${count(nameBytes)} bytes (UTF-8)`,
-  `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`), and at most ${count(maxShards)}.`,
+  `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`), and at most ${count(maxShards)} shards.`,
   // Cloudflare allows 10,000 subrequests per invocation by default, and a publish calls every shard.
   // @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
   `One request can await about ${count(Math.floor(10_000 / defaultShards))} publishes`,
@@ -171,9 +171,10 @@ const stated = [
   `only when the token had more than ${minutes(renewBefore + renewSpread)} left`,
   `closes the connection with code ${expired}, which shows in \`downloadError\``,
   `return tokens with more than ${minutes(renewBefore + renewSpread)} left`,
-  // The schedule's reset limit and a shared space's hourly wake and retry delay sit in modules typed for the Workers runtime, out of
-  // this test's reach: the tests of those modules hold the three numbers.
+  // The schedule's reset limit, a shared space's hourly wake and retry delay, and how long its later download pieces stay cached sit in
+  // modules typed for the Workers runtime, out of this test's reach: the tests of those modules hold the four numbers.
   'pauses for a day after 3 tries in a row',
+  'For up to 1 day, its remaining pieces can come from cache',
   'online devices hear about it within 1 hour',
   'at its hourly wake-up, up to 1 hour later',
   'get the change about 1 second later',
@@ -190,6 +191,11 @@ const outside = [
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',
   'any point in the last 30 days',
+  'is refused with 401 at its next piece',
+  // A measurement on Cloudflare, and Cloudflare's CPU limit.
+  "a bucket rule's index on 800,000 short rows took about 0.7 seconds of CPU, growing slightly faster than the rows: the default 30 seconds runs out before 30,000,000 such rows",
+  'raise `limits.cpu_ms` in wrangler, up to 5 minutes.',
+  'tried 3 times, then once a day',
   'a compatibility date of 2026-04-07 or later',
   'object storage such as R2',
   'such as `text({ length: 40 })`',

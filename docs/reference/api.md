@@ -53,7 +53,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 | Option | Type | Description |
 |---|---|---|
 | `localOnly` | `{ tableName: drizzleTable }` | Tables kept on this device and never synced. Moving a table into or out of this list can wipe its rows: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). |
-| `validation` | `Map<drizzleTable, StandardSchema>` | A schema per table, checked on every write. It must answer synchronously: a schema that returns a Promise fails the write, as does an issue whose `message` is not text or whose `path` is not an array of text, finite numbers, symbols, or `{ key }` holding one of them. |
+| `validation` | `Map<drizzleTable, StandardSchema>` | A schema per table, checked on every write. A key that is not a table, or another table object than the one `schema` or `localOnly` declares under its name, throws; tables of other names are ignored. It must answer synchronously: a schema that returns a Promise fails the write, as do `issues` that are set but not an array and an issue whose `message` is not text or whose `path` is not an array of text, finite numbers, symbols, or `{ key }` holding one of them. |
 | `readOnly` | `drizzleTable[]` | Synced tables only the cloud writes. A local write to one throws and rolls back. Each must be in `schema` and can reference only read-only tables, or `openSyncline` throws. Pass the same list in the cloud. |
 | `retired` | `string[]` | Tables and columns (`'table.column'`) removed from sync for good. Opening drops the retired columns, and the retired tables a space declared when it last opened: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). Pass the same list in the cloud. A retired name can never be declared again, in any list or for a table of your own: use a new name. See [How do I change my schema?](faq.md#how-do-i-change-my-schema) |
 | `discardPending` | `boolean` | Drops the previous user's pending writes when `userID` changes. See [Switching users](#switching-users). |
@@ -419,7 +419,7 @@ Answers sync requests for private spaces in your Worker's `fetch`. It takes the 
 ```
 
 - **`namespace`** is the Durable Object namespace of your `SynclineSpace` class.
-- **`verify(token)`** returns `{ space, expiresAt }` for a token you accept, with `expiresAt` in epoch milliseconds, or `undefined` to refuse it. A refused token is answered with 401. For JWTs, build it with [`jwtVerifier`](#jwtverifieroptions).
+- **`verify(token)`** returns `{ space, expiresAt }` for a token you accept, with `expiresAt` in epoch milliseconds, or `undefined` to refuse it. A refused token, or one whose `expiresAt` has passed, is answered with 401. For JWTs, build it with [`jwtVerifier`](#jwtverifieroptions).
 - **Refuse a token by returning `undefined`, not by throwing.** Catch what your token library throws for an expired or invalid token. Unless your `fetch` catches it, an error thrown from `verify` is answered with 500 instead of 401: the device's `downloadError` shows a 500, or on the web only a network error, and your Worker logs an uncaught error on every attempt.
 - **It throws when `verify` returns a `space` or `expiresAt` it cannot carry**: a mistake in `verify`. `space` must be non-empty text without NUL, line breaks, a lone surrogate, or leading or trailing spaces and tabs, which the request header carrying it to the object cannot hold. `expiresAt` must be a positive finite number.
 - **Web apps on any origin can sync through it.** It answers the browser's CORS preflight and lets any origin read its responses.
@@ -544,9 +544,9 @@ Answers sync requests for a shared space in your Worker's `fetch`.
 ```
 
 - **`route`** is `{ entry, broadcast, space, definition }`: your entrypoint, the broadcast namespace, the name of the shared space, and its `SharedDefinition`.
-- **`verify(token)`** returns `{ buckets, expiresAt }` for a token you accept, or `undefined` to refuse it. A refused token is answered with 401. As with `forward`, refuse by returning `undefined`, not by throwing.
+- **`verify(token)`** returns `{ buckets, expiresAt }` for a token you accept, or `undefined` to refuse it. A refused token, or one whose `expiresAt` has passed, is answered with 401. As with `forward`, refuse by returning `undefined`, not by throwing.
 - **`entry` is `ctx.exports.<YourEntry>` itself.** Syncline calls it with the subscription as props, and an entry reached without props throws.
-- **`buckets`** are the buckets the user reads: `[ruleName, ...params]`, with a string for a text column and a number for an integer column.
+- **`buckets`** are the buckets the user reads: `[ruleName, ...params]`, with a string for a text column and a number for an integer column. Return the same buckets for every token of a user whose access has not changed: a device whose buckets lose one [downloads everything again](edge-cases.md#removing-buckets-downloads-everything-again).
 - **It throws for a mistake in `verify`**: a bucket that breaks the rules, a bucket over 256 bytes, a subscription over 8,192 bytes encoded as JSON, or an `expiresAt` that is not a positive finite number.
 - **Web apps on any origin can sync through it**, as with `forward`.
 
