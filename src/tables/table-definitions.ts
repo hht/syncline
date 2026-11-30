@@ -1,10 +1,10 @@
-import { getColumns, is, SQL } from 'drizzle-orm';
+import { is, SQL } from 'drizzle-orm';
 import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
 import { checkDeclared, checkPrimaryKey } from './declared.ts';
 import { keyColumns } from './keys.ts';
-import { affinityOf, dateRangeOf, lengthOf, storageTypeOf } from './validation.ts';
+import { affinityOf, storageTypeOf } from './validation.ts';
 
 /**
  * SQLite table and index creation matching Drizzle schema definitions.
@@ -73,7 +73,7 @@ function createTable(table: SQLiteTable, synced: Synced) {
 }
 
 // Index configuration with optional WHERE filter clause.
-type Index = { name: string; columns: string[]; where?: string };
+export type Index = { name: string; columns: string[]; where?: string };
 
 /** Prefix for bucket rule indexes created on the cloud. */
 export const bucketIndexPrefix = (table: string) => `_syncline_bucket.${table}.`;
@@ -84,22 +84,6 @@ const createIndexes = (table: string, indexes: Index[]) =>
     (index) =>
       `CREATE INDEX IF NOT EXISTS ${quote(index.name)} ON ${quote(table)} (${index.columns.map(quote).join(', ')})${index.where === undefined ? '' : ` WHERE ${index.where}`}`,
   );
-
-// Resolves declared table indexes, requiring simple non-unique column indexes.
-function declaredIndexes(table: SQLiteTable): Index[] {
-  const { name, indexes } = getTableConfig(table);
-  return indexes.map(({ config }) => {
-    const columns = config.columns.map((column) => {
-      if (is(column, SQL))
-        throw new Error(`Table ${name} index ${config.name} uses an expression, which is not supported; index column names directly`);
-      return column.name;
-    });
-    // Unique constraints on synced tables are enforced exclusively via primary keys.
-    if (config.unique) throw new Error(`Table ${name} index ${config.name} is UNIQUE: synced tables only allow primary key uniqueness`);
-    if (config.where) throw new Error(`Table ${name} index ${config.name} has a WHERE clause, which is not supported`);
-    return { name: config.name, columns };
-  });
-}
 
 // Resolves required foreign key indexes and bucket rule indexes for a cloud table, returning creations and deletions. Foreign keys are
 // those of the table and of `declared`, the synced table it replaces: cascades follow the schema, whether or not the cloud table declares
@@ -226,58 +210,11 @@ export const foreignKeysOf = (table: SQLiteTable) =>
     };
   });
 
-/** Schema metadata passed to Rust for device database initialization. */
-export type TableDefinition = {
-  name: string;
-  columns: {
-    name: string;
-    field: string;
-    storage: 'integer' | 'real' | 'text';
-    notNull: boolean;
-    default: string | undefined;
-    boolean: boolean;
-    dateRange: number | undefined;
-    values: string[] | undefined;
-    length: number | undefined;
-    json: boolean;
-  }[];
-  key: string[];
-  indexes: Index[];
-  foreignKeys: ReturnType<typeof foreignKeysOf>;
-};
-
 /** Throws if a table name starts with the prefix of internal tables, in any case, as SQLite matches table names ignoring it. */
-function checkReserved(tables: SQLiteTable[]) {
+export function checkReserved(tables: SQLiteTable[]) {
   for (const { name } of tables.map(getTableConfig))
     if (/^_syncline_/i.test(name))
       throw new Error(`Table name ${name}: names starting with _syncline_, in any case, are reserved for internal tables`);
-}
-
-/** Builds table definitions passed to the Rust device core for local SQLite initialization, checked as {@link checkDeclared} checks them. */
-export function deviceDefinitions(tables: SQLiteTable[], kind: { localOnly?: boolean } = {}): TableDefinition[] {
-  checkReserved(tables);
-  checkDeclared(tables, kind);
-  return tables.map((table) => {
-    const { name } = getTableConfig(table);
-    return {
-      name,
-      columns: Object.entries(getColumns(table)).map(([field, column]) => ({
-        name: column.name,
-        field,
-        storage: storageTypeOf(name, column),
-        notNull: column.notNull,
-        default: defaultOf(column),
-        boolean: column.columnType === 'SQLiteBoolean',
-        dateRange: dateRangeOf(column),
-        values: column.enumValues,
-        length: lengthOf(name, column),
-        json: column.columnType === 'SQLiteTextJson',
-      })),
-      key: keyColumns(table),
-      indexes: declaredIndexes(table),
-      foreignKeys: foreignKeysOf(table),
-    };
-  });
 }
 
 /**

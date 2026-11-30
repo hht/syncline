@@ -13,7 +13,8 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defineTables, deviceDefinitions } from '../../src/tables/table-definitions.ts';
+import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
+import { defineTables } from '../../src/tables/table-definitions.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 
 // Table creation matching Drizzle schemas: STRICT on device with indexes on declared fields and first foreign key column; WITHOUT ROWID on cloud with foreign key composite indexes; additive column migrations.

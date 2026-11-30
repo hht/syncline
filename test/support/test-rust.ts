@@ -4,7 +4,7 @@ import { coverageOutput, wasmOutput } from '../../rust/wasm/build.mjs';
 import { decodeRows, encode } from '../../src/expo/client.ts';
 import { deserializeError } from '../../src/expo/errors.ts';
 import type { Delivered, Input, Shell } from '../../src/expo/shell.ts';
-import type { TableDefinition } from '../../src/tables/table-definitions.ts';
+import type { TableDefinition } from '../../src/tables/device-definitions.ts';
 import { cursor, savepoint } from './test-driver.ts';
 
 // Rust device engine compiled to WASM: loading, device database, and invoking entrypoints via Shell.
