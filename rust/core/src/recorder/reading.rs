@@ -15,15 +15,19 @@ use rusqlite::types::Value;
 use std::collections::HashMap;
 
 impl Recorder {
-    /// Touched tables can only be synced tables and local-only tables; touched rows from local-only tables are validated against declarations. Returns touched local-only tables, which callers collect into a set.
+    /// Touched tables can only be synced tables, local-only tables, and the shadow tables a virtual table such as an FTS5 index writes
+    /// as an app trigger or statement writes it (defensive mode refuses writing them directly); touched rows from local-only tables are
+    /// validated against declarations. Returns touched local-only tables, which callers collect into a set.
+    /// @see <https://sqlite.org/vtab.html#xshadowname>
     pub(super) fn check_local(&self, db: &Connection, all: &[u8], rows: &mut Vec<Stored>) -> Result<Vec<String>, Error> {
         let mut changed: Vec<String> = Vec::new();
         let mut columns: HashMap<String, Vec<String>> = HashMap::new();
+        let mut shadows: Option<Vec<String>> = None;
         for change in changeset::parse(all)? {
             let table = change.table().to_owned();
             let table = table.as_str();
             let Some(declared) = self.local_only.iter().find(|declared| declared.name == table) else {
-                if !self.synced.iter().any(|declared| declared.name == table) {
+                if !self.synced.iter().any(|declared| declared.name == table) && !shadow(db, &mut shadows, table)? {
                     return Err(Error::Failed(format!(
                         "local write can only modify synced or local-only tables: {table}"
                     )));
@@ -128,6 +132,16 @@ impl Recorder {
         )?;
         Ok(usize::try_from(bytes).unwrap_or(0))
     }
+}
+
+/// Whether `table` is a shadow table, loading their names once per write.
+/// @see <https://sqlite.org/pragma.html#pragma_table_list>
+fn shadow(db: &Connection, shadows: &mut Option<Vec<String>>, table: &str) -> rusqlite::Result<bool> {
+    if shadows.is_none() {
+        let mut statement = db.prepare_cached("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow'")?;
+        *shadows = Some(statement.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?);
+    }
+    Ok(shadows.as_ref().is_some_and(|names| names.iter().any(|name| name == table)))
 }
 
 /// Uploaded values must be transferable to JS (values a write does not upload, such as the rest of a deleted row, need not be): integers within safe JS integer range, finite reals, not BLOB (rows are uploaded via JSON,
