@@ -1,6 +1,7 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect } from 'vitest';
-import { type Bucket, type BucketRules, bucketId } from '../../src/cloud/buckets.ts';
+import { type Bucket, bucketId } from '../../src/cloud/buckets.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk, Op, Poke, Reset } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';

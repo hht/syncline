@@ -6,11 +6,12 @@ import type { Query } from '../sqlite/storage.ts';
 import { rowId } from '../tables/keys.ts';
 import type { TableReads } from './batches.ts';
 import type { BucketRows, Tally } from './bucket-rows.ts';
-import { type BucketRules, type Buckets, boundBuckets, bucketsAs, type Subscription } from './buckets.ts';
+import { type Buckets, boundBuckets, bucketsAs, type Subscription } from './buckets.ts';
 import { type Commits, changedRows, type Keys } from './commits.ts';
 import { readRows } from './limits.ts';
 import { landedAt, type Position } from './position.ts';
 import type { Begun, Reader } from './reader.ts';
+import type { BucketRules } from './rules.ts';
 
 /**
  * Emits chunks and shard broadcast rounds for shared spaces according to subscriptions:

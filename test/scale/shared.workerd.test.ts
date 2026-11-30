@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { type BucketRules, Buckets } from '../../src/cloud/buckets.ts';
+import { Buckets } from '../../src/cloud/buckets.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { CloudStorage, Cursor } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { type AnySQLiteColumn, integer, primaryKey, real, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { type AnySQLiteColumn, integer, primaryKey, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { type BucketRules, Buckets, boundBuckets, subscriptionHash } from '../../src/cloud/buckets.ts';
+import { Buckets, boundBuckets, subscriptionHash } from '../../src/cloud/buckets.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Poke } from '../../src/protocol/messages.ts';
 import { queryOf } from '../../src/sqlite/storage.ts';
@@ -16,27 +17,6 @@ const schema = [
   'CREATE TABLE project (id TEXT PRIMARY KEY, status TEXT NOT NULL)',
   'CREATE TABLE doc (id TEXT PRIMARY KEY, project_id TEXT)',
 ];
-
-test('rejects real/float bucket columns when constructing rules (real string representations vary across SQLite versions and mismatch subscription formats)', () => {
-  const scored = sqliteTable('scored', { id: text().primaryKey(), score: real() });
-  expect(() => new Buckets([scored], { r: { scored: { by: ['score'] } } })).toThrow('bucket columns must be integer or text');
-});
-
-test('rejects rules without a name or tables, with bucket columns differing across tables, or naming a bucket column twice', () => {
-  expect(() => new Buckets([project], { '': { project: {} } })).toThrow('Bucket rule name must not be empty');
-  for (const name of ['a\u0000b', 'a\uD800b'])
-    expect(() => new Buckets([project], { [name]: { project: {} } })).toThrow('without a NUL or a lone surrogate');
-  expect(() => new Buckets([project], { empty: {} })).toThrow('Bucket rule "empty" contains no tables');
-  expect(() => new Buckets([project, doc], { org: { project: {}, doc: { by: ['project_id'] } } })).toThrow(
-    'table "doc" has (text) while other tables have (none)',
-  );
-  expect(() => new Buckets([project, doc], { org: { doc: { by: ['project_id'] }, project: {} } })).toThrow(
-    'table "project" has (none) while other tables have (text)',
-  );
-  // A bucket of such a rule would need its parameters to agree
-  const twice = { org: { doc: { by: ['project_id', 'project_id'] } } };
-  expect(() => new Buckets([project, doc], twice)).toThrow('Bucket rule "org" names a bucket column of "doc" twice');
-});
 
 // Cloudflare runs at most 100 KB of SQL in a statement, so every statement reading a row's buckets must fit with the most rules accepted.
 test('the most rules a table takes read, write, count, and pull its rows on Cloudflare limits, and one more is refused', () => {
@@ -158,21 +138,6 @@ test('rejects subscriptions violating rules (a bucket that is not [rule, ...para
   ).toEqual(['["org","a"]', '["org","b"]']);
 });
 
-test('rejects rules that are not a record of rules, a rule that is not a record of tables, and a table that is not a record of where and by', () => {
-  for (const rules of [null, 'org', 7])
-    expect(() => new Buckets([project], rules as never)).toThrow('rules must be a record of bucket rules');
-  expect(() => new Buckets([project], { org: null as never })).toThrow('Bucket rule "org" must be a record of tables');
-  const member = (value: unknown) => () => new Buckets([project], { org: { project: value as never } });
-  expect(member(null)).toThrow('Bucket rule "org" table "project" must be a record holding where and by');
-  expect(member({ where: "status = 'a'", filter: 'x', wher: 'y' })).toThrow(
-    'Bucket rule "org" table "project" holds filter, wher: only where and by are allowed',
-  );
-  for (const where of ['', ' \n', 'status = 1\u0000', 'a\uD800b', 7, null])
-    expect(member({ where })).toThrow('Bucket rule "org" table "project" where must be SQL text without a NUL or a lone surrogate');
-  for (const by of ['status', [7], ['status', 7], null])
-    expect(member({ by })).toThrow('Bucket rule "org" table "project" by must be an array of column names');
-});
-
 // Messages list every bucket column type, so an integrator can see which column differs.
 test('a rule or subscription bucket with several bucket columns names their types in order', () => {
   const task = sqliteTable('task', { id: text().primaryKey(), team: text(), rank: integer() });
@@ -196,30 +161,6 @@ test('a write leaving a row in an oversized bucket is refused, showing at most 1
   expect(() => boundBuckets('doc', ['["org","a"]', `["org","${'x'.repeat(300)}"]`])).toThrow(
     new Error(`Bucket for a row in doc exceeds 256 bytes: ["org","${'x'.repeat(92)}.`),
   );
-});
-
-// Quoted text cannot reference another table; a subquery written without spaces still does, a quoted name or literal touching its select.
-test('a filter may hold the word select inside literals and quoted names, and is refused with a subquery, also one whose select touches quoted text', () => {
-  for (const where of [
-    "status = 'select'",
-    "status = 'it''s select'",
-    '"select" = 1',
-    '"a""select" = 1',
-    '`select` = 1',
-    '[select] = 1',
-    'a$select = 1',
-    'äin = 1',
-  ])
-    expect(() => new Buckets([project], { org: { project: { where } } })).not.toThrow();
-  for (const where of [
-    'status IN (select status FROM doc)',
-    "status = (SELECT'published')",
-    'status = (select"status"FROM doc)',
-    "status = (select'a'from doc)",
-    'status IN (select[status]from doc)',
-    'status IN (select`status`from doc)',
-  ])
-    expect(() => new Buckets([project], { org: { project: { where } } })).toThrow('contains a subquery');
 });
 
 // A changed definition rescans the table for every device, so text that means the same must give the same definition.

@@ -1,7 +1,8 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { Broadcast } from '../../src/cloud/broadcast.ts';
-import { type Bucket, type BucketRules, bucketId } from '../../src/cloud/buckets.ts';
+import { type Bucket, bucketId } from '../../src/cloud/buckets.ts';
 import { type Confirmed, Fanout } from '../../src/cloud/fanout.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import type { Round } from '../../src/cloud/shared.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { socketLimit } from '../../src/protocol/messages.ts';

@@ -1,8 +1,8 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import type { BucketRules } from '../../src/cloud/buckets.ts';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
 import { readRows } from '../../src/cloud/limits.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { type Cookie, chunkLimit, socketLimit } from '../../src/protocol/messages.ts';
 import { valueBytes, valueChars } from '../../src/sqlite/storage.ts';
