@@ -434,7 +434,7 @@ Restores the private space `name` to the time `at`, in epoch milliseconds, withi
 
 ### `eraseSpace(namespace, name)`
 
-Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account. An empty `name` throws.
+Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account. An empty `name` throws. Don't delete the object's storage yourself with `ctx.storage.deleteAll()`: the running space goes on reading tables that are gone, failing every sync request until it restarts.
 
 - **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows. A JWT stays valid until it expires, so have `verify` refuse the user from a list of erased users, such as a D1 table, for as long as their tokens last.
 - **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
