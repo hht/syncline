@@ -1,6 +1,7 @@
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
+import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device } from '../support/test-device.ts';
 import { createWorkbook, pulled, tables, workbook, write } from '../support/test-schema.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
@@ -99,6 +100,15 @@ test('a shared space switching owner and declaring under another case a table an
   await again.opened();
   expect(again.staging()).toBe(false);
   expect(again.cookie()).toBe(null);
+});
+
+test('a declaration must use the case its columns are stored under, on the device and in the cloud', () => {
+  const stored = 'CREATE TABLE workbook (id TEXT PRIMARY KEY, Note TEXT)';
+  const refused = 'workbook.note is stored as Note: column names ignore case, so declare the stored name or choose another';
+  expect(() => new Device(deviceStorage(stored), tables, { owner: 'alice' })).toThrow(refused);
+  expect(() => defineTables(cloudStorage(stored), tables)).toThrow(refused);
+  const Id = sqliteTable('workbook', { Id: text().primaryKey(), Note: text() });
+  expect(() => defineTables(cloudStorage(stored), [Id])).toThrow('workbook.Id is stored as id');
 });
 
 test('a shared space cannot be opened under an empty name', () => {

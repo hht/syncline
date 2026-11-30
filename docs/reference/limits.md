@@ -21,11 +21,11 @@ An unsupported type throws when the app opens the database. A changed storage ty
 - Use only ASCII letters, digits, and underscores.
 - Don't start a name with a digit.
 - Table names hold at most 64 characters.
-- Table names ignore case: `Note` and `note` are the same table. Keep the spelling a table was first created with.
+- Table and column names ignore case: `Note` and `note` are the same table, or the same column. Keep the spelling a table or column was first created with.
 - Don't start a table name with `_syncline_` or name a column `_extra`, in any case. Syncline reserves both.
 - A few more names are refused: see [Names every JavaScript object has](edge-cases.md#names-every-javascript-object-has-cannot-be-used).
 
-Breaking a rule throws when the app opens the database, except a table name spelled differently from the stored table, which fails opening the same way as a changed storage type. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+Breaking a rule throws when the app opens the database, except a table or column name spelled differently from the stored one, which fails opening the same way as a changed storage type. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 ### Keys
 

@@ -1,6 +1,6 @@
 import { is, SQL } from 'drizzle-orm';
 import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
+import { foldCase, literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
 import { checkDeclared, checkParents, checkPrimaryKey } from './declared.ts';
 import { keyColumns } from './keys.ts';
@@ -114,12 +114,18 @@ function cloudIndexesOf(
   ];
 }
 
-// Throws if table `name` is stored under another case: table names are case-insensitive, while Syncline records and compares them as
-// given, so a name differing only by case would fail to match its own table.
-function checkCase(query: (sql: string) => Record<string, unknown>[], name: string) {
+// Throws if a table or one of its `info` columns is stored under another case: names are case-insensitive, while Syncline records and
+// compares them as given, so a table name differing only by case would fail to match its own table, and a column would be added again.
+function checkCase(query: (sql: string) => Record<string, unknown>[], table: SQLiteTable, info: Record<string, unknown>[]) {
+  const { name, columns } = getTableConfig(table);
   const [stored] = query(`SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ${literal(name)} COLLATE NOCASE`);
   if (stored && stored.name !== name)
     throw new Error(`${name} is stored as ${String(stored.name)}: table names ignore case, so declare the stored name or choose another`);
+  for (const column of columns.map(({ name }) => name)) {
+    const other = info.map(({ name }) => String(name)).find((name) => name !== column && foldCase(name) === foldCase(column));
+    if (other)
+      throw new Error(`${name}.${column} is stored as ${other}: column names ignore case, so declare the stored name or choose another`);
+  }
 }
 
 // Verifies that existing database primary keys match the declared primary keys.
@@ -192,7 +198,7 @@ function defineTable(
     query(createTable(table, synced));
     return true;
   }
-  checkCase(query, getTableConfig(table).name);
+  checkCase(query, table, info);
   checkKey(table, info);
   checkTypes(table, info, synced);
   addColumns(query, table, declared, existing, synced);
