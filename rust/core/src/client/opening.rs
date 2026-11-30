@@ -7,6 +7,7 @@ use crate::device::Options;
 use crate::error::Error;
 use crate::evolution::refuse_names;
 use crate::recorder::Config;
+use crate::rows::refuse_parents;
 use crate::tables;
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -49,8 +50,9 @@ impl Opening {
             checksum,
         } = self;
         db.execute_batch("PRAGMA synchronous = FULL")?;
-        // Before creating tables, so a refused declaration leaves none behind
+        // Before creating tables, so a refused declaration leaves none behind, nor a column a corrected one would refuse
         refuse_names(&config.synced, &config.local_only, &config.retired.iter().cloned().collect())?;
+        refuse_parents(&config.synced)?;
         tables::define(db, &config.synced, &config.local_only)?;
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 1048576")?;
         Ok(Options {

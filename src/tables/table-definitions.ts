@@ -2,7 +2,7 @@ import { is, SQL } from 'drizzle-orm';
 import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
-import { checkDeclared, checkPrimaryKey } from './declared.ts';
+import { checkDeclared, checkParents, checkPrimaryKey } from './declared.ts';
 import { keyColumns } from './keys.ts';
 import { affinityOf, storageTypeOf } from './validation.ts';
 
@@ -230,6 +230,7 @@ export function defineTables(
 ) {
   checkReserved(tables);
   checkDeclared(syncedTables);
+  checkParents(syncedTables);
   for (const table of tables) checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
   const synced: Synced = new Map(
     syncedTables.map((table) => [getTableConfig(table).name, new Set(getTableConfig(table).columns.map(({ name }) => name))]),

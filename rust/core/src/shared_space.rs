@@ -30,6 +30,7 @@ use crate::error::Error;
 use crate::evolution::{declared, ordinary, redeclare, returning, wipe};
 use crate::owner;
 use crate::protocol::{Cookie, Point};
+use crate::rows::refuse_parents;
 use crate::savepoint;
 use crate::shadow_tables::drop_shadow;
 use crate::sql::quote;
@@ -116,6 +117,8 @@ impl SharedSpace {
                 owner::record(db, &self.name, &owner)?;
             }
         }
+        // Before creating tables, as the private space does: a column added for a refused reference would refuse the corrected one
+        refuse_parents(&self.tables)?;
         tables::define(db, &self.tables, &[])?;
         let synced = SyncedTables::new(db, &self.tables, &self.name, retired)?;
         let names: Vec<String> = synced.declaration().keys().cloned().collect();

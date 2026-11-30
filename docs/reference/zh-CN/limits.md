@@ -40,7 +40,7 @@
 
 向同步表插入时漏掉某个主键列，插入会失败，除非该列有默认值。同步表使用 `autoIncrement` 时，应用打开数据库时会抛错。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 
-外键指向其他列时，打开私有空间会失败：`waitForReady()` 和 `sync()` 被拒绝，`downloadError` 被设置。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
+外键指向其他列时，打开该空间会失败：`downloadError` 被设置；私有空间的 `waitForReady()` 和 `sync()` 也会被拒绝。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 
 外键列的存储类型不同时，应用打开数据库时会抛错。云端的 `SynclineSpace` 和 `SynclineSharedSpace` 会抛错。
 

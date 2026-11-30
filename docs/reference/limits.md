@@ -38,7 +38,7 @@ Breaking a rule throws when the app opens the database, except a table name spel
 
 An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
-A foreign key to another column fails opening the private space: `waitForReady()` and `sync()` reject, and `downloadError` is set. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+A foreign key to another column fails opening the space: `downloadError` is set, and for the private space `waitForReady()` and `sync()` reject too. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A foreign key column of another storage type throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
