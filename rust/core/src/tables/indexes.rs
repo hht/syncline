@@ -59,16 +59,31 @@ pub(super) fn missing_indexes(db: &Connection, table: &Table) -> rusqlite::Resul
     Ok(wanted.into_iter().filter(|index| !existing.contains(&index.columns)).collect())
 }
 
-/// Indexes on a table stored under the name of a declared index, ignoring ASCII case as SQLite does, over other columns: the declaration
-/// changed their columns, and creating the declared index under its name requires dropping them first.
+/// Strips the `#generation` suffix a full download gives the indexes it copies to a shadow table (`crate::shadow_tables`) from an index name
+pub(crate) fn generation_base(name: &str) -> &str {
+    match name.rfind('#') {
+        Some(at) if at + 1 < name.len() && name[at + 1..].bytes().all(|byte| byte.is_ascii_digit()) => &name[..at],
+        _ => name,
+    }
+}
+
+/// Indexes on a table stored under the name of a declared index, ignoring ASCII case as SQLite does and any generation suffix on a name the
+/// table does not declare, over other columns: the declaration changed their columns, and creating the declared index under its name requires dropping them first.
 pub(super) fn replaced_indexes(db: &Connection, table: &Table) -> rusqlite::Result<Vec<String>> {
     Ok(indexes_on(db, &table.name)?
         .into_iter()
         .filter(|stored| {
+            let declares = |name: &str| table.indexes.iter().any(|index| index.name.eq_ignore_ascii_case(name));
+            // A stored name the table declares is the app's own, even if it ends like a generation suffix
+            let base = if declares(&stored.name) {
+                stored.name.as_str()
+            } else {
+                generation_base(&stored.name)
+            };
             table
                 .indexes
                 .iter()
-                .any(|index| index.name.eq_ignore_ascii_case(&stored.name) && index.columns != stored.columns)
+                .any(|index| index.name.eq_ignore_ascii_case(base) && index.columns != stored.columns)
         })
         .map(|stored| stored.name)
         .collect())

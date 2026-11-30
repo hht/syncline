@@ -9,6 +9,10 @@ import { deviceStorage } from '../support/test-storage.ts';
 const byDay = sqliteTable('workbook', { id: text().primaryKey(), note: text(), day: integer() }, (table) => [
   index('workbook_day').on(table.day),
 ]);
+/** byDay with workbook_day declared again over another column too. */
+const widened = sqliteTable('workbook', { id: text().primaryKey(), note: text(), day: integer() }, (table) => [
+  index('workbook_day').on(table.day, table.note),
+]);
 const sheet = sqliteTable('sheet', { id: text().primaryKey(), day: integer() }, (table) => [index('WORKBOOK_DAY').on(table.day)]);
 const put = (table: string, id: string): Op => ({ op: 'put', table, key: { id }, row: { id, day: 1 } });
 /** A full download in two chunks: the first goes to shadow tables, the second swaps them in. */
@@ -27,12 +31,33 @@ const named = (storage: ReturnType<typeof deviceStorage>) =>
 test('an index declared again under its name over other columns replaces the index stored under that name', () => {
   const storage = deviceStorage();
   new Device(storage, [byDay]).close();
-  const widened = sqliteTable('workbook', { id: text().primaryKey(), note: text(), day: integer() }, (table) => [
-    index('workbook_day').on(table.day, table.note),
-  ]);
   new Device(storage, [widened]).close();
   const [stored] = storage.sql.exec("SELECT sql FROM sqlite_schema WHERE name = 'workbook_day'").toArray();
   expect(stored?.sql).toBe('CREATE INDEX "workbook_day" ON "workbook" ("day", "note")');
+});
+
+test('an index declared again over other columns replaces the index a full download renamed with a generation suffix', async () => {
+  const storage = deviceStorage();
+  const device = new Device(storage, [byDay]);
+  for (const message of download([put('workbook', 'w1')])) await device.private.receive(message);
+  device.close();
+  new Device(storage, [widened]).close();
+  expect(
+    storage.sql.exec("SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'workbook' AND sql IS NOT NULL").toArray(),
+  ).toEqual([{ sql: 'CREATE INDEX "workbook_day" ON "workbook" ("day", "note")' }]);
+});
+
+test('an index declared under a name ending in a number after # stays as stored across opens', () => {
+  const storage = deviceStorage();
+  const numbered = sqliteTable('workbook', { id: text().primaryKey(), note: text(), day: integer() }, (table) => [
+    index('workbook_day').on(table.day),
+    index('workbook_day#1').on(table.note),
+  ]);
+  new Device(storage, [numbered]).close();
+  const version = () => storage.sql.exec('PRAGMA schema_version').toArray();
+  const before = version();
+  new Device(storage, [numbered]).close();
+  expect(version()).toEqual(before);
 });
 
 test('two declared indexes named alike ignoring case fail opening', () => {

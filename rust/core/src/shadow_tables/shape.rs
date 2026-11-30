@@ -5,7 +5,7 @@
 
 use super::{shadow_of, shadowed};
 use crate::sql::{quote, quote_all};
-use crate::tables::indexes::indexes_on;
+use crate::tables::indexes::{generation_base, indexes_on};
 use rusqlite::Connection;
 use std::collections::{BTreeSet, HashSet};
 
@@ -120,12 +120,4 @@ fn copy_indexes(db: &Connection, table: &str, shadow: &str) -> rusqlite::Result<
         names.insert(index.to_ascii_lowercase());
     }
     Ok(())
-}
-
-/// Strips trailing "#generation" suffix from index name
-fn generation_base(name: &str) -> &str {
-    match name.rfind('#') {
-        Some(at) if at + 1 < name.len() && name[at + 1..].bytes().all(|byte| byte.is_ascii_digit()) => &name[..at],
-        _ => name,
-    }
 }
