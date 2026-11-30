@@ -95,7 +95,7 @@ class Simulation {
       open.filter((name) => !synced.includes(name)),
       0.4,
     );
-    // Retired names resolve to the stored table whatever their case
+    // Retired names match the stored table whatever their case
     const spelled = retired.map((name) => (this.#random() < 0.5 ? name : upper(name)));
     const into = this.#random() < 0.2 ? this.#pick([synced, localOnly]) : undefined;
     const [misused, refusal] = (into && this.#misused(retired, [...synced, ...localOnly])) ?? [];

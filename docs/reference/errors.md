@@ -132,7 +132,7 @@ In a method of your `SynclineSpace`:
 
 ### Errors in your cloud code
 
-- `SynclineSpace` and `SynclineSharedSpace` throw when the schema breaks a rule that [Schema](limits.md#schema) says the cloud checks. They check when a space starts, not when you deploy, so every request to it fails until you deploy a fix. Run your [tests](../guides/testing.md) before deploying. A check against tables a space already stores, such as a changed storage type, fails only in spaces that store them.
+- `SynclineSpace` and `SynclineSharedSpace` throw when the schema breaks a rule that [Schema](limits.md#schema) says the cloud checks. They check when a space starts, not when you deploy, so every request to it fails until you deploy a fix. Run your [tests](../guides/testing.md) before deploying. A check against tables a space already stores, such as a changed storage type, fails only in spaces that store them. `SynclineSharedSpace` fails the same way for a bucket rule the [bucket rules guide](../guides/bucket-rules.md) says the space refuses.
 - `SynclineSharedSpace` also throws when reached without a name, or with a name too long for its shards (see [Shared spaces](limits.md#shared-spaces)).
 - `mutate()` throws and rolls back when the write breaks a rule, such as a [limit](limits.md#size) or `ValidationError`.
 - `forward` and `forwardShared` throw when `verify` returns a value they cannot use, such as an `expiresAt` that is not a finite number or a bucket that breaks your rules. The device's request fails with HTTP 500, which `downloadError` shows (on the web, only as a network error), and the device retries with backoff.

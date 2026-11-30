@@ -134,7 +134,7 @@ Syncline 会自行从网络和云端故障中恢复，待上传的写入会一�
 
 ### 云端代码中的错误
 
-- schema 违反[表结构](limits.md#表结构)中写明由云端检查的规则时，`SynclineSpace` 和 `SynclineSharedSpace` 抛错。检查发生在空间启动时，而不是部署时，所以在部署修复之前，发到该空间的每个请求都会失败。部署前先跑[测试](../../guides/zh-CN/testing.md)。对照空间已存表的检查（例如存储类型改了）只在存有这些表的空间里失败。
+- schema 违反[表结构](limits.md#表结构)中写明由云端检查的规则时，`SynclineSpace` 和 `SynclineSharedSpace` 抛错。检查发生在空间启动时，而不是部署时，所以在部署修复之前，发到该空间的每个请求都会失败。部署前先跑[测试](../../guides/zh-CN/testing.md)。对照空间已存表的检查（例如存储类型改了）只在存有这些表的空间里失败。桶规则违反[桶规则指南](../../guides/zh-CN/bucket-rules.md)中写明空间会拒绝的写法时，`SynclineSharedSpace` 也会这样失败。
 - 访问 `SynclineSharedSpace` 时没有用名字，或名字对它的分片来说太长，它也会抛错（见[共享空间](limits.md#共享空间)）。
 - 写入违反规则时，`mutate()` 抛错并回滚，比如超出[限制](limits.md#大小)或 `ValidationError`。
 - `verify` 返回它们无法使用的值时，`forward` 和 `forwardShared` 抛错，比如 `expiresAt` 不是有限数，或某个桶违反了你的规则。设备的请求以 HTTP 500 失败，`downloadError` 会显示它（Web 上只显示为网络错误），设备按退避间隔重试。
