@@ -243,8 +243,10 @@ impl SharedSpace {
                     host.1.touch(name);
                 }
                 drop_shadow(host.0, name)?;
-                // Wiped for every space: whichever space takes the table next pulls it from scratch, even if this open fails
-                host.0.execute("DELETE FROM _syncline_declared WHERE name = ?", [name])?;
+                // Wiped for every space: whichever space takes the table next pulls it from scratch, even if this open fails. Ignoring
+                // case as dropping its shadow table does: this runs before the declaration is checked against the stored case
+                host.0
+                    .execute("DELETE FROM _syncline_declared WHERE name = ? COLLATE NOCASE", [name])?;
             }
             UnknownRows::new(&self.name).clear(host.0, None, None)?;
             self.clear_cookie(host.0)?;

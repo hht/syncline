@@ -80,6 +80,27 @@ test('a shared space that stopped declaring a table dropped outside Syncline lea
   expect(storage.sql.exec('SELECT id FROM crayon').toArray()).toEqual([{ id: 'draft' }]);
 });
 
+test('a shared space switching owner and declaring under another case a table another space is downloading leaves that space to download it again', async () => {
+  const Item = sqliteTable('Item', { id: text().primaryKey() });
+  const storage = deviceStorage(createWorkbook);
+  const device = new Device(storage, tables, { owner: 'alice' });
+  await device.shared('drawer', [crayon], 'admin').opened();
+  const cabinet = device.shared('cabinet', [Item], 'admin');
+  await cabinet.opened();
+  const first = { op: 'put', table: 'Item', key: { id: 'i1' }, row: { id: 'i1' } } as const;
+  expect(await cabinet.receive({ base: null, next: 'second chunk', patch: [{ op: 'clear' }, first] })).toBe(true);
+  device.close();
+  const reopened = new Device(storage, tables, { owner: 'alice' });
+  const item = sqliteTable('item', { id: text().primaryKey() });
+  await expect(reopened.shared('drawer', [item], 'public').opened()).rejects.toThrow('item is stored as Item');
+  reopened.close();
+  // The switch dropped the chunk cabinet staged, so resuming after it would land the later chunks alone
+  const again = new Device(storage, tables, { owner: 'alice' }).shared('cabinet', [Item], 'admin');
+  await again.opened();
+  expect(again.staging()).toBe(false);
+  expect(again.cookie()).toBe(null);
+});
+
 test('a shared space cannot be opened under an empty name', () => {
   const device = new Device(deviceStorage(createWorkbook), tables);
   expect(() => device.shared('', [crayon])).toThrow('shared space name must not be empty');
