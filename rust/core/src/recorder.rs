@@ -107,13 +107,17 @@ impl Recorder {
         })
     }
 
+    /// Names of the synced tables.
+    fn names(&self) -> Vec<String> {
+        self.synced.iter().map(|table| table.name.clone()).collect()
+    }
+
     /// Starts recording a local write; if the second session cannot be opened, closes the first and returns an error.
     ///
     /// # Errors
     /// SQLite fails to open session.
     pub fn start(&self, database: &mut Database) -> Result<Recording, Error> {
-        let names: Vec<String> = self.synced.iter().map(|table| table.name.clone()).collect();
-        let synced = database.record(Some(&names))?;
+        let synced = database.record(Some(&self.names()))?;
         // Creating and attaching a session fails only when SQLite runs out of memory, which tests do not simulate.
         // @see <https://sqlite.org/session/sqlite3session_create.html>
         match database.record(None) {
@@ -192,7 +196,9 @@ impl Recorder {
         })
     }
 
-    /// Writes changes according to row write rules (same for local write and replay); if recorded is provided, reverts it first; returns recorded changeset.
+    /// Writes changes according to row write rules (same for local write and replay); if recorded is provided, reverts it first; returns the
+    /// changeset of the synced rows written. App triggers fire both as a pending write reverts and as it replays, so what they wrote into
+    /// other tables stays out of the changeset: reverting it would undo those rows a second time.
     ///
     /// # Errors
     /// Missing referenced row or exceeding write limits produces `Reject`; revert mismatch or database error produces `Sql`.
@@ -200,7 +206,7 @@ impl Recorder {
         if let Some(recorded) = recorded {
             database.revert(recorded)?;
         }
-        let id = database.record(None)?;
+        let id = database.record(Some(&self.names()))?;
         if let Err(error) = self.rows.write(database.connection(), changes, &mut Room::new(WRITE_ROWS)) {
             database.stop(id)?;
             return Err(error);

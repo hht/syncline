@@ -202,3 +202,14 @@ test('reopening with a pending write that no longer reverts: reports why, opens 
   await reopened.private.receive(space.pull(reopened.private.pullRequest(), unchunked));
   expect(storage.sql.exec('SELECT id, note FROM workbook').toArray()).toEqual([{ id: 'w1', note: null }]);
 });
+
+test('a synced table the app created WITHOUT ROWID is notified as a write commits and as discarding pending writes reverts it', async () => {
+  const space = new Space(cloudStorage(createWorkbook), [workbook]);
+  const device = new Device(deviceStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT) WITHOUT ROWID'), [workbook]);
+  await device.private.receive(space.pull(device.private.pullRequest(), unchunked));
+  const changes: string[][] = [];
+  device.onChange((changed) => changes.push([...changed].sort()));
+  await write(device, (tx) => tx.insert(workbook).values({ id: 'w1', note: 'stamp' }));
+  await device.private.resync(true);
+  expect(changes).toEqual([['workbook'], ['workbook']]);
+});

@@ -163,6 +163,17 @@ impl Device {
         savepoint::commit(self, |device| (device.db.connection(), &mut device.effects), body)
     }
 
+    /// Runs `run` and touches the tables its statements and the app triggers they fire change ([`Database::note`]): pending writes'
+    /// changesets hold synced rows only, while app triggers write other tables as the device reverts, lands, replays, and redoes rows.
+    fn noting<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        self.db.note();
+        let result = run(self);
+        for table in self.db.noted() {
+            self.effects.touch(&table);
+        }
+        result
+    }
+
     /// Initiates a full refetch (table upgrade or revert failure): clears staged chunks and records refetch flag; next pull fetches from beginning and clears synced tables; cookie and pending writes remain intact.
     fn refetch(&mut self) -> Result<(), Error> {
         self.db

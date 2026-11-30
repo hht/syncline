@@ -111,7 +111,7 @@ The cloud holds a pushed write it cannot run, for example one breaking a rule ab
 - A first download needs about 1.1 times the final database size in free disk space.
 - Downloading everything again over existing data needs about 2 times.
 - An interrupted download resumes from where it stopped.
-- When a full download finishes, triggers the app created on synced tables are dropped. Unique, partial, and expression indexes are not recreated.
+- When a full download that arrives in several parts finishes, triggers the app created on synced tables are dropped, and the rows it brings in do not fire them. Unique, partial, and expression indexes are not recreated.
 
 ### After a cloud deploy
 
@@ -158,7 +158,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 ## Things to know
 
 - **Signing out.** Opening the database for another `userID` clears the previous user's data. It fails with `PendingWritesError` instead if that user still has writes to upload.
-- **App triggers.** Triggers on synced tables fire again whenever the device undoes and redoes your pending writes. A trigger that raises an error [can block downloads](edge-cases.md#a-trigger-that-raises-an-error-can-block-downloads).
+- **App triggers.** Triggers on synced tables fire again whenever the device undoes and redoes a write: as each `write` commits, and each time a change arrives in the private space or the database opens while the write is pending. Undoing applies the opposite change, so keep each trigger symmetric: undo on delete what it does on insert, and write the new values on update; a trigger that inserts a row with the same key each time and never deletes it fails every `write` that inserts. Have triggers write local-only tables: writing another table with a primary key fails the `write`, and writing a synced table can too. A trigger that only adds, such as an audit log, adds again each time, and a trigger rebuilds the rows it keeps in step, overwriting your changes to them while the write is pending; run such logic in your app around `write` instead. `onChange` does not always hear of the tables your triggers write (`WITHOUT ROWID` tables, or a shared space's download landing, for instance); refresh what you read from them when the synced tables they follow change. A trigger that raises an error [can block downloads](edge-cases.md#a-trigger-that-raises-an-error-can-block-downloads).
 - **Many pending writes.** The device undoes and redoes every pending write each time a change arrives in the private space and each time the database opens; reads and writes wait meanwhile. With thousands of one-row writes pending, each time takes tenths of a second. One `write` of many rows is redone faster than many writes of one row each.
 - **Billed rows.** An uploaded write is billed 2 row writes besides the rows it changes, index rows included. One `write` of 100 rows costs 102. Consecutive writes uploaded together are usually billed as one write that changes each row once; a write that deletes rows is always billed on its own: 100 writes of one row each cost 102, and 100 writes to the same row cost 3. Uploaded one at a time, 100 writes of one row each cost 300. Writes made while an earlier upload waits for the cloud upload together, a large backlog in several uploads billed this way each; [`uploadDelay`](api.md#opensynclineoptions) groups more.
 - **Foreign keys on your own tables.** SQLite does not enforce them. A synced row your table points at can be deleted.
