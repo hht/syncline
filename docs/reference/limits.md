@@ -170,7 +170,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Cloudflare:** Durable Objects with SQLite storage, and a compatibility date of 2026-04-07 or later.
 - **iOS and Android:** a development build. Expo Go is not supported.
 - **Web:** a browser with OPFS support in Web Workers (`createSyncAccessHandle`).
-- **Expo:** `expo` ~58.0.14.
+- **Expo:** `expo` ^58.0.14.
 - **React:** `syncline/react` needs `react` ^19.3.0 and `@tanstack/react-query` ^5.104.0.
 - **Background sync:** `syncline/expo/background` needs `expo-background-task` ~58.0.11 and `expo-task-manager` ~58.0.12.
 - **Drizzle:** `drizzle-orm` 1.0.0-rc.6.

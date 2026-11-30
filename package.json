@@ -89,7 +89,7 @@
   "peerDependencies": {
     "@tanstack/react-query": "^5.104.0",
     "drizzle-orm": "1.0.0-rc.6",
-    "expo": "~58.0.14",
+    "expo": "^58.0.14",
     "expo-background-task": "~58.0.11",
     "expo-task-manager": "~58.0.12",
     "jose": "^6.2.0",

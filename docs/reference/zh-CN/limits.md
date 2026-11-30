@@ -172,7 +172,7 @@
 - **Cloudflare**：使用 SQLite 存储的 Durable Objects，兼容日期不早于 2026-04-07。
 - **iOS 和 Android**：需要开发构建，不支持 Expo Go。
 - **Web**：浏览器需在 Web Worker 中支持 OPFS（`createSyncAccessHandle`）。
-- **Expo**：`expo` ~58.0.14。
+- **Expo**：`expo` ^58.0.14。
 - **React**：`syncline/react` 需要 `react` ^19.3.0 和 `@tanstack/react-query` ^5.104.0。
 - **后台同步**：`syncline/expo/background` 需要 `expo-background-task` ~58.0.11 和 `expo-task-manager` ~58.0.12。
 - **Drizzle**：`drizzle-orm` 1.0.0-rc.6。
