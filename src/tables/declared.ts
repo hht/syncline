@@ -2,7 +2,7 @@ import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm
 import { tableNameChars } from '../protocol/limits.ts';
 import { foldCase } from '../sqlite/sql.ts';
 import { keyColumns } from './keys.ts';
-import { affinityOf, storageTypeOf } from './validation.ts';
+import { affinityOf, checkDefault, storageTypeOf } from './validation.ts';
 
 // Which table declarations Syncline accepts: names, primary keys, storage types, and foreign keys, checked before any table is created.
 // What it must not know: which values a row may hold.
@@ -47,7 +47,7 @@ function checkCounted(table: string, column: SQLiteColumn) {
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
- * Tables are synced tables, which must not use autoIncrement, unless `localOnly` says they stay on the device.
+ * Tables are synced tables, which must not use autoIncrement nor a default their own rules refuse, unless `localOnly` says they stay on the device.
  * @see https://sqlite.org/json1.html#path_arguments
  * @see https://tc39.es/ecma262/#sec-ordinaryownpropertykeys
  * @see https://sqlite.org/sessionintro.html
@@ -65,7 +65,10 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     for (const column of columns) {
       checkColumnName(name, column.name);
       storageTypeOf(name, column);
-      if (!localOnly) checkCounted(name, column);
+      if (!localOnly) {
+        checkCounted(name, column);
+        checkDefault(name, column);
+      }
     }
     checkReferences(table);
   }

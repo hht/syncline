@@ -1,8 +1,8 @@
-import { getColumns } from 'drizzle-orm';
+import { getColumns, is, SQL } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
-import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getTableConfig, type SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { keyBytes, maxTextLength } from '../protocol/limits.ts';
-import { quote, whereKey } from '../sqlite/sql.ts';
+import { foldCase, quote, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
 import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
 
@@ -118,6 +118,26 @@ export function lengthOf(table: string, column: SQLiteColumn) {
   return length;
 }
 
+/**
+ * Throws when a synced column's static default breaks the column's own rules: every write leaving the column out would fail, and a
+ * cloud adding the column would fill every existing row with it, so it runs before any table is created. Checked as SQLite reads the
+ * default back (booleans and bigints as numbers); a default of another type than the column's, which a STRICT table converts, is left
+ * to SQLite.
+ */
+export function checkDefault(table: string, column: SQLiteColumn) {
+  if (column.default === undefined || is(column.default, SQL)) return;
+  const driven: unknown = column.mapToDriverValue(column.default);
+  const value = typeof driven === 'bigint' || typeof driven === 'boolean' ? Number(driven) : driven;
+  // A number SQL cannot write as a literal is refused, by name, where the default is formatted.
+  if (
+    typeof value !== (storageTypeOf(table, column) === 'text' ? 'string' : 'number') ||
+    (typeof value === 'number' && !Number.isFinite(value))
+  )
+    return;
+  const message = checkOf(table, column)(value);
+  if (message !== undefined) throw new Error(`Default value for column ${table}.${column.name} ${message}`);
+}
+
 function checkOf(table: string, column: SQLiteColumn): Check {
   const affinity = storageTypeOf(table, column);
   if (affinity === 'integer') {
@@ -195,6 +215,14 @@ export class Validator {
       !(validation instanceof Map && [...validation.values()].every((schema) => typeof schema?.['~standard']?.validate === 'function'))
     )
       throw new TypeError('validation must be a Map from tables to Standard Schema definitions');
+    // Looked up by table object: a table declared twice under one name, or a key that is no table, would never be checked. A table of
+    // another name is let be, as a Map an app and its Worker share holds tables only one of them declares.
+    const declared = new Map([...tables, ...localOnly].map((table) => [foldCase(getTableConfig(table).name), table]));
+    const stray = (key: unknown) => !is(key, SQLiteTable) || (declared.get(foldCase(getTableConfig(key).name)) ?? key) !== key;
+    if (validation !== undefined && [...validation.keys()].some(stray))
+      throw new TypeError(
+        'validation keys must be tables, each the very object declared under its name in schema or localOnly, not one redeclared in cloud',
+      );
     this.#tables = new Map(
       [...tables, ...localOnly].map((table) => {
         const { name } = getTableConfig(table);
@@ -265,8 +293,9 @@ function issuesOf(table: string, result: unknown): Issue[] | undefined {
   if (typeof (result as { then?: unknown } | null)?.then === 'function') throw refused('a Promise; validation must complete synchronously');
   const { issues } = result as { issues?: unknown };
   if (!issues) return undefined;
-  // An array of its own whatever issues is, each element read below: one that is no array or iterable holds nothing, refusing the write
-  return Array.from(issues as ArrayLike<{ message?: unknown; path?: unknown }>, ({ message, path = [] }) => {
+  if (!Array.isArray(issues)) throw refused('issues that are not an array');
+  // Copied, each element read once below: a getter answering differently on a second read cannot slip past the checks
+  return Array.from(issues as { message?: unknown; path?: unknown }[], ({ message, path = [] }) => {
     if (typeof message !== 'string' || !Array.isArray(path)) throw refused('an issue whose message is not text or path not an array');
     const keys: unknown[] = path.map((part) => (typeof part === 'object' && part !== null ? part.key : part));
     if (!keys.every((key): key is string | number | symbol => typeof key === 'string' || typeof key === 'symbol' || Number.isFinite(key)))
