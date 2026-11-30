@@ -131,7 +131,8 @@ test('a chunked range redownload whose landing rolls back after clearing its ran
   await writes.inc(device, 'b', 't9');
   let chunk = space.pull(device.private.pullRequest(), 1);
   for (; !('cookie' in chunk); chunk = space.pull(device.private.pullRequest(), 1)) await device.private.receive(chunk);
-  failOnce(storage, 'UPDATE _syncline_pending SET changeset');
+  // Replaying the pending write's patch to counter b runs after the landing cleared its ranges, in the same transaction
+  failOnce(storage, 'UPDATE "counter" SET "n" = ?');
   await expect(device.private.receive(chunk)).rejects.toThrow(injectedError);
   expect(device.private.pullRequest()).toHaveProperty('cursor');
   await device.private.receive(space.pull(device.private.pullRequest(), 1));

@@ -204,7 +204,7 @@ impl UploadQueue {
         Ok(found.is_some())
     }
 
-    /// After receiving cloud changes: deletes mutations in `pending` (all pending mutations read before changes) confirmed by `lmids`, passes remainder in order to `replay` to record new changesets; returns deleted (confirmed) mutations.
+    /// After receiving cloud changes: deletes mutations in `pending` (all pending mutations read before changes) confirmed by `lmids`, passes remainder in order to `replay` and stores each changeset it records that differs from the one stored; returns deleted (confirmed) mutations.
     /// Mutation ids never change: write identity (client, id) is immutable once generated, allowing identical writes in system backups or cloned databases to be recognized and not executed twice (P11 in model).
     /// When point-in-time recovery rolls back confirmed mutations for this client, gaps between remaining ids and cloud counter are bridged by cloud skipping gaps.
     ///
@@ -220,15 +220,22 @@ impl UploadQueue {
         self.confirmed = self.confirmed.max(lmids.get(&self.client).copied().unwrap_or(0));
         let mut confirmed = Vec::new();
         for Pending {
-            seq, client, id, changes, ..
+            seq,
+            client,
+            id,
+            changes,
+            changeset: recorded,
         } in pending
         {
             if id > lmids.get(&client).copied().unwrap_or(0) {
                 let changeset = replay(database, &changes)?;
-                database
-                    .connection()
-                    .prepare_cached("UPDATE _syncline_pending SET changeset = ? WHERE seq = ?")?
-                    .execute(params![changeset, seq])?;
+                // Every rebase replays every pending write, mostly recording what the last replay did: rewriting it would write the whole backlog each time
+                if changeset != recorded {
+                    database
+                        .connection()
+                        .prepare_cached("UPDATE _syncline_pending SET changeset = ? WHERE seq = ?")?
+                        .execute(params![changeset, seq])?;
+                }
                 continue;
             }
             database
@@ -320,6 +327,25 @@ mod tests {
         assert!(UploadQueue::is_empty(db).unwrap());
         assert_eq!(queue.clients(db).unwrap(), vec!["c-2".to_owned()]);
         assert_eq!(queue.earliest(db).unwrap(), BTreeMap::from([("c-2".to_owned(), 1)]));
+    }
+
+    #[test]
+    fn rebasing_rewrites_only_the_changesets_a_replay_changed() {
+        let (mut database, mut queue) = queue();
+        for (id, changeset) in [("a", b"1"), ("b", b"2")] {
+            queue.add(database.connection(), &put(id), changeset).unwrap();
+        }
+        let pending = UploadQueue::all(database.connection()).unwrap();
+        let before = database.connection().total_changes();
+        let mut replays = [b"1".to_vec(), b"r".to_vec()].into_iter();
+        queue
+            .rebase(&mut database, pending, &Lmids::new(), |_, _| Ok(replays.next().unwrap()))
+            .unwrap();
+        let db = database.connection();
+        // Every rebase replays every pending write: a changeset that came out the same is not written again.
+        assert_eq!(db.total_changes() - before, 1);
+        let stored: Vec<Vec<u8>> = UploadQueue::all(db).unwrap().into_iter().map(|write| write.changeset).collect();
+        assert_eq!(stored, [b"1".to_vec(), b"r".to_vec()]);
     }
 
     #[test]
