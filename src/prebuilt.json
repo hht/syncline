@@ -1,1 +1,12 @@
-{}
+{
+  "libsyncline_native-aarch64-apple-ios.a.gz": "bfd82b6cdd4856c3e5d9acfc8ae61e42fdac44ae7f29b4153b5475761a8f81d9",
+  "libsyncline_native-aarch64-apple-ios-sim.a.gz": "7d53dabcfc5b8251d5b51663a92e73ba90e6bd22d28c9dd9ce97c6fec1d3cd78",
+  "libsyncline_native-x86_64-apple-ios.a.gz": "291a84426abd80e73c308985683c7dcc5fd269847b237ee1a3a7089a345893a3",
+  "libsyncline_native-armeabi-v7a.so.gz": "28ee285242a2887fc21afac797839d291e10c29252a7d09d59565cac8f68cbad",
+  "libsyncline_native-arm64-v8a.so.gz": "dcd6662c0a3d81be7b77b55743605dae92dd61a7b6e4d85684d7ff36d135dd39",
+  "libsyncline_native-x86.so.gz": "105e321253ceabcfa0e4567856e50c71b22b198539d63faf070cdf0d8c41d603",
+  "libsyncline_native-x86_64.so.gz": "bbac0c9a9749144bfe6e9faebf953b6446ede14cbf49eb82c78ab7117ddea42e",
+  "syncline_wasm.js.gz": "15d694e1353fea4f6df86c856abb8c2981fe4611fc220c3c72eb51c8b972aadc",
+  "syncline_wasm.d.ts.gz": "2f0b096c0acd391395ec6206be54b94b8e1f9bf68a08b81d2fcad7559eee1d72",
+  "syncline_wasm_bg.wasm.gz": "6eb388bdab98ecf3fc9c1f0fb3b1f579655c7795e9113d8cb893a9e2728c3704"
+}
