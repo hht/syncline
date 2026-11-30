@@ -65,8 +65,12 @@ const membershipBytes = (columns: string[]) => statementBytes - 3 * (utf8Bytes(q
  */
 export type Lane = { bucket?: string; where: string; bindings: readonly unknown[]; fixed?: ReadonlyMap<string, unknown> };
 
-/** Builds the SQL condition for a table within a rule: evaluates static filter, and adds `extra` constraints (bucket columns non-null or equal to parameters). */
-const memberWhere = ({ where }: Member, extra: string[]) => [...(where === undefined ? [] : [`(${where})`]), ...extra].join(' AND ') || '1';
+/**
+ * Builds the SQL condition for a table within a rule: evaluates static filter, and adds `extra` constraints (bucket columns non-null or equal to parameters).
+ * The filter's parenthesis opens a line of its own, which a line comment ending the filter would otherwise hide.
+ */
+const memberWhere = ({ where }: Member, extra: string[]) =>
+  [...(where === undefined ? [] : [`(${where}\n)`]), ...extra].join(' AND ') || '1';
 
 export class Buckets {
   /** Rule name -> rule definition: Map prevents prototype key collisions (e.g. __proto__). */

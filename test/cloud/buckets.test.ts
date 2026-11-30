@@ -243,6 +243,22 @@ test('check refuses a double-quoted word naming no column of its table, matching
     expect(check(where)).not.toThrow();
 });
 
+// Membership, lanes, and checks write a filter inside parentheses with more conditions after it, which a comment at its end must not hide.
+test('a filter ending in a line comment without a newline reads as written in checks, membership, and lanes', () => {
+  const query = queryOf(cloudStorage(...schema));
+  query("INSERT INTO project VALUES ('p1', 'a'), ('p2', 'b')");
+  const buckets = new Buckets([project], { r: { project: { where: "status = 'a' -- note", by: ['id'] } } });
+  buckets.check(query);
+  const ids = query(`SELECT ${buckets.membership('project')} AS buckets FROM project ORDER BY id`).map((row) => buckets.idsOf(row.buckets));
+  expect(ids).toEqual([['["r","p1"]'], []]);
+  const [lane] = buckets.lanes('project', ['["r","p1"]']);
+  expect(query(`SELECT id FROM project WHERE (${lane?.where}) AND 1`, ...(lane?.bindings ?? []))).toEqual([{ id: 'p1' }]);
+  // A block comment left open runs to the end of whatever follows it, so SQLite refuses it there.
+  expect(() => new Buckets([project], { r: { project: { where: "status = 'a' /* note" } } }).check(query)).toThrow(
+    /^Bucket rule "r" filter on "project" fails in SQLite: .*incomplete input/,
+  );
+});
+
 // SQLite takes at most 127 arguments per function, so membership nests rules 32 to an inner array.
 test('membership evaluates every rule of a table in more than one group, each bucket once', () => {
   const names = Array.from({ length: 33 }, (_, n) => `r${n}`);
