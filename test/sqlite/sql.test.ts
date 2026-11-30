@@ -2,7 +2,7 @@ import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
-import { among, normalized, tryIndex } from '../../src/sqlite/sql.ts';
+import { among, doubleQuoted, literal, normalized, quote, tryIndex } from '../../src/sqlite/sql.ts';
 import { valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled } from '../support/test-schema.ts';
@@ -117,6 +117,21 @@ test('among batches each row once, in order, each batch within valueChars charac
   );
 });
 
+test('doubleQuoted gives back a quoted name unless a dot follows it or a string literal or comment holds it', () => {
+  fc.assert(
+    fc.property(fc.string(), (name) => {
+      expect(doubleQuoted(`${quote(name)} = 1 OR x.y IS NULL`)).toEqual([name]);
+      expect(doubleQuoted(`${quote(name)} \n. x = 1`)).toEqual([]);
+      expect(doubleQuoted(`x = ${literal(name)}`)).toEqual([]);
+      expect(doubleQuoted(`x = 1 /* ${quote(name).replaceAll('*/', '')} */`)).toEqual([]);
+      expect(doubleQuoted(`x = 1 -- ${quote(name).replaceAll('\n', '')}`)).toEqual([]);
+    }),
+  );
+  // SQLite counts only these as spaces: a name before another space character and a dot is no qualifier.
+  expect(doubleQuoted('"a"\u00a0.x')).toEqual(['a']);
+  expect(doubleQuoted('"a"/* c */.x')).toEqual(['a']);
+});
+
 // A filter whose normalized text stays the same is not rescanned, so text SQLite reads differently must normalize differently.
 test('normalized reads comments and quoted identifiers as SQLite does: what a comment hides or ends changes the text, the comment itself does not', () => {
   const same = (a: string, b: string) => expect(normalized(a)).toBe(normalized(b));
@@ -127,6 +142,9 @@ test('normalized reads comments and quoted identifiers as SQLite does: what a co
   differ("status = 'a' -- note\nOR status = 'b'", "status = 'a' -- note OR status = 'b'");
   same("status = 'a' -- note\nOR status = 'b'", "status = 'a' -- other\nOR status = 'b'");
   same('status = 1 /* a */ OR id = 2', 'STATUS = 1 OR id = 2');
+  // SQLite folds ASCII case only, so names differing past ASCII are different names.
+  differ('Äx = 1', 'äx = 1');
+  differ('\u212Aind = 1', 'kind = 1');
   // The text of a filter without comments stays as stored before, so a deploy rescans nothing.
   expect(normalized("  Status\n\t=  'Draft  It''s'  OR \"Id\" = 'X' ")).toBe("status = 'Draft  It''s' or \"id\" = 'X'");
   fc.assert(

@@ -2,7 +2,7 @@ import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { subscriptionBytes } from '../protocol/limits.ts';
 import { isRecord } from '../protocol/parse.ts';
 import { utf8Bytes } from '../protocol/size.ts';
-import { among, literal, normalized, quote, quoteAll } from '../sqlite/sql.ts';
+import { among, doubleQuoted, foldCase, literal, normalized, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import { type Query, Reject, statementBytes } from '../sqlite/storage.ts';
 import { fingerprintOf } from '../tables/fingerprint.ts';
 import { keyColumns, keyOf, rowId } from '../tables/keys.ts';
@@ -124,11 +124,20 @@ export class Buckets {
     const wanted = (table: string) => only === undefined || only === table;
     for (const [name, { tables }] of this.#rules)
       for (const [table, member] of tables)
-        if (wanted(table))
+        if (wanted(table)) {
+          // A word naming no column reads as text until a column of that name is added, which changes neither the filter's text nor its
+          // index; a table name reads as text too, unless it qualifies a column.
+          const columns = new Set(tableColumns(query, table).map((column) => foldCase(String(column.name))));
+          const text = doubleQuoted(member.where ?? '').find((word) => !columns.has(foldCase(word)));
+          if (text !== undefined)
+            throw new Error(
+              `Bucket rule "${name}" filter on "${table}" holds ${JSON.stringify(text)} in double quotes, which hold only column names and qualifiers: write text in single quotes`,
+            );
           run(
             `SELECT 1 FROM ${quote(table)} WHERE ${memberWhere(member, [])} LIMIT 0`,
             `Bucket rule "${name}" filter on "${table}" fails in SQLite`,
           );
+        }
     for (const table of new Set([...this.#rules.values()].flatMap(({ tables }) => [...tables.keys()])))
       if (wanted(table))
         run(

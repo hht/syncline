@@ -204,6 +204,45 @@ test('check verifies filters of the one table it is given, reporting the SQLite 
   );
 });
 
+// Durable Object SQL reads a double-quoted word naming no column as text, until a column of that name is added: the filter then reads
+// the column under the same text, which neither rescans nor rebuilds its partial index. So double quotes may hold only column names.
+test('check refuses a double-quoted word naming no column of its table, matching names ignoring ASCII case only, and takes stored columns', () => {
+  const query = queryOf(cloudStorage(...schema));
+  // Columns of a cloud table, which the rules do not declare.
+  query('ALTER TABLE "project" ADD COLUMN "Hidden" TEXT');
+  query('ALTER TABLE "project" ADD COLUMN "kind" TEXT');
+  const check = (where: string) => () => new Buckets([project, doc], { r: { project: { where } } }).check(query, 'project');
+  for (const [where, word] of [
+    ['status = "Active"', 'Active'],
+    [`status = "it's"`, "it's"],
+    ['status = "a""b"', 'a"b'],
+    ['status = ""', ''],
+    ['"STATUS" = "Status "', 'Status '],
+    // SQLite folds ASCII case only, not the Kelvin sign.
+    ['kind = "\u212Aind"', '\u212Aind'],
+    ['status = "İd"', 'İd'],
+    // A table name reads as text unless it qualifies a column.
+    ['status = "project"', 'project'],
+    // The query sizing rows names its result bytes, which a filter would read there and as text elsewhere.
+    ['"bytes" > 0', 'bytes'],
+  ] as const)
+    expect(check(where)).toThrow(
+      `Bucket rule "r" filter on "project" holds ${JSON.stringify(word)} in double quotes, which hold only column names and qualifiers: write text in single quotes`,
+    );
+  for (const where of [
+    `"STATUS" = 'a'`,
+    `project.status = 'a'`,
+    `"project".status = 'a'`,
+    `"PROJECT" . "status" = 'a'`,
+    '"hidden" IS NULL',
+    '"Kind" IS NULL',
+    `status = '"Active"'`,
+    `status = 'a' -- "Active"\n`,
+    `status = 'a' /* "Active" */`,
+  ])
+    expect(check(where)).not.toThrow();
+});
+
 // SQLite takes at most 127 arguments per function, so membership nests rules 32 to an inner array.
 test('membership evaluates every rule of a table in more than one group, each bucket once', () => {
   const names = Array.from({ length: 33 }, (_, n) => `r${n}`);

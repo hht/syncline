@@ -481,7 +481,7 @@ export const shared = {
 | `shards` | Number of broadcast shards, default 16: a positive integer of at most 10,000, or `forwardShared` and the space throw. See [Shared spaces](limits.md#shared-spaces) before changing it. |
 | `chunkRows` | Modified rows between the saved points new devices start from, a positive integer, default 1,000; another value throws when the object starts. |
 
-- **`where`** is a static SQL predicate that reads columns of that table only.
+- **`where`** is a static SQL predicate that reads columns of that table only. Write text in single quotes: double quotes may hold only column names, and names before a dot, such as the table's, or the space throws when it starts.
 - **`by`** lists the bucket columns: synced columns of integer or text type, each once.
 - **A row belongs to bucket `[ruleName, ...byValues]`** when it satisfies `where` and none of its bucket columns is null.
 - **A rule needs a name and at least one table**, and its tables declare the same number of `by` columns, with the same types.
