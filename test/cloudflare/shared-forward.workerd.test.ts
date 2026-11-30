@@ -178,10 +178,11 @@ test('a WebSocket reaches its shard carrying its expiry, its subscription as JSO
   const request = new Request(pullURL(url, { cookie: null }), {
     headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },
   });
-  await forwardShared(request, route as never, async () => ({ buckets: [['public']], expiresAt: 1234 }));
+  const expiresAt = Date.now() + 60_000;
+  await forwardShared(request, route as never, async () => ({ buckets: [['public']], expiresAt }));
   const headers = forwarded[0]?.headers;
   expect([headers?.get('Syncline-Expires'), headers?.get('Syncline-Subscription'), headers?.get('Syncline-Sub')]).toEqual([
-    '1234',
+    String(expiresAt),
     JSON.stringify(['["public"]']),
     await subscriptionHash(['["public"]']),
   ]);

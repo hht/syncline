@@ -1,7 +1,10 @@
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { expect, test } from 'vitest';
+import { expiresHeader, spaceHeader } from '../../src/cloudflare/forward.ts';
 import { type Cookie, expired, pullNeeded, socketLimit } from '../../src/protocol/messages.ts';
+import { pullURL } from '../../src/protocol/pull-url.ts';
 import { type Declaration, schemaFingerprint, schemaHeader, schemaMismatch, schemaPrefix } from '../../src/tables/declaration.ts';
+import { inbox } from '../worker/test-socket.ts';
 import { connect, connectAll, object, online, pull, pullResponse, put, space, stamp, url } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
 
@@ -17,10 +20,10 @@ test('closes with 4000 when cookie is null and delivers close code to client', a
   expect(await device.next()).toEqual({ close: pullNeeded });
 });
 
-test('replies with syncline subprotocol and delivers catch-up on connect even when already at head', async () => {
+test('replies with syncline subprotocol and delivers catch-up on connect even when already at head, ignoring a client-supplied expiry', async () => {
   const name = space();
   const { cookie } = await pull(name, null);
-  const device = await connect(name, cookie);
+  const device = await connect(name, cookie, undefined, { [expiresHeader]: '1' });
   expect(await device.next()).toEqual({
     message: { base: cookie, cookie, lmids: {}, patch: [], expiresIn: expect.any(Number), space: name },
   });
@@ -52,11 +55,12 @@ test('delivers live notices to connected devices following catch-up after a push
 /** Waits ms milliseconds for token expiry after connection. */
 const elapse = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('closes with 4001 without catch-up when token is already expired and ignores client-supplied expiry header', async () => {
+test('closes with 4001 without catch-up when expiry passes on its way to the object, which the entry would refuse with 401 instead', async () => {
   const name = space();
   const { cookie } = await pull(name, null);
-  const device = await connect(name, cookie, 1, { 'Syncline-Expires': String(Number.MAX_SAFE_INTEGER) });
-  expect(await device.next()).toEqual({ close: expired });
+  const headers = { Upgrade: 'websocket', [expiresHeader]: '1', [spaceHeader]: name };
+  const { webSocket } = await object(name).fetch(pullURL(url, { cookie }), { headers });
+  expect(webSocket && (await inbox(webSocket)())).toEqual({ close: expired });
 });
 
 test('closes with 4001 and rejects pushed writes when token expires after connecting', async () => {
