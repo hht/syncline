@@ -13,7 +13,7 @@ use serde::Deserialize;
 use std::fmt;
 
 pub mod indexes;
-use indexes::{missing_indexes, replaced_indexes};
+use indexes::{missing_indexes, refuse_repeated_indexes, replaced_indexes};
 
 /// How a column is stored in the database.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,6 +86,7 @@ pub struct ForeignKey {
 /// # Errors
 /// Returns `Error::Failed` if declarations conflict with existing database tables (primary key or column type altered, not-null column added without fixed default; requires table rename or declaration fix); returns `Error::Sql` on SQL execution failure.
 pub fn define(db: &Connection, synced: &[Table], local_only: &[Table]) -> Result<(), Error> {
+    refuse_repeated_indexes(synced.iter().chain(local_only))?;
     let empty: bool = db.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))?;
     if empty {
         db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL")?;

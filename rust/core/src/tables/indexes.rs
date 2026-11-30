@@ -4,8 +4,10 @@
 //! What it should not know: how tables are created or altered.
 
 use super::{Index, Table};
+use crate::error::Error;
 use crate::sql::quote;
 use rusqlite::Connection;
+use std::collections::HashMap;
 
 /// Normal column-based indexes on a table in database (excluding primary key indexes, unique, partial, or expression indexes): name and columns.
 /// @see <https://sqlite.org/pragma.html#pragma_index_list>
@@ -70,4 +72,24 @@ pub(super) fn replaced_indexes(db: &Connection, table: &Table) -> rusqlite::Resu
         })
         .map(|stored| stored.name)
         .collect())
+}
+
+/// Refuses two declared indexes under one name, ignoring ASCII case as SQLite does: the database holds one index per name, so the second
+/// would never be created.
+///
+/// # Errors
+/// `Error::Failed` naming the second index.
+pub(super) fn refuse_repeated_indexes<'a>(tables: impl Iterator<Item = &'a Table>) -> Result<(), Error> {
+    let mut seen: HashMap<String, (&str, &str)> = HashMap::new();
+    for table in tables {
+        for index in &table.indexes {
+            if let Some((other, name)) = seen.insert(index.name.to_ascii_lowercase(), (&table.name, &index.name)) {
+                return Err(Error::Failed(format!(
+                    "index {} of {}: {other} declares an index named {name}; index names ignore case and each names one index in the database",
+                    index.name, table.name
+                )));
+            }
+        }
+    }
+    Ok(())
 }

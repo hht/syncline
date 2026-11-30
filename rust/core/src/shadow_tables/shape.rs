@@ -99,16 +99,17 @@ fn definition(column: &StoredColumn) -> String {
     )
 }
 
-/// Recreates indexes on shadow table matching table indexes: named "original#generation" using next unused generation number in database
+/// Recreates indexes on shadow table matching table indexes: named "original#generation" using next unused generation number in database,
+/// compared ignoring ASCII case as SQLite compares index names
 fn copy_indexes(db: &Connection, table: &str, shadow: &str) -> rusqlite::Result<()> {
     let mut names: HashSet<String> = db
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'index'")?
+        .prepare("SELECT lower(name) FROM sqlite_schema WHERE type = 'index'")?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for (name, columns) in indexed(db, table)? {
         let base = generation_base(&name);
         let mut generation = 1;
-        while names.contains(&format!("{base}#{generation}")) {
+        while names.contains(&format!("{base}#{generation}").to_ascii_lowercase()) {
             generation += 1;
         }
         let index = format!("{base}#{generation}");
@@ -116,7 +117,7 @@ fn copy_indexes(db: &Connection, table: &str, shadow: &str) -> rusqlite::Result<
             &format!("CREATE INDEX {} ON {} ({})", quote(&index), quote(shadow), quote_all(&columns)),
             [],
         )?;
-        names.insert(index);
+        names.insert(index.to_ascii_lowercase());
     }
     Ok(())
 }

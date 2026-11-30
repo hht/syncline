@@ -49,9 +49,10 @@ A primary key that is too long fails the write with `ValidationError`.
 ### Indexes and defaults
 
 - Unique, partial, and expression indexes are not supported.
+- Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
 - Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 
-Breaking a rule throws when the app opens the database.
+Breaking a rule throws when the app opens the database, except two indexes sharing a name, which fail opening the same way as a changed storage type.
 
 ### Values
 
