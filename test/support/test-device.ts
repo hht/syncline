@@ -9,8 +9,9 @@ import { notifyAll, report } from '../../src/listeners.ts';
 import type { Chunk, Cookie, Hint, Mutation, Poke, Reset } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
 import { type Incompatibility, readOnlyOf } from '../../src/tables/declaration.ts';
+import { checkDeclared } from '../../src/tables/declared.ts';
 import { deviceDefinitions, tableName } from '../../src/tables/table-definitions.ts';
-import { checkDeclared, type Validation, Validator } from '../../src/tables/validation.ts';
+import { type Validation, Validator } from '../../src/tables/validation.ts';
 import { Calls, call, type Database, type rustStorage } from './test-rust.ts';
 
 // Test device wrapper: Rust device engine (compiled to WASM) used as Device, sync engine used as Connection,
