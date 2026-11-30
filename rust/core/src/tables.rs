@@ -13,7 +13,7 @@ use serde::Deserialize;
 use std::fmt;
 
 pub mod indexes;
-use indexes::missing_indexes;
+use indexes::{missing_indexes, replaced_indexes};
 
 /// How a column is stored in the database.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,6 +97,10 @@ pub fn define(db: &Connection, synced: &[Table], local_only: &[Table]) -> Result
         .chain(local_only.iter().map(|table| (table, false)));
     for (table, synced) in tables {
         define_table(&tx, table, synced)?;
+        for name in replaced_indexes(&tx, table)? {
+            tx.execute_batch(&format!("DROP INDEX {}", quote(&name)))?;
+        }
+        // An index another table holds under the name stays, until a release retiring that table drops it
         for index in missing_indexes(&tx, table)? {
             tx.execute_batch(&format!(
                 "CREATE INDEX IF NOT EXISTS {} ON {} ({})",

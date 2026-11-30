@@ -1,6 +1,6 @@
 //! Which indexes an integrator table gets in the device database.
 //! Indexes are created as declared, plus an index on the leading column of each foreign key (cascade delete finds children from parents), skipping if already the leading column of a declared index or primary key; existing indexes match by column list (index names carry generation suffix after table recreation),
-//! skipping if an index with identical columns already exists.
+//! skipping if an index with identical columns already exists; an index stored under a declared index's name over other columns is replaced.
 //! What it should not know: how tables are created or altered.
 
 use super::{Index, Table};
@@ -55,4 +55,19 @@ pub(super) fn missing_indexes(db: &Connection, table: &Table) -> rusqlite::Resul
     }
     let existing: Vec<Vec<String>> = indexes_on(db, &table.name)?.into_iter().map(|index| index.columns).collect();
     Ok(wanted.into_iter().filter(|index| !existing.contains(&index.columns)).collect())
+}
+
+/// Indexes on a table stored under the name of a declared index, ignoring ASCII case as SQLite does, over other columns: the declaration
+/// changed their columns, and creating the declared index under its name requires dropping them first.
+pub(super) fn replaced_indexes(db: &Connection, table: &Table) -> rusqlite::Result<Vec<String>> {
+    Ok(indexes_on(db, &table.name)?
+        .into_iter()
+        .filter(|stored| {
+            table
+                .indexes
+                .iter()
+                .any(|index| index.name.eq_ignore_ascii_case(&stored.name) && index.columns != stored.columns)
+        })
+        .map(|stored| stored.name)
+        .collect())
 }
