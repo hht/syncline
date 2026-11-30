@@ -155,8 +155,9 @@ export function declare(tables: SQLiteTable[]): Declaration {
 }
 
 /**
- * Filters out changes targeting retired tables or columns when applying cloud pushes or replaying pending writes.
- * Patches reduced to only primary keys are omitted entirely.
+ * Filters out changes targeting retired tables or columns when applying cloud pushes.
+ * Patches reduced to only primary keys are omitted entirely. Names match ignoring ASCII case: a device spells a name as it stored it,
+ * which a retired name the space never stored, or has dropped, cannot be resolved to.
  */
 export function withoutRetired(
   changes: Change[],
@@ -164,16 +165,17 @@ export function withoutRetired(
   declaration: Declaration,
   onDropped?: (names: string[]) => void,
 ) {
+  const folded = new Set([...retired].map(foldCase));
   const dropped = new Set<string>();
   const kept = changes.flatMap((change): Change[] => {
-    if (retired.has(change.table)) {
+    if (folded.has(foldCase(change.table))) {
       dropped.add(change.table);
       return [];
     }
     if (change.op === 'del') return [change];
     const row = Object.fromEntries(
       Object.entries(change.row).filter(([column]) => {
-        const gone = retired.has(`${change.table}.${column}`);
+        const gone = folded.has(foldCase(`${change.table}.${column}`));
         if (gone) dropped.add(`${change.table}.${column}`);
         return !gone;
       }),

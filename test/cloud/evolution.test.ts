@@ -167,8 +167,13 @@ test('a retired table is dropped whatever the case it is retired under (objects 
   const cloud = cloudStorage(createWorkbook, createTag);
   new Space(cloud, [workbook], { retired: ['Tag', 'workbook.Runs'] });
   const query = queryOf(cloud);
-  expect(nextDrop(query, [])?.name).toBe('tag');
-  expect(query('SELECT name FROM _syncline_retired ORDER BY name').map(({ name }) => name)).toEqual(['tag', 'workbook.runs']);
+  const due = nextDrop(query, []);
+  expect(due?.name).toBe('tag');
+  dropRetired(query, [], due?.at);
+  expect(query("SELECT name FROM sqlite_schema WHERE name = 'tag' COLLATE NOCASE")).toEqual([]);
+  // Retired again under another case once gone: the space opens, and nothing is left to drop.
+  new Space(cloud, [workbook], { retired: ['tag', 'workbook.runs'] });
+  expect(nextDrop(query, [])).toBeUndefined();
 });
 
 test('cloud deploys mid multi-chunk incremental pull and returning table re-enters: resume completes pull, including drops and re-entered whole-table rescan without reviving deleted rows', async () => {

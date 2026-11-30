@@ -61,7 +61,7 @@ test('a retired column stays in storage after a restart, unused, as dropping a c
   expect((await sql(name, "SELECT name FROM pragma_table_info('note')")).map((column) => column.name)).toEqual(['id', 'text', 'color']);
 });
 
-test('table names ignore case in Durable Object SQLite: another case is refused, and a retired name resolves to the stored one', async () => {
+test('table names ignore case in Durable Object SQLite: another case is refused, and a retired name in another case drops the table under its stored name', async () => {
   const { name } = await online(1);
   await runInDurableObject(object(name), (_: TestSpace, state) => {
     const query = (text: string, ...bindings: unknown[]) => state.storage.sql.exec(text, ...bindings).toArray();

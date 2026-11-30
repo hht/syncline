@@ -208,11 +208,16 @@ impl SyncedTables {
     }
 }
 
-/// Synced columns actually present in the table in database (excluding `_extra` and dropped columns).
+/// Synced columns actually present in the table in database (excluding `_extra` and retired columns, whose names match ignoring ASCII case).
 fn existing(db: &Connection, name: &str, retired: &HashSet<String>) -> rusqlite::Result<Vec<String>> {
     Ok(column_names(db, name)?
         .into_iter()
-        .filter(|column| column != "_extra" && !retired.contains(&format!("{name}.{column}")))
+        .filter(|column| {
+            column != "_extra"
+                && !retired
+                    .iter()
+                    .any(|retired| retired.eq_ignore_ascii_case(&format!("{name}.{column}")))
+        })
         .collect())
 }
 
