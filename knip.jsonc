@@ -23,6 +23,8 @@
         "probes/cloudflare/erase.ts",
         "probes/cloudflare/shared-worker.ts",
         "probes/cloudflare/shared-write.ts",
+        "probes/cloudflare/index-rebuild.ts",
+        "probes/cloudflare/aborted-writes.ts",
         "probes/cloudflare/d1-batch.ts",
         "probes/cloudflare/rowid.ts",
         "probes/cloudflare/rowid-worker.ts",

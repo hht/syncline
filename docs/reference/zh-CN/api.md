@@ -55,7 +55,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 | 选项 | 类型 | 说明 |
 |---|---|---|
 | `localOnly` | `{ tableName: drizzleTable }` | 只保存在这台设备上、从不同步的表。把表移入或移出这个列表可能清空它的行：见[表进出同步](edge-cases.md#表进出同步)。 |
-| `validation` | `Map<drizzleTable, StandardSchema>` | 每张表一个 schema，每次写入都会检查。它必须同步给出结果：返回 Promise 的 schema 会让写入失败；issue 的 `message` 不是文本，或 `path` 不是由文本、有限数、symbol 或装着其中之一的 `{ key }` 组成的数组，也会让写入失败。 |
+| `validation` | `Map<drizzleTable, StandardSchema>` | 每张表一个 schema，每次写入都会检查。键不是表，或者与 `schema` 或 `localOnly` 中同名的表不是同一个对象时，会抛错；其他名字的表会被忽略。它必须同步给出结果：返回 Promise 的 schema 会让写入失败；`issues` 有值但不是数组，或 issue 的 `message` 不是文本，或 `path` 不是由文本、有限数、symbol 或装着其中之一的 `{ key }` 组成的数组，也会让写入失败。 |
 | `readOnly` | `drizzleTable[]` | 只有云端写入的同步表。本地写入这些表会抛错并回滚。每张都必须在 `schema` 中，而且只能引用只读表，否则 `openSyncline` 抛错。在云端传同一个列表。 |
 | `retired` | `string[]` | 永久移出同步的表和列（`'table.column'`）。打开时删除已退役的列，以及某个空间上次打开时声明过的已退役的表：见[表进出同步](edge-cases.md#表进出同步)。在云端传同一个列表。已退役的名字永远不能再声明，无论在哪个列表里，还是用于你自己的表：请换个新名字。见[怎么修改表结构？](faq.md#怎么修改表结构) |
 | `discardPending` | `boolean` | `userID` 改变时丢弃上一个用户待上传的写入。见[切换用户](#切换用户)。 |
@@ -421,7 +421,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 ```
 
 - **`namespace`** 是你的 `SynclineSpace` 类的 Durable Object 命名空间。
-- **`verify(token)`** 对你接受的 token 返回 `{ space, expiresAt }`，`expiresAt` 为 epoch 毫秒；返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。JWT 可以用 [`jwtVerifier`](#jwtverifieroptions) 构建它。
+- **`verify(token)`** 对你接受的 token 返回 `{ space, expiresAt }`，`expiresAt` 为 epoch 毫秒；返回 `undefined` 表示拒绝。被拒绝的 token，以及 `expiresAt` 已过的 token，得到 401 应答。JWT 可以用 [`jwtVerifier`](#jwtverifieroptions) 构建它。
 - **拒绝 token 要返回 `undefined`，不要抛错。** 捕获你的 token 库对过期或无效 token 抛出的错误。除非你的 `fetch` 捕获了它，`verify` 抛出的错误得到的是 500 而不是 401 应答：设备的 `downloadError` 显示 500，Web 上只显示网络错误，你的 Worker 每次尝试都会记录一个未捕获的错误。
 - **`verify` 返回无法传递的 `space` 或 `expiresAt` 时它会抛错**：这是 `verify` 的错误。`space` 必须是非空文本，不含 NUL、换行、孤立代理，首尾没有空格或 Tab，否则把它带给对象的请求头装不下。`expiresAt` 必须是有限正数。
 - **任何来源的 Web 应用都能通过它同步。** 它应答浏览器的 CORS 预检请求，并允许任何来源读取它的响应。
@@ -546,9 +546,9 @@ export class SharedEntry extends SynclineSharedEntry<Env> {
 ```
 
 - **`route`** 是 `{ entry, broadcast, space, definition }`：你的入口、广播命名空间、共享空间的名字，以及它的 `SharedDefinition`。
-- **`verify(token)`** 对你接受的 token 返回 `{ buckets, expiresAt }`，返回 `undefined` 表示拒绝。被拒绝的 token 得到 401 应答。与 `forward` 相同，拒绝要返回 `undefined`，不要抛错。
+- **`verify(token)`** 对你接受的 token 返回 `{ buckets, expiresAt }`，返回 `undefined` 表示拒绝。被拒绝的 token，以及 `expiresAt` 已过的 token，得到 401 应答。与 `forward` 相同，拒绝要返回 `undefined`，不要抛错。
 - **`entry` 就是 `ctx.exports.<YourEntry>` 本身。** Syncline 以订阅作为 props 调用它，不带 props 访问入口会抛错。
-- **`buckets`** 是用户读取的桶：`[ruleName, ...params]`，文本列用字符串，整数列用数字。
+- **`buckets`** 是用户读取的桶：`[ruleName, ...params]`，文本列用字符串，整数列用数字。用户的访问权限没变时，为该用户的每个 token 返回相同的桶：设备的桶少了一个，就会[重新下载全部内容](edge-cases.md#从订阅去掉桶会重新下载全部内容)。
 - **`verify` 出错时它会抛错**：桶违反规则、桶超过 256 字节、订阅按 JSON 编码后超过 8,192 字节，或 `expiresAt` 不是有限正数。
 - **任何来源的 Web 应用都能通过它同步**，与 `forward` 相同。
 
