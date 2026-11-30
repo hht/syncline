@@ -38,7 +38,7 @@ const STEPS: &[Step] = &[
             "CREATE TABLE _syncline_owner (space TEXT PRIMARY KEY, owner TEXT NOT NULL)",
             // Synced tables declared at last open per space: triggers full refetch if a table left sync during app downgrade and re-enters
             "CREATE TABLE _syncline_declared (space TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (space, name))",
-            // Online checksum state: timestamp of last complete verification round, repair status after mismatch, next range start (next cursor from cloud to resume across app restarts), range row limit (halved on concurrent local modification), start of day window and spent row budget, and JSON ranges scheduled for repair
+            // Online checksum state: timestamp of last complete verification round, repair status after mismatch, next range start (next cursor from cloud to resume across app restarts), range row limit (halved when the database changes mid-range, doubled on moving on to the next range), start of day window and spent row budget, and JSON ranges scheduled for repair
             "CREATE TABLE _syncline_verified (space TEXT PRIMARY KEY, at INTEGER NOT NULL, repaired INTEGER NOT NULL, next TEXT, rows INTEGER, day INTEGER NOT NULL DEFAULT 0, spent INTEGER NOT NULL DEFAULT 0, ranges TEXT)",
             // Verified cloud space identity: recorded on initial sync, cleared on owner switch
             "CREATE TABLE _syncline_identity (space TEXT PRIMARY KEY, identity TEXT NOT NULL)",
