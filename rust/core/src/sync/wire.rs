@@ -63,13 +63,13 @@ fn base_ok(base: Option<&Cookie>) -> bool {
     base.is_none_or(cookie_ok)
 }
 
-/// Changes: clear only at start of first chunk (in the middle would discard previous changes, a cloud defect); drop does not specify both columns and range; primary key range has at least one column.
+/// Changes: clear only at start of first chunk (in the middle would discard previous changes, a cloud defect); drop does not specify both columns and range, and names at least one column if it names any; primary key range has at least one column.
 fn patch_ok(patch: &[Op]) -> bool {
     patch.iter().enumerate().all(|(index, op)| match op {
         Op::Clear => index == 0,
         Op::Drop { columns, range, .. } => match range {
             Some(range) => columns.is_none() && range_ok(range),
-            None => true,
+            None => columns.as_ref().is_none_or(|columns| !columns.is_empty()),
         },
         Op::Put { .. } | Op::Del { .. } => true,
     })
@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn drops_ranges_only_over_key_columns_and_never_with_columns() {
+    fn drops_ranges_only_over_key_columns_never_with_columns_and_at_least_one_column() {
         let drop = |range: &str| format!(r#"{{"op":"drop","table":"note","range":{range}}}"#);
         for range in [r#"{"key":["id"],"after":{"id":"a"},"until":{"id":"b"}}"#, r#"{"key":["id"]}"#] {
             assert!(pulled(&last(&drop(range))).is_ok(), "{range}");
@@ -249,5 +249,8 @@ mod tests {
         }
         let both = r#"{"op":"drop","table":"note","range":{"key":["id"]},"columns":["x"]}"#;
         assert!(pulled(&last(both)).is_err());
+        // Would build `json_remove(_extra, )`, which fails landing every time
+        assert!(pulled(&last(r#"{"op":"drop","table":"note","columns":["x"]}"#)).is_ok());
+        assert!(pulled(&last(r#"{"op":"drop","table":"note","columns":[]}"#)).is_err());
     }
 }
