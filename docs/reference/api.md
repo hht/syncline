@@ -434,7 +434,7 @@ Restores the private space `name` to the time `at`, in epoch milliseconds, withi
 
 ### `eraseSpace(namespace, name)`
 
-Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account. An empty `name` throws.
+Deletes everything the private space `name` stores in the cloud: its rows (including tables only the cloud has), its history, and the tasks it scheduled. Use it when a user deletes their account. An empty `name` throws. Don't delete the object's storage yourself with `ctx.storage.deleteAll()`: the running space goes on reading tables that are gone, failing every sync request until it restarts.
 
 - **Refuse the user's tokens first.** While `verify` accepts a token, writes still waiting on that device upload again and recreate their rows. A JWT stays valid until it expires, so have `verify` refuse the user from a list of erased users, such as a D1 table, for as long as their tokens last.
 - **Devices whose tokens are still accepted download everything again.** Their connections close, and the download removes the rows they hold.
@@ -481,7 +481,7 @@ export const shared = {
 | `shards` | Number of broadcast shards, default 16: a positive integer of at most 10,000, or `forwardShared` and the space throw. See [Shared spaces](limits.md#shared-spaces) before changing it. |
 | `chunkRows` | Modified rows between the saved points new devices start from, a positive integer, default 1,000; another value throws when the object starts. |
 
-- **`where`** is a static SQL predicate that reads columns of that table only.
+- **`where`** is a static SQL predicate that reads columns of that table only. Write text in single quotes: double quotes may hold only column names, and names before a dot, such as the table's, or the space throws when it starts.
 - **`by`** lists the bucket columns: synced columns of integer or text type, each once.
 - **A row belongs to bucket `[ruleName, ...byValues]`** when it satisfies `where` and none of its bucket columns is null.
 - **A rule needs a name and at least one table**, and its tables declare the same number of `by` columns, with the same types.

@@ -1,9 +1,9 @@
 import { drizzle } from 'drizzle-orm/durable-sqlite';
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test, vi } from 'vitest';
-import type { BucketRules } from '../../src/cloud/buckets.ts';
 import { Commits } from '../../src/cloud/commits.ts';
 import { decodePosition, landedAt } from '../../src/cloud/position.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk, Poke, Reset } from '../../src/protocol/messages.ts';
 import {

@@ -1,7 +1,8 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { defaultShards, maxShards } from '../cloud/broadcast.ts';
-import { type Bucket, type BucketRules, Buckets, subscriptionHash } from '../cloud/buckets.ts';
+import { type Bucket, Buckets, subscriptionHash } from '../cloud/buckets.ts';
 import { canonicalPosition } from '../cloud/position.ts';
+import type { BucketRules } from '../cloud/rules.ts';
 import type { Subscribed } from '../cloud/shared.ts';
 import { parsePullRequest, pullURL } from '../protocol/pull-url.ts';
 import { tablesOf } from '../tables/declaration.ts';

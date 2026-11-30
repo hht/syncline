@@ -81,12 +81,16 @@ impl Recorder {
     /// # Errors
     /// Foreign key references a table that is not synced; database read error.
     pub fn new(db: &Connection, config: Config) -> Result<Self, Error> {
-        let retired: HashSet<String> = config.retired.into_iter().collect();
+        // Retired names match ignoring ASCII case, as SQLite's: a column stored as `Runs` is retired as `runs`.
+        let retired: HashSet<String> = config.retired.iter().map(|name| name.to_ascii_lowercase()).collect();
         let mut known = HashMap::new();
         for table in &config.synced {
             let mut columns: Vec<String> = table.columns.iter().map(|column| column.name.clone()).collect();
             for column in column_names(db, &table.name)? {
-                if column != "_extra" && !retired.contains(&format!("{}.{column}", table.name)) && !columns.contains(&column) {
+                if column != "_extra"
+                    && !retired.contains(&format!("{}.{column}", table.name).to_ascii_lowercase())
+                    && !columns.contains(&column)
+                {
                     columns.push(column);
                 }
             }

@@ -63,21 +63,24 @@ pub fn declare(tables: &[Table]) -> Declaration {
 }
 
 /// Strips modifications to retired tables and columns from a slice of changes (used during local replay of pending writes); drops patch operations that only contain primary keys.
+/// Names match ignoring ASCII case: a pending write spells a name as stored when it was recorded, which a retired name gone from storage
+/// cannot be resolved to.
 #[must_use]
 pub fn without_retired<S: std::hash::BuildHasher>(
     changes: &[Change],
     retired: &HashSet<String, S>,
     declaration: &Declaration,
 ) -> Vec<Change> {
+    let retired: HashSet<String> = retired.iter().map(|name| name.to_ascii_lowercase()).collect();
     changes
         .iter()
-        .filter(|change| !retired.contains(change.table()))
+        .filter(|change| !retired.contains(&change.table().to_ascii_lowercase()))
         .filter_map(|change| {
             let kept = |table: &str, row: &Row| {
                 Row(row
                     .0
                     .iter()
-                    .filter(|(column, _)| !retired.contains(&format!("{table}.{column}")))
+                    .filter(|(column, _)| !retired.contains(&format!("{table}.{column}").to_ascii_lowercase()))
                     .cloned()
                     .collect())
             };

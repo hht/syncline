@@ -39,6 +39,20 @@ test('pushed write modifying retired tables and columns: drops those values, emi
   ]);
 });
 
+// A space created after a table or column was retired never stored it, so the retired name keeps the case it is written in, while a
+// device's pending write spells it as that device stored it.
+test('a pushed write naming a retired table or column under another case than the retired name drops those values and runs the rest', () => {
+  const cloud = cloudStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT)');
+  const space = new Space(cloud, [workbook], { retired: ['Tag', 'workbook.Runs'] });
+  const changes: Mutation['changes'] = [
+    { op: 'put', table: 'workbook', row: { id: 'w1', note: 'stamp', runs: 5 } },
+    { op: 'put', table: 'tag', row: { id: 't1' } },
+  ];
+  expect(space.push([{ client: 'c1', id: 1, changes }])?.lmids).toEqual({ c1: 1 });
+  expect(space.held()).toEqual([]);
+  expect(cloud.sql.exec('SELECT id, note FROM workbook').toArray()).toEqual([{ id: 'w1', note: 'stamp' }]);
+});
+
 test('a pushed patch left holding only its key once retired values are dropped is omitted, so a stored row failing checks does not hold it', () => {
   const parent = sqliteTable('parent', { id: text().primaryKey() });
   const child = sqliteTable('child', { id: text().primaryKey(), parent: text().references(() => parent.id) });

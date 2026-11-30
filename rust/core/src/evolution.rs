@@ -7,10 +7,10 @@
 use crate::effects::Effects;
 use crate::error::Error;
 use crate::shadow_tables::drop_shadow;
-use crate::sql::{column_names, literal, quote};
+use crate::sql::{column_names, quote};
 use crate::tables::Table;
 use crate::unknown_rows::{UnknownRows, clear_table};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use std::collections::HashSet;
 
 /// Ensures synced tables do not collide with local-only tables, and neither declares retired names (a name that meant another table
@@ -42,44 +42,8 @@ pub fn refuse_names(synced: &[Table], local_only: &[Table], retired: &HashSet<St
     Ok(())
 }
 
-/// Retired names (`table` or `table.column`) under the case their table and column are stored as, if stored: names ignore case, and
-/// devices installed before and after a release changing only the case store different names, yet share one retired list.
-///
-/// # Errors
-/// Database read error.
-pub fn stored_names(db: &rusqlite::Connection, retired: &[String]) -> rusqlite::Result<HashSet<String>> {
-    let stored = |sql: &str, name: &str| -> rusqlite::Result<String> {
-        Ok(db
-            .query_row(sql, [name], |row| row.get(0))
-            .optional()?
-            .unwrap_or_else(|| name.to_owned()))
-    };
-    retired
-        .iter()
-        .map(|name| {
-            let (table, column) = name
-                .split_once('.')
-                .map_or((name.as_str(), None), |(table, column)| (table, Some(column)));
-            let table = stored(
-                "SELECT name FROM pragma_table_list WHERE schema = 'main' AND name = ? COLLATE NOCASE",
-                table,
-            )?;
-            Ok(match column {
-                None => table,
-                Some(column) => {
-                    let sql = format!(
-                        "SELECT name FROM pragma_table_info({}) WHERE name = ? COLLATE NOCASE",
-                        literal(&table)
-                    );
-                    format!("{table}.{}", stored(&sql, column)?)
-                }
-            })
-        })
-        .collect()
-}
-
 /// Drops retired tables and columns: clears unknown rows from `_syncline_unknown`; physically drops synced tables and columns (tables with `_extra`),
-/// though only tables a space recorded at the last open, so it runs before spaces redeclare.
+/// though only tables a space recorded at the last open, so it runs before spaces redeclare. Names match ignoring ASCII case, as SQLite's.
 pub fn retire(db: &rusqlite::Connection, retired: &HashSet<String>) -> Result<(), Error> {
     for name in retired {
         let (table, column) = name
@@ -95,19 +59,21 @@ pub fn retire(db: &rusqlite::Connection, retired: &HashSet<String>) -> Result<()
         match column {
             None => {
                 // A table that left sync earlier may hold local-only writes since: its rows wait for an owner switch like those of any table that left sync
-                let recorded: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM _syncline_declared WHERE name = ?)", [table], |row| {
-                    row.get(0)
-                })?;
+                let recorded: bool = db.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM _syncline_declared WHERE name = ? COLLATE NOCASE)",
+                    [table],
+                    |row| row.get(0),
+                )?;
                 if !recorded {
                     continue;
                 }
                 // Drop partially pulled shadow tables: retired tables are no longer declared, so shadow tables will never be claimed
                 db.execute(&format!("DROP TABLE {}", quote(table)), [])?;
                 crate::shadow_tables::drop_shadow(db, table)?;
-                db.execute("DELETE FROM _syncline_columns WHERE name = ?", [table])?;
-                db.execute("DELETE FROM _syncline_declared WHERE name = ?", [table])?;
+                db.execute("DELETE FROM _syncline_columns WHERE name = ? COLLATE NOCASE", [table])?;
+                db.execute("DELETE FROM _syncline_declared WHERE name = ? COLLATE NOCASE", [table])?;
             }
-            Some(column) if columns.iter().any(|name| name == column) => {
+            Some(column) if columns.iter().any(|name| name.eq_ignore_ascii_case(column)) => {
                 // SQLite cannot drop indexed columns: drop indexes covering the column first (e.g. foreign key indexes created by Syncline)
                 let indexes: Vec<String> = db
                     .prepare(&format!("PRAGMA index_list({})", quote(table)))?
@@ -119,7 +85,7 @@ pub fn retire(db: &rusqlite::Connection, retired: &HashSet<String>) -> Result<()
                         .query_map([], |row| row.get::<_, Option<String>>("name"))?
                         .collect::<rusqlite::Result<Vec<_>>>()?
                         .iter()
-                        .any(|name| name.as_deref() == Some(column));
+                        .any(|name| name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(column)));
                     if covers {
                         db.execute(&format!("DROP INDEX {}", quote(&index)), [])?;
                     }

@@ -8,6 +8,8 @@ Bucket rules decide which rows of a shared space each device downloads. Read [Sh
 
 `where` is a SQL condition on one row. It can read only that row's columns: subqueries and other tables are refused when the space starts.
 
+Write text in single quotes, as in `status = 'draft'`. Double quotes may hold only column names, and names before a dot, such as the table's. SQLite reads `"draft"` as text only while no column is named `draft`, so the space refuses it when it starts. It refuses a function, collation, or type name in double quotes too, such as `COLLATE "nocase"`: write it without quotes.
+
 `where` must give the same answer every time it reads the same row, so it cannot call functions whose result changes over time, such as `random()`, `date('now')`, or `unixepoch()`. It cannot hold `LIKE` or `GLOB` patterns over 50 bytes either. The space refuses both when it starts, unless a condition before them skips them for a row whose columns are all null. It must also never fail on a row: see [A filter failing on a stored row stops its buckets](../reference/edge-cases.md#a-filter-failing-on-a-stored-row-stops-its-buckets).
 
 That matters when a child row should be visible only while its parent is. The child cannot look at the parent. Copy the deciding value onto every child, and change all copies in the same write.
@@ -110,7 +112,7 @@ Each rule with a `where` or `by` on a table adds one billed row write per insert
 
 Changing which rules cover a table makes every device download that whole table again. Devices keep showing the old rows until the new ones land.
 
-- Whitespace, letter case, and comments outside string literals don't count as a change.
+- These edits don't count as a change: a run of spaces, tabs, or line breaks outside quotes swapped for another, ASCII letter case outside single quotes, and a comment's text.
 - Adding or removing a rule on a table counts: the table is downloaded again.
 - After the deploy, the cloud [recounts the table](../reference/limits.md#shared-spaces).
 - Online devices [hear about the change late](../reference/edge-cases.md#online-devices-hear-about-changed-rules-late).

@@ -1,6 +1,6 @@
 {
   "name": "syncline",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Offline-first SQLite sync for Expo apps, backed by Cloudflare",
   "license": "Apache-2.0",
   "repository": {
@@ -89,7 +89,7 @@
   "peerDependencies": {
     "@tanstack/react-query": "^5.104.0",
     "drizzle-orm": "1.0.0-rc.6",
-    "expo": "~58.0.14",
+    "expo": "^58.0.14",
     "expo-background-task": "~58.0.11",
     "expo-task-manager": "~58.0.12",
     "jose": "^6.2.0",

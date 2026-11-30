@@ -193,6 +193,15 @@ test.for([
   });
 });
 
+// Durable Object SQL reads a double-quoted word naming no column as text, until a column of that name is added under the same filter.
+test('a filter holding text in double quotes refuses the start, and one naming its columns there starts', async () => {
+  await inSharedObject(async (start, storage) => {
+    expect(storage.sql.exec('SELECT "zz" AS v').one().v).toBe('zz');
+    expect(await start({ all: { project: { where: 'status = "draft"' } } })).toMatch('\\"project\\" holds \\"draft\\" in double quotes');
+    expect(await start({ all: { project: { where: `"status" = 'draft'` } } })).toBeUndefined();
+  });
+});
+
 // Trying a filter writes rows, rolled back but likely billed, so a restart tries only filters whose index is not built yet: a built one
 // passed, as the index carrying it was built after.
 test('a start does not try the filter of a rule whose index is built', async () => {

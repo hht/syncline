@@ -7,7 +7,7 @@ use super::{Device, Options};
 use crate::database::Database;
 use crate::effects::Effects;
 use crate::error::Error;
-use crate::evolution::{foreign, redeclare, retire, returning, stored_names, wipe};
+use crate::evolution::{foreign, redeclare, retire, returning, wipe};
 use crate::internal;
 use crate::owner;
 use crate::recorder::Recorder;
@@ -15,7 +15,7 @@ use crate::stage::Stage;
 use crate::synced_tables::SyncedTables;
 use crate::upload_queue::UploadQueue;
 use crate::verifier::Verifier;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl Device {
     /// Opens the device: prepares internal tables, upgrades local tables, verifies owner identity (clearing data on owner change), and discards incompatible staged chunks.
@@ -30,15 +30,15 @@ impl Device {
             discard_pending,
             checksum,
         } = options;
+        let retired: HashSet<String> = config.retired.iter().cloned().collect();
         let parts = (|| {
             let connection = db.connection();
-            let retired = stored_names(connection, &config.retired)?;
             internal::prepare(connection)?;
             let synced = SyncedTables::new(connection, &config.synced, "", &retired)?;
             let verifier = checksum.map(Verifier::new).transpose()?;
-            Ok((retired, synced, verifier))
+            Ok((synced, verifier))
         })();
-        let (retired, synced, verifier) = match parts {
+        let (synced, verifier) = match parts {
             Ok(parts) => parts,
             Err(error) => return Err((db, error)),
         };

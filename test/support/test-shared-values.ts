@@ -1,8 +1,9 @@
 import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect } from 'vitest';
-import { type Bucket, type BucketRules, Buckets, subscriptionHash } from '../../src/cloud/buckets.ts';
+import { type Bucket, Buckets, subscriptionHash } from '../../src/cloud/buckets.ts';
 import { canonicalPosition } from '../../src/cloud/position.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import type { Subscribed } from '../../src/cloud/shared.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Transaction } from '../../src/cloud/transaction.ts';

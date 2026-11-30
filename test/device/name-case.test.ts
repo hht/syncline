@@ -1,8 +1,9 @@
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
+import { Space } from '../../src/cloud/space.ts';
 import { Device } from '../support/test-device.ts';
-import { createWorkbook, tables } from '../support/test-schema.ts';
-import { deviceStorage } from '../support/test-storage.ts';
+import { createWorkbook, pulled, tables, workbook, write } from '../support/test-schema.ts';
+import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
 
 // SQLite table names are case-insensitive (ASCII), so names differing only by case name the same table: declarations refuse them as one
 // name, and must use the case a table is stored under.
@@ -83,3 +84,57 @@ test('a shared space cannot be opened under an empty name', () => {
   const device = new Device(deviceStorage(createWorkbook), tables);
   expect(() => device.shared('', [crayon])).toThrow('shared space name must not be empty');
 });
+
+// A release that declared a column as Runs stored it so, while a later release may retire it as runs.
+const workbookWithRuns = sqliteTable('workbook', { id: text().primaryKey(), note: text(), Runs: integer() });
+type Tx = Parameters<Parameters<typeof write>[1]>[0];
+const storedRuns = 'CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT, Runs INTEGER)';
+
+test("a column retired under another case than it is stored no longer counts toward its rows' size in the session dropping it", async () => {
+  // SQLite refuses to drop an indexed column, so the index covering it goes first, matched under either case.
+  const storage = deviceStorage(storedRuns, 'CREATE INDEX "workbook.Runs" ON workbook (Runs)');
+  new Device(storage, [workbookWithRuns], { owner: 'alice' }).close();
+  const device = new Device(storage, tables, { owner: 'alice', retired: ['workbook.runs'] });
+  // A row of exactly the 1,900,000 bytes a row may hold, counted over the columns the table still has.
+  const note = 'x'.repeat(1_900_000 - 'w1'.length);
+  await write(device, (tx) => tx.insert(workbook).values({ id: 'w1', note }));
+  expect(storage.sql.exec("SELECT name FROM pragma_table_info('workbook') WHERE name = 'Runs'").toArray()).toEqual([]);
+  expect(device.private.pending().map(({ changes }) => changes)).toEqual([[{ op: 'put', table: 'workbook', row: { id: 'w1', note } }]]);
+});
+
+const Tag = sqliteTable('Tag', { id: text().primaryKey() });
+
+test.for([
+  {
+    retired: 'workbook.runs',
+    declared: [workbookWithRuns],
+    pending: async (tx: Tx) => {
+      await tx.insert(workbookWithRuns).values({ id: 'w1', note: 'mine', Runs: 1 });
+    },
+  },
+  {
+    retired: 'tag',
+    declared: [workbook, Tag],
+    pending: async (tx: Tx) => {
+      await tx.insert(workbook).values({ id: 'w1', note: 'mine' });
+      await tx.insert(Tag).values({ id: 't1' });
+    },
+  },
+])(
+  'a pending write naming $retired, retired under another case, keeps its other changes when replayed after it is gone',
+  async ({ retired, declared, pending }) => {
+    const space = new Space(cloudStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT)'), tables);
+    const storage = deviceStorage(storedRuns);
+    const before = new Device(storage, declared, { owner: 'alice' });
+    await write(before, pending);
+    before.close();
+    new Device(storage, tables, { owner: 'alice', retired: [retired] }).close();
+    const device = new Device(storage, tables, { owner: 'alice', retired: [retired] });
+    space.mutate((tx) => tx.insert(workbook, { id: 'w2', note: 'theirs' }));
+    await device.private.receive(pulled(space, device));
+    expect(storage.sql.exec('SELECT id, note FROM workbook ORDER BY id').toArray()).toEqual([
+      { id: 'w1', note: 'mine' },
+      { id: 'w2', note: 'theirs' },
+    ]);
+  },
+);

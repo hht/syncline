@@ -6,8 +6,9 @@ import { type ExportOptions, Exports } from '../features/exports.ts';
 import type { Schema } from '../tables/table-definitions.ts';
 import { SpaceObject, type SpaceOptions } from './durable-object.ts';
 
-export type { Bucket, BucketRules } from '../cloud/buckets.ts';
+export type { Bucket } from '../cloud/buckets.ts';
 export type { SynclineEvent } from '../cloud/events.ts';
+export type { BucketRules } from '../cloud/rules.ts';
 export type { Transaction } from '../cloud/transaction.ts';
 export { d1Exporter } from '../features/d1.ts';
 export type { Exporter } from '../features/exports.ts';

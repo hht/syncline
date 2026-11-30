@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { type AnySQLiteColumn, integer, primaryKey, real, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { type AnySQLiteColumn, integer, primaryKey, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { type BucketRules, Buckets, boundBuckets, subscriptionHash } from '../../src/cloud/buckets.ts';
+import { Buckets, boundBuckets, subscriptionHash } from '../../src/cloud/buckets.ts';
+import type { BucketRules } from '../../src/cloud/rules.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Poke } from '../../src/protocol/messages.ts';
 import { queryOf } from '../../src/sqlite/storage.ts';
@@ -16,27 +17,6 @@ const schema = [
   'CREATE TABLE project (id TEXT PRIMARY KEY, status TEXT NOT NULL)',
   'CREATE TABLE doc (id TEXT PRIMARY KEY, project_id TEXT)',
 ];
-
-test('rejects real/float bucket columns when constructing rules (real string representations vary across SQLite versions and mismatch subscription formats)', () => {
-  const scored = sqliteTable('scored', { id: text().primaryKey(), score: real() });
-  expect(() => new Buckets([scored], { r: { scored: { by: ['score'] } } })).toThrow('bucket columns must be integer or text');
-});
-
-test('rejects rules without a name or tables, with bucket columns differing across tables, or naming a bucket column twice', () => {
-  expect(() => new Buckets([project], { '': { project: {} } })).toThrow('Bucket rule name must not be empty');
-  for (const name of ['a\u0000b', 'a\uD800b'])
-    expect(() => new Buckets([project], { [name]: { project: {} } })).toThrow('without a NUL or a lone surrogate');
-  expect(() => new Buckets([project], { empty: {} })).toThrow('Bucket rule "empty" contains no tables');
-  expect(() => new Buckets([project, doc], { org: { project: {}, doc: { by: ['project_id'] } } })).toThrow(
-    'table "doc" has (text) while other tables have (none)',
-  );
-  expect(() => new Buckets([project, doc], { org: { doc: { by: ['project_id'] }, project: {} } })).toThrow(
-    'table "project" has (none) while other tables have (text)',
-  );
-  // A bucket of such a rule would need its parameters to agree
-  const twice = { org: { doc: { by: ['project_id', 'project_id'] } } };
-  expect(() => new Buckets([project, doc], twice)).toThrow('Bucket rule "org" names a bucket column of "doc" twice');
-});
 
 // Cloudflare runs at most 100 KB of SQL in a statement, so every statement reading a row's buckets must fit with the most rules accepted.
 test('the most rules a table takes read, write, count, and pull its rows on Cloudflare limits, and one more is refused', () => {
@@ -158,21 +138,6 @@ test('rejects subscriptions violating rules (a bucket that is not [rule, ...para
   ).toEqual(['["org","a"]', '["org","b"]']);
 });
 
-test('rejects rules that are not a record of rules, a rule that is not a record of tables, and a table that is not a record of where and by', () => {
-  for (const rules of [null, 'org', 7])
-    expect(() => new Buckets([project], rules as never)).toThrow('rules must be a record of bucket rules');
-  expect(() => new Buckets([project], { org: null as never })).toThrow('Bucket rule "org" must be a record of tables');
-  const member = (value: unknown) => () => new Buckets([project], { org: { project: value as never } });
-  expect(member(null)).toThrow('Bucket rule "org" table "project" must be a record holding where and by');
-  expect(member({ where: "status = 'a'", filter: 'x', wher: 'y' })).toThrow(
-    'Bucket rule "org" table "project" holds filter, wher: only where and by are allowed',
-  );
-  for (const where of ['', ' \n', 'status = 1\u0000', 'a\uD800b', 7, null])
-    expect(member({ where })).toThrow('Bucket rule "org" table "project" where must be SQL text without a NUL or a lone surrogate');
-  for (const by of ['status', [7], ['status', 7], null])
-    expect(member({ by })).toThrow('Bucket rule "org" table "project" by must be an array of column names');
-});
-
 // Messages list every bucket column type, so an integrator can see which column differs.
 test('a rule or subscription bucket with several bucket columns names their types in order', () => {
   const task = sqliteTable('task', { id: text().primaryKey(), team: text(), rank: integer() });
@@ -196,30 +161,6 @@ test('a write leaving a row in an oversized bucket is refused, showing at most 1
   expect(() => boundBuckets('doc', ['["org","a"]', `["org","${'x'.repeat(300)}"]`])).toThrow(
     new Error(`Bucket for a row in doc exceeds 256 bytes: ["org","${'x'.repeat(92)}.`),
   );
-});
-
-// Quoted text cannot reference another table; a subquery written without spaces still does, a quoted name or literal touching its select.
-test('a filter may hold the word select inside literals and quoted names, and is refused with a subquery, also one whose select touches quoted text', () => {
-  for (const where of [
-    "status = 'select'",
-    "status = 'it''s select'",
-    '"select" = 1',
-    '"a""select" = 1',
-    '`select` = 1',
-    '[select] = 1',
-    'a$select = 1',
-    'äin = 1',
-  ])
-    expect(() => new Buckets([project], { org: { project: { where } } })).not.toThrow();
-  for (const where of [
-    'status IN (select status FROM doc)',
-    "status = (SELECT'published')",
-    'status = (select"status"FROM doc)',
-    "status = (select'a'from doc)",
-    'status IN (select[status]from doc)',
-    'status IN (select`status`from doc)',
-  ])
-    expect(() => new Buckets([project], { org: { project: { where } } })).toThrow('contains a subquery');
 });
 
 // A changed definition rescans the table for every device, so text that means the same must give the same definition.
@@ -263,6 +204,64 @@ test('check verifies filters of the one table it is given, reporting the SQLite 
   );
 });
 
+// Durable Object SQL reads a double-quoted word naming no column as text, until a column of that name is added: the filter then reads
+// the column under the same text, which neither rescans nor rebuilds its partial index. So double quotes may hold only column names.
+test('check refuses a double-quoted word naming no column of its table, matching names ignoring ASCII case only, and takes stored columns', () => {
+  const query = queryOf(cloudStorage(...schema));
+  // Columns of a cloud table, which the rules do not declare.
+  query('ALTER TABLE "project" ADD COLUMN "Hidden" TEXT');
+  query('ALTER TABLE "project" ADD COLUMN "kind" TEXT');
+  const check = (where: string) => () => new Buckets([project, doc], { r: { project: { where } } }).check(query, 'project');
+  for (const [where, word] of [
+    ['status = "Active"', 'Active'],
+    [`status = "it's"`, "it's"],
+    ['status = "a""b"', 'a"b'],
+    ['status = ""', ''],
+    ['"STATUS" = "Status "', 'Status '],
+    // SQLite folds ASCII case only, not the Kelvin sign.
+    ['kind = "\u212Aind"', '\u212Aind'],
+    ['status = "İd"', 'İd'],
+    // A table name reads as text unless it qualifies a column.
+    ['status = "project"', 'project'],
+    // The query sizing rows names its result bytes, which a filter would read there and as text elsewhere.
+    ['"bytes" > 0', 'bytes'],
+    // Function, collation, and type names name no column either.
+    ['status = \'a\' COLLATE "nocase"', 'nocase'],
+    ['"lower"(status) = \'a\'', 'lower'],
+  ] as const)
+    expect(check(where)).toThrow(
+      `Bucket rule "r" filter on "project" holds ${JSON.stringify(word)} in double quotes, which hold only column names and qualifiers: write text in single quotes, and a function, collation, or type name without quotes`,
+    );
+  for (const where of [
+    `"STATUS" = 'a'`,
+    `project.status = 'a'`,
+    `"project".status = 'a'`,
+    `"PROJECT" . "status" = 'a'`,
+    '"hidden" IS NULL',
+    '"Kind" IS NULL',
+    `status = '"Active"'`,
+    `status = 'a' -- "Active"\n`,
+    `status = 'a' /* "Active" */`,
+  ])
+    expect(check(where)).not.toThrow();
+});
+
+// Membership, lanes, and checks write a filter inside parentheses with more conditions after it, which a comment at its end must not hide.
+test('a filter ending in a line comment without a newline reads as written in checks, membership, and lanes', () => {
+  const query = queryOf(cloudStorage(...schema));
+  query("INSERT INTO project VALUES ('p1', 'a'), ('p2', 'b')");
+  const buckets = new Buckets([project], { r: { project: { where: "status = 'a' -- note", by: ['id'] } } });
+  buckets.check(query);
+  const ids = query(`SELECT ${buckets.membership('project')} AS buckets FROM project ORDER BY id`).map((row) => buckets.idsOf(row.buckets));
+  expect(ids).toEqual([['["r","p1"]'], []]);
+  const [lane] = buckets.lanes('project', ['["r","p1"]']);
+  expect(query(`SELECT id FROM project WHERE (${lane?.where}) AND 1`, ...(lane?.bindings ?? []))).toEqual([{ id: 'p1' }]);
+  // A block comment left open runs to the end of whatever follows it, so SQLite refuses it there.
+  expect(() => new Buckets([project], { r: { project: { where: "status = 'a' /* note" } } }).check(query)).toThrow(
+    /^Bucket rule "r" filter on "project" fails in SQLite: .*incomplete input/,
+  );
+});
+
 // SQLite takes at most 127 arguments per function, so membership nests rules 32 to an inner array.
 test('membership evaluates every rule of a table in more than one group, each bucket once', () => {
   const names = Array.from({ length: 33 }, (_, n) => `r${n}`);
@@ -284,7 +283,7 @@ test('an index name is the table prefix, the rule name, and a fingerprint that c
   const name = (table: BucketRules[string][string]) => new Buckets([doc], { org: { doc: table } }).indexes('doc')[0]?.name;
   expect(name({ where: "id = 'a'" })).toMatch(/^_syncline_bucket\.doc\.org\.[0-9a-f]+$/);
   expect(name({ where: "id = 'a'" })).toBe(name({ where: "id = 'a'" }));
-  // Read as the rule definition is, so an edit changing only spacing or the case of SQL outside string literals builds nothing again
+  // Read as the rule definition is, so an edit changing only spacing outside quotes or the case of SQL outside string literals builds nothing again
   expect(name({ where: "ID  =\n'a'" })).toBe(name({ where: "id = 'a'" }));
   expect(name({ where: "id = 'A'" })).not.toBe(name({ where: "id = 'a'" }));
   const names = [{ where: "id = 'a'" }, { where: "id = 'b'" }, { by: ['project_id'] }, { by: ['project_id'], where: "id = 'a'" }].map(name);

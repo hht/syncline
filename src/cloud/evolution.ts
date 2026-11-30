@@ -1,6 +1,6 @@
 import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Cookie } from '../protocol/messages.ts';
-import { foldCase, quote, tableColumns } from '../sqlite/sql.ts';
+import { quote } from '../sqlite/sql.ts';
 import type { Query, Storage } from '../sqlite/storage.ts';
 import { declare, refuseRetired, tableAndColumn } from '../tables/declaration.ts';
 import { tableName } from '../tables/table-definitions.ts';
@@ -63,11 +63,7 @@ export function evolve(
   record: (keys: Keys) => number,
   now = Date.now(),
 ) {
-  const retired = retire(
-    query,
-    declared.map((name) => storedName(query, name)),
-    now,
-  );
+  const retired = retire(query, declared, now);
   refuseRetired(tables, retired);
   return { retired, change: resync(query, tables, fresh, record) };
 }
@@ -93,19 +89,6 @@ export function evolveOnOpen(
   return { declaration: declare(tables), retired, entered: change.entered };
 }
 
-/**
- * Retired name (`table` or `table.column`) under the case its table and column are stored as, if stored: names ignore case, and
- * objects created before and after a release changing only the case store different names, yet share one retired list.
- */
-function storedName(query: Query, name: string) {
-  const [table, column] = tableAndColumn(name);
-  const [found] = query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE", table);
-  const stored = found ? String(found.name) : table;
-  if (column === undefined) return stored;
-  const columns = tableColumns(query, stored).map(({ name }) => String(name));
-  return `${stored}.${columns.find((name) => foldCase(name) === foldCase(column)) ?? column}`;
-}
-
 /** Records newly declared retired names and returns the combined set of declared and previously recorded names. */
 function retire(query: Query, declared: string[], now: number) {
   const recorded = query('SELECT name FROM _syncline_retired').map(({ name }) => String(name));
@@ -114,15 +97,16 @@ function retire(query: Query, declared: string[], now: number) {
 }
 
 /**
- * Returns the earliest due table drop past the grace period among retired synced tables still present in SQLite and not in keep. It never
- * returns a table of Syncline, the Durable Object, or SQLite, which a release taking such names may have recorded: dropping one would break
- * the space for good, or fail at every retry.
+ * Returns the earliest due table drop past the grace period among retired synced tables still present in SQLite and not in keep, under
+ * the name it is stored as: retired names match ignoring ASCII case, as SQLite's. It never returns a table of Syncline, the Durable
+ * Object, or SQLite, which a release taking such names may have recorded: dropping one would break the space for good, or fail at every
+ * retry.
  */
 export function nextDrop(query: Query, keep: string[]) {
   const [row] = query(
-    `SELECT r.name, r.at FROM _syncline_retired r JOIN sqlite_schema s ON s.type = 'table' AND s.name = r.name
-       WHERE r.name NOT IN (SELECT value FROM json_each(?)) AND NOT (r.name GLOB '_syncline_*' OR r.name GLOB '_cf_*' OR r.name GLOB 'sqlite_*')
-       ORDER BY r.at, r.name LIMIT 1`,
+    `SELECT s.name, r.at FROM _syncline_retired r JOIN sqlite_schema s ON s.type = 'table' AND s.name = r.name COLLATE NOCASE
+       WHERE s.name NOT IN (SELECT value FROM json_each(?)) AND NOT (s.name GLOB '_syncline_*' OR s.name GLOB '_cf_*' OR s.name GLOB 'sqlite_*')
+       ORDER BY r.at, s.name LIMIT 1`,
     JSON.stringify(keep),
   );
   return row && { name: String(row.name), at: Number(row.at) + retiredGrace };

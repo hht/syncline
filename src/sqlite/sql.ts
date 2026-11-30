@@ -75,13 +75,30 @@ export function readsElsewhere(condition: string) {
   return undefined;
 }
 
+/**
+ * The words a condition writes in double quotes, unescaped, skipping those inside string literals and comments and those before a dot,
+ * which qualify a name. SQLite reads any other such word naming no column as text, and Durable Object SQL keeps that on.
+ * Laws: a quoted name followed by anything but a dot comes back as written; one followed by a dot, or inside a string literal or a
+ * comment, never comes back. A comment or a byte order mark between a name and its dot is not seen through, so that name comes back.
+ * @see https://sqlite.org/quirks.html#double_quoted_string_literals_are_accepted
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/build/BUILD.sqlite3 (no SQLITE_DQS)
+ */
+export const doubleQuoted = (condition: string) =>
+  [...condition.matchAll(quoted)]
+    .filter(({ 0: token, index }) => token.startsWith('"') && !/^[ \t\n\f\r]*\./.test(condition.slice(index + token.length)))
+    .map(({ 0: token }) => token.slice(1, -1).replaceAll('""', '"'));
+
 /** `quoted` capturing each token, so splitting by it puts the tokens at odd indexes. */
 const tokens = new RegExp(`(${quoted.source})`);
 
 /**
  * Conservative condition normalization, so text SQLite reads the same does not mark rules changed: comments become a space, then
- * whitespace outside string literals collapses and the rest is lowercased (quoted identifiers too, as SQLite matches them ignoring
- * ASCII case). Idempotent; text differing in a string literal, or in what a comment hides or where it ends, stays different.
+ * whitespace outside quotes collapses and ASCII letters outside string literals are lowercased (quoted identifiers too, as SQLite matches
+ * them ignoring ASCII case only). Only space, tab, LF, FF, and CR collapse: a byte order mark, which SQLite reads as a space where a
+ * token starts and otherwise as part of the token it follows, stays as written, so an edit to one counts as a change.
+ * Idempotent; text differing in a string literal, in a quoted identifier's whitespace, in a character past ASCII, or in what a comment
+ * hides or where it ends, stays different.
+ * @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/tokenize.c (CC_SPACE, CC_ID, CC_BOM)
  */
 export const normalized = (condition: string) =>
   condition
@@ -89,9 +106,9 @@ export const normalized = (condition: string) =>
     .map((part, index) => (index % 2 === 1 && /^(?:--|\/\*)/.test(part) ? ' ' : part))
     .join('')
     .split(tokens)
-    .map((part, index) => (index % 2 === 1 && part.startsWith("'") ? part : part.replace(/\s+/g, ' ').toLowerCase()))
+    .map((part, index) => (index % 2 === 0 ? foldCase(part.replace(/[ \t\n\f\r]+/g, ' ')) : part.startsWith("'") ? part : foldCase(part)))
     .join('')
-    .trim();
+    .replace(/^ | $/g, '');
 
 /**
  * Builds an index on `columns` filtered by `where` over a copy of `table`'s columns taking a row of nulls, then rolls back, throwing what
