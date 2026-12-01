@@ -1,7 +1,7 @@
 //! Inbound cloud data parsed into exact types at the boundary: HTTP pull results, WebSocket notifications and hints; mismatches are errors, no guessing.
 //! Shape is validated by serde against `protocol` types (which also refuses numbers outside their type, such as a checksum beyond 32 bits or a float beyond `f64`);
 //! additional invariants not representable in types are checked here: numbers are non-negative safe integers, clear only at the beginning, primary key ranges have at least one column,
-//! drop does not specify both columns and ranges.
+//! drop does not specify both columns and ranges, the columns a drop or range names follow the rule declarations follow.
 //! What it should not know: where messages originate, how parsed data is used.
 
 use crate::change::MAX_SAFE_INTEGER;
@@ -63,20 +63,29 @@ fn base_ok(base: Option<&Cookie>) -> bool {
     base.is_none_or(cookie_ok)
 }
 
-/// Changes: clear only at start of first chunk (in the middle would discard previous changes, a cloud defect); drop does not specify both columns and range, and names at least one column if it names any; primary key range has at least one column.
+/// Changes: clear only at start of first chunk (in the middle would discard previous changes, a cloud defect); drop does not specify both columns and range, and names at least one column if it names any; primary key range has at least one column; the columns a drop or a range names follow the rule declarations follow.
 fn patch_ok(patch: &[Op]) -> bool {
     patch.iter().enumerate().all(|(index, op)| match op {
         Op::Clear => index == 0,
         Op::Drop { columns, range, .. } => match range {
             Some(range) => columns.is_none() && range_ok(range),
-            None => columns.as_ref().is_none_or(|columns| !columns.is_empty()),
+            None => columns
+                .as_ref()
+                .is_none_or(|columns| !columns.is_empty() && columns.iter().all(|column| name_ok(column))),
         },
         Op::Put { .. } | Op::Del { .. } => true,
     })
 }
 
 fn range_ok(range: &KeyRange) -> bool {
-    !range.key.is_empty()
+    !range.key.is_empty() && range.key.iter().all(|column| name_ok(column))
+}
+
+/// A column name declarations could hold: ASCII letters, digits, and underscores, not starting with a digit. The columns a drop or a
+/// range names reach JSON paths unescaped (`crate::sql::json_path`), where another character can fail every landing of the chunk.
+fn name_ok(name: &str) -> bool {
+    name.bytes().next().is_some_and(|first| !first.is_ascii_digit())
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn reset_ok(reset: &Reset) -> bool {
@@ -221,6 +230,24 @@ mod tests {
             assert!(pulled(&last(&put(value))).is_err(), "{value}");
         }
         assert!(pulled(&last(r#"{"op":"del","table":"note","key":{"id":[1]}}"#)).is_err());
+    }
+
+    #[test]
+    fn refuses_drop_and_range_columns_outside_the_declared_name_rule() {
+        let places = [
+            r#"{"op":"drop","table":"note","columns":["COLUMN"]}"#,
+            r#"{"op":"drop","table":"note","range":{"key":["COLUMN"]}}"#,
+        ];
+        for place in places {
+            for name in ["note", "_extra2", "Body_9"] {
+                assert!(pulled(&last(&place.replace("COLUMN", name))).is_ok(), "{place} {name}");
+            }
+            // Column names reach JSON paths unescaped, where a quote fails landing the chunk on every retry
+            for name in [r#"a\"b"#, "", r"a\u0000b", "é", "9lives", "a b", "a.b", "a$b"] {
+                let text = last(&place.replace("COLUMN", name));
+                assert!(pulled(&text).is_err(), "{text}");
+            }
+        }
     }
 
     #[test]
