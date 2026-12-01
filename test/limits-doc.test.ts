@@ -200,6 +200,7 @@ const outside = [
   'object storage such as R2',
   'a virtual table such as an FTS5 index',
   "an FTS5 index's internal tables",
+  "For an external content FTS5 index, run its `'rebuild'` command.",
   'such as `text({ length: 40 })`',
   'a boolean, null, or a `Uint8Array`',
   // Measured on Durable Objects, comparing tables with and without rowids.

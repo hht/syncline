@@ -244,6 +244,7 @@ fn noted(connection: &mut Connection) -> rusqlite::Result<Noted> {
         if let Some(tables) = noting.lock().unwrap_or_else(PoisonError::into_inner).as_mut()
             && database == "main"
             && !table.starts_with("_syncline_")
+            && !tables.contains(table)
         {
             tables.insert(table.to_owned());
         }
