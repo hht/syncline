@@ -8,6 +8,12 @@ English | [简体中文](zh-CN/faq.md)
 
 Yes. Reads and writes go to the local database. Writes upload when the device is back online.
 
+### Does it sync as soon as the network is back?
+
+Not always at once. After a connection drops, the device retries at random times, waiting longer after each failure up to a cap. See [Timing](limits.md#timing).
+
+To reconnect at once, call `reconnect()` when your network listener reports that the device went from offline to online, such as `addNetworkStateListener` from `expo-network`. Call it only on that change: `reconnect()` also drops a working connection. It reconnects only the space you call it on, so call it on each open shared space too.
+
 ### What happens when two devices edit the same row?
 
 The cloud applies writes column by column, in the order they arrive. If both devices change the same column, the later write wins. Changes to different columns are both kept.
