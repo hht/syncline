@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import UIKit
 
 /// Bridges JavaScript and the native Rust sync engine (`rust/native`).
 ///
@@ -6,14 +7,23 @@ import ExpoModulesCore
 /// responses and forwards them to JavaScript via `message` events. When null is returned (database closed), the reader thread
 /// frees the handle. Database files are stored under `Application Support/Syncline` (backed up with app data).
 /// Closes all active databases when the module is destroyed on JS reload during development.
+/// While any database has writes not yet confirmed, holds a background task so the app keeps running for a while after it leaves the
+/// foreground, until they upload or the system takes the time back. It asks as soon as writes are pending, foreground included: the system
+/// grants the request asynchronously, so asking only on leaving the foreground may come too late.
 /// What this class must not know: Payload contents inside calls and responses.
 /// @see https://docs.expo.dev/modules/module-api/
 /// @see https://developer.apple.com/documentation/foundation/filemanager/searchpathdirectory/applicationsupportdirectory
+/// @see https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time
 public class SynclineModule: Module {
   /// Active database handles keyed by JavaScript handle ID; mutations and access are protected by lock.
   private var handles: [Int: OpaquePointer] = [:]
   private var next = 0
   private let lock = NSLock()
+  /// Handles of databases with writes not yet confirmed; read and changed on the main thread, as is `task`.
+  private var pending: Set<Int> = []
+  private var task = UIBackgroundTaskIdentifier.invalid
+  /// The system took back the background time; asking again waits until the app returns to the foreground.
+  private var expired = false
 
   public func definition() -> ModuleDefinition {
     Name("Syncline")
@@ -34,6 +44,7 @@ public class SynclineModule: Module {
         }
         self?.lock.withLock { _ = self?.handles.removeValue(forKey: id) }
         syncline_free(handle)
+        DispatchQueue.main.async { self?.hold(id, false) }
       }
       reader.name = "syncline-reader"
       reader.start()
@@ -44,6 +55,15 @@ public class SynclineModule: Module {
       lock.withLock {
         if let opened = handles[handle] { syncline_send(opened, call) }
       }
+    }
+
+    Function("hold") { (handle: Int, pending: Bool) in
+      DispatchQueue.main.async { self.hold(handle, pending) }
+    }
+
+    OnAppEntersForeground {
+      expired = false
+      settle()
     }
 
     AsyncFunction("remove") { (name: String) in
@@ -57,6 +77,29 @@ public class SynclineModule: Module {
     OnDestroy {
       lock.withLock {
         for handle in handles.values { syncline_shutdown(handle) }
+      }
+    }
+  }
+
+  /// Records whether a database has pending writes.
+  /// A report can arrive after the database closed, as JavaScript hears earlier messages late: its reader thread removed the handle
+  /// before queuing the release, so a late report finds it gone and is not recorded.
+  private func hold(_ handle: Int, _ waiting: Bool) {
+    if waiting, lock.withLock({ handles[handle] != nil }) { pending.insert(handle) } else { pending.remove(handle) }
+    settle()
+  }
+
+  /// Holds a background task while any database has pending writes, and releases it once none has.
+  private func settle() {
+    if pending.isEmpty, task != .invalid {
+      UIApplication.shared.endBackgroundTask(task)
+      task = .invalid
+    } else if !pending.isEmpty, task == .invalid, !expired {
+      // Captures self strongly: after OnDestroy, the module must live until a reader's release ends the task.
+      task = UIApplication.shared.beginBackgroundTask(withName: "Syncline upload") {
+        UIApplication.shared.endBackgroundTask(self.task)
+        self.task = .invalid
+        self.expired = true
       }
     }
   }

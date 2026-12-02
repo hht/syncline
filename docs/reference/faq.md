@@ -55,6 +55,8 @@ Use a shared space. The cloud writes the data, and each device downloads the par
 
 Yes, on iOS and Android. Use `defineBackgroundSync` and `startBackgroundSync` from `syncline/expo/background`.
 
+On iOS, while writes are pending, the app also keeps running for a while after the user leaves it, so they can finish uploading. iOS decides how long. A write still waiting out its `uploadDelay` when that time ends uploads the next time the app runs.
+
 ### Can I use Expo Go?
 
 No. Syncline needs a [development build](https://docs.expo.dev/develop/development-builds/introduction/).

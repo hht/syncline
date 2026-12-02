@@ -7,9 +7,11 @@ export function fakeNative(core: {
   start(name: string): unknown;
   send(handle: number, call: string): void;
   remove?(name: string): Promise<void>;
+  hold?(handle: number, pending: boolean): void;
 }) {
   let listener: (message: Message) => void = () => undefined;
   const module = {
+    hold: () => undefined,
     ...core,
     addListener: (_: string, added: typeof listener) => {
       listener = added;

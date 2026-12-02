@@ -7,16 +7,21 @@ import { openSyncline, syncOnce } from '../../src/expo/native.ts';
 const started: string[] = [];
 const removed: string[] = [];
 const sent: Record<string, unknown>[] = [];
+/** Whether each handle has pending writes, in the order the native module was told. */
+const holds: [number, boolean][] = [];
 const native = await vi.hoisted(async () =>
   (await import('../support/test-native.ts')).fakeNative({
     start: (name: string) => started.push(name),
     send: (_: number, call: string) => sent.push(JSON.parse(call)),
     remove: async (name: string) => void removed.push(name),
+    hold: (handle: number, pending: boolean) => holds.push([handle, pending]),
   }),
 );
 /** Names of the native modules required. */
 const loads = vi.hoisted((): string[] => []);
+const platform = vi.hoisted(() => ({ OS: 'ios' }));
 vi.mock('expo', () => ({
+  Platform: platform,
   requireNativeModule: (name: string) => {
     loads.push(name);
     return native.module;
@@ -91,4 +96,34 @@ test('the native module is required once, by the name the iOS and Android module
   open('native-first');
   open('native-second');
   expect(loads).toEqual(['Syncline']);
+});
+
+/** Opens a database and returns its handle and a function delivering a status of its private space with this many pending writes. */
+function pendingOf(name: string) {
+  open(name);
+  const handle = started.length;
+  const status = (pending: number) =>
+    native.deliver({ handle, data: JSON.stringify([{ type: 'status', channel: '', status: { pending } }]) });
+  return { handle, status };
+}
+
+test('on iOS, the native module hears only when a database starts and stops having pending writes, to keep the app running after it leaves the foreground until they upload', () => {
+  holds.length = 0;
+  const { handle, status } = pendingOf('native-hold');
+  for (const pending of [0, 2, 1, 3, 0, 0, 1]) status(pending);
+  expect(holds).toEqual([
+    [handle, true],
+    [handle, false],
+    [handle, true],
+  ]);
+});
+
+test('on Android, the native module is never told about pending writes', () => {
+  holds.length = 0;
+  platform.OS = 'android';
+  const { status } = pendingOf('native-hold-android');
+  status(1);
+  status(0);
+  platform.OS = 'ios';
+  expect(holds).toEqual([]);
 });

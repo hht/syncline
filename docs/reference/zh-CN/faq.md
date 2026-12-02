@@ -57,6 +57,8 @@
 
 iOS 和 Android 可以。使用 `syncline/expo/background` 中的 `defineBackgroundSync` 和 `startBackgroundSync`。
 
+在 iOS 上，有待上传的写入时，用户离开应用后应用还会继续运行一段时间，让它们传完。时长由 iOS 决定。这段时间结束时仍在等待 `uploadDelay` 的写入，会在应用下次运行时上传。
+
 ### 能用 Expo Go 吗？
 
 不能。Syncline 需要[开发构建](https://docs.expo.dev/develop/development-builds/introduction/)。

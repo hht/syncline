@@ -1,4 +1,4 @@
-import { requireNativeModule } from 'expo';
+import { Platform, requireNativeModule } from 'expo';
 import { Client, type Received } from './client.ts';
 import { OpenDatabases } from './open-databases.ts';
 import { type OpenOptions, type Schema, type Syncline, syncline } from './syncline.ts';
@@ -21,6 +21,11 @@ type SynclineModule = {
   send(handle: number, call: string): void;
   /** Deletes the database file (the database must be closed first). */
   remove(name: string): Promise<void>;
+  /**
+   * iOS only: whether the database has writes not yet confirmed, sent when that changes. While any database has them, the module holds a
+   * background task, so the app keeps running for a while after it leaves the foreground, until they upload or the time runs out.
+   */
+  hold(handle: number, pending: boolean): void;
   addListener(event: 'message', listener: (event: { handle: number; data: string }) => void): { remove(): void };
 };
 
@@ -85,6 +90,15 @@ function open<S extends Schema>(options: OpenOptions<S>) {
     },
     options.token,
   );
+  if (Platform.OS === 'ios') {
+    let holding = false;
+    main.onStatus(({ pending }) => {
+      // Pending writes are counted by a started core thread, so the handle exists whenever any are reported.
+      if (pending > 0 === holding || handle === undefined) return;
+      holding = !holding;
+      module.hold(handle, holding);
+    });
+  }
   // A database that could not open (e.g. PendingWritesError) is closed, so the app can open the name again (e.g. with discardPending).
   client.opening.catch(() => close().catch(() => undefined));
   return instance;
