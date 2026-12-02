@@ -1,9 +1,9 @@
 import { Platform } from 'expo';
 import { addExpirationListener, BackgroundTaskResult, registerTaskAsync, unregisterTaskAsync } from 'expo-background-task';
 import { defineTask } from 'expo-task-manager';
+import { syncOnce } from '../expo/native.ts';
+import type { OpenOptions } from '../expo/syncline.ts';
 import { report } from '../listeners.ts';
-import { syncOnce } from './native.ts';
-import type { OpenOptions } from './syncline.ts';
 
 /**
  * Runs background synchronization when the app is not in the foreground.

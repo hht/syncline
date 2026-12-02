@@ -2,7 +2,7 @@
   "forbidden": [
     {
       "name": "device-not-cloud",
-      "comment": "Device JS entry points and bindings (under expo/ and react/) must not import cloud code or pluggable features via any path: Metro does not tree-shake, so imported code would be bundled into mobile apps, and every TypeScript feature runs in the cloud (device features live in the Rust core).",
+      "comment": "Device JS entry points and bindings (under expo/ and react/) must not import cloud code or pluggable features via any path: Metro does not tree-shake, so imported code would be bundled into every app, while a feature reaches an app only through its own entry point (such as background sync).",
       "severity": "error",
       "from": {
         "path": "^src/(expo|react)/[^/]+\\.ts$"
@@ -14,7 +14,7 @@
     },
     {
       "name": "core-not-features",
-      "comment": "Core code must not import pluggable features (under src/features/: checksums, exports): the core defines interfaces, while cloud features are wired by the entry assembly root (cloudflare/index.ts) and device features live in the Rust core. The core works completely without them (only tests verifying checksums wire them).",
+      "comment": "Core code must not import pluggable features (under src/features/: checksums, exports, background sync): the core defines interfaces, while cloud features are wired by the entry assembly root (cloudflare/index.ts) and the others are entry points of their own. The core works completely without them (only tests verifying checksums wire them).",
       "severity": "error",
       "from": {
         "path": "^src/",

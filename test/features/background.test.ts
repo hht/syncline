@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { defineBackgroundSync, startBackgroundSync, stopBackgroundSync } from '../../src/expo/background.ts';
 import type { OpenOptions, Schema } from '../../src/expo/syncline.ts';
+import { defineBackgroundSync, startBackgroundSync, stopBackgroundSync } from '../../src/features/background.ts';
 import { captureReported } from '../support/test-errors.ts';
 
 // Background sync as the operating system runs it: the task scheduler and the native core are fakes (neither runs in Node).
