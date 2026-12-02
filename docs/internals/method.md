@@ -11,8 +11,8 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 | Tier | Modules | Evidence required |
 |---|---|---|
 | C, state and concurrency | Pushes, pulls, fanout, broadcast, and scheduling (`src/cloud/`, `src/cloudflare/`); the device sync state machine (`rust/core/`) | Everything below, plus a TLA+ model, a conformance check between model and code, and seeded simulation |
-| B, single-machine logic | Message and position parsing (`src/protocol/`), table declarations, keys, and validation (`src/tables/`), bucket rules (`src/cloud/rules.ts`, `src/cloud/buckets.ts`), option parsing (`src/expo/opening.ts`), exports and checksums (`src/features/`) | Static checks, boundary tests, plus laws tested with fast-check |
-| A, glue | Platform shells and bindings (`src/expo/` other than `opening.ts`, `src/react/`, `ios/`, `android/`) | Static checks, boundary tests, and platform tests |
+| B, single-machine logic | Message and position parsing (`src/protocol/`), table declarations, keys, and validation (`src/tables/`), bucket rules (`src/cloud/rules.ts`, `src/cloud/buckets.ts`), option parsing (`src/expo/opening.ts`), exports and checksums (`src/features/` other than `background.ts`) | Static checks, boundary tests, plus laws tested with fast-check |
+| A, glue | Platform shells and bindings (`src/expo/` other than `opening.ts`, `src/features/background.ts`, `src/react/`, `ios/`, `android/`) | Static checks, boundary tests, and platform tests |
 
 ## Budgets and where each check runs
 

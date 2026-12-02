@@ -57,7 +57,7 @@
     "./react": "./src/react/index.ts",
     "./cloudflare": "./src/cloudflare/index.ts",
     "./cloudflare/jwt": "./src/features/jwt.ts",
-    "./expo/background": "./src/expo/background.ts"
+    "./expo/background": "./src/features/background.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.14",
