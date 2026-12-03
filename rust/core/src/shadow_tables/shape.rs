@@ -1,11 +1,11 @@
 //! Recreates shadow tables matching synced tables in the database: column order, types, default values,
-//! primary key, and STRICT all match, indexes are recreated with generation suffixes;
+//! primary key, and STRICT all match, indexes are recreated with their columns' collations and order under generation suffixes;
 //! represents table shape in database (used to verify shadow table compatibility).
 //! What it should not know: what writes into shadow tables or when they swap in.
 
 use super::{shadow_of, shadowed};
 use crate::sql::{quote, quote_all};
-use crate::tables::indexes::{generation_base, indexes_on};
+use crate::tables::indexes::{IndexedColumn, generation_base, indexes_on};
 use rusqlite::Connection;
 use std::collections::{BTreeSet, HashSet};
 
@@ -36,8 +36,8 @@ fn strict(db: &Connection, table: &str) -> rusqlite::Result<bool> {
     db.query_row(&format!("PRAGMA table_list({})", quote(table)), [], |row| row.get("strict"))
 }
 
-/// Indexed column groups on a table, one per unique column set (after rollback to earlier release, duplicate indexes on same columns may exist): index name and columns
-fn indexed(db: &Connection, table: &str) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
+/// Indexes on a table, one per unique column list with collations and order (after rollback to earlier release, duplicate indexes on same columns may exist): index name and columns
+fn indexed(db: &Connection, table: &str) -> rusqlite::Result<Vec<(String, Vec<IndexedColumn>)>> {
     let mut seen = HashSet::new();
     let mut indexes = Vec::new();
     for index in indexes_on(db, table)? {
@@ -48,8 +48,8 @@ fn indexed(db: &Connection, table: &str) -> rusqlite::Result<Vec<(String, Vec<St
     Ok(indexes)
 }
 
-/// Table shape in database: columns (order, type, `not_null`, default, `primary_key`), STRICT flag, and indexed column sets; shadow table only swaps in when shapes match
-type Shape = (Vec<(String, String, bool, Option<String>, i64)>, bool, BTreeSet<Vec<String>>);
+/// Table shape in database: columns (order, type, `not_null`, default, `primary_key`), STRICT flag, and indexed column lists; shadow table only swaps in when shapes match
+type Shape = (Vec<(String, String, bool, Option<String>, i64)>, bool, BTreeSet<Vec<IndexedColumn>>);
 
 pub(super) fn shape_of(db: &Connection, table: &str) -> rusqlite::Result<Shape> {
     let columns = columns_of(db, table)?
@@ -114,7 +114,12 @@ fn copy_indexes(db: &Connection, table: &str, shadow: &str) -> rusqlite::Result<
         }
         let index = format!("{base}#{generation}");
         db.execute(
-            &format!("CREATE INDEX {} ON {} ({})", quote(&index), quote(shadow), quote_all(&columns)),
+            &format!(
+                "CREATE INDEX {} ON {} ({})",
+                quote(&index),
+                quote(shadow),
+                columns.iter().map(IndexedColumn::sql).collect::<Vec<_>>().join(", ")
+            ),
             [],
         )?;
         names.insert(index.to_ascii_lowercase());
