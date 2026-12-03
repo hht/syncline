@@ -54,7 +54,7 @@ A primary key that is too long fails the write with `ValidationError`.
 
 Breaking a rule throws when the app opens the database, except two indexes sharing a name, which fail opening the same way as a changed storage type.
 
-An index whose name, ignoring case, another index in the database already holds, such as an index of another space or one your app created, is not created, and its table goes without it. A full download renames the indexes it copies, adding `#` and digits; an index whose own name ends that way is not recognized afterwards, so a later change to its columns leaves the old index beside the new one.
+An index whose name, ignoring case, another index in the database already holds, such as an index of another space, one your app created, or one you no longer declare, is not created, and its table goes without it. An index you stop declaring stays in the database, as does the index on the first column of a foreign key you remove. A full download renames the indexes it copies, adding `#` and digits; an index whose own name ends that way is not recognized afterwards, so a later change to its columns leaves the old index beside the new one.
 
 ### Values
 
