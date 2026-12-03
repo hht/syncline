@@ -4,7 +4,7 @@
 //! plus new table in a single transaction.
 //! Shadow table `_syncline_shadow_<table>` mirrors the schema of the synced table in the database:
 //! column order, types, default values, primary key, and STRICT all match (local write changesets
-//! identify columns by ordinal index), and indexes are recreated by column with a generation suffix
+//! identify columns by ordinal index), and indexes are recreated by column, with each column's collation and order, under a generation suffix
 //! (table rename does not rename explicit indexes, and identical names across generations would collide).
 //! During swap, drops old table (along with its indexes and triggers) and renames shadow table; caller
 //! rolls back entire landing on error.

@@ -54,7 +54,7 @@ A primary key that is too long fails the write with `ValidationError`.
 
 Breaking a rule throws when the app opens the database, except two indexes sharing a name, which fail opening the same way as a changed storage type.
 
-An index whose name, ignoring case, another index in the database already holds, such as an index of another space or one your app created, is not created, and its table goes without it. A full download renames the indexes it copies, adding `#` and digits; an index whose own name ends that way is not recognized afterwards, so a later change to its columns leaves the old index beside the new one.
+An index whose name, ignoring case, another index in the database already holds, such as an index of another space, one your app created, or one you no longer declare, is not created, and its table goes without it. An index you stop declaring stays in the database, as does the index on the first column of a foreign key you remove. A full download renames the indexes it copies, adding `#` and digits; an index whose own name ends that way is not recognized afterwards, so a later change to its columns leaves the old index beside the new one.
 
 ### Values
 
@@ -113,7 +113,7 @@ The cloud holds a pushed write it cannot run, for example one breaking a rule ab
 - A first download needs about 1.1 times the final database size in free disk space.
 - Downloading everything again over existing data needs about 2 times.
 - An interrupted download resumes from where it stopped.
-- When a full download that arrives in several parts finishes, triggers the app created on synced tables are dropped, and the rows it brings in do not fire them. What your triggers keep in step no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated.
+- When a full download that arrives in several parts finishes, triggers the app created on synced tables are dropped, and the rows it brings in do not fire them. What your triggers keep in step no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
 
 ### After a cloud deploy
 

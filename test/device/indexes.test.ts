@@ -77,3 +77,53 @@ test('a full download names shadow indexes apart from indexes of other tables wh
   expect(storage.sql.exec('SELECT id FROM sheet').toArray()).toEqual([{ id: 's1' }]);
   expect(named(storage)).toEqual(['workbook_day#1', 'workbook_day#2']);
 });
+
+const byNote = sqliteTable('workbook', { id: text().primaryKey(), note: text(), day: integer() }, (table) => [
+  index('workbook_note').on(table.note),
+]);
+/** How SQLite runs the query on the device database. */
+const plan = (storage: ReturnType<typeof deviceStorage>, query: string) =>
+  storage.sql
+    .exec(`EXPLAIN QUERY PLAN ${query}`)
+    .toArray()
+    .map(({ detail }) => String(detail));
+
+test("an index the app created over a declared index's columns under another collation does not stand in for it", () => {
+  const storage = deviceStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY NOT NULL, note TEXT, day INTEGER)');
+  storage.sql.exec('CREATE INDEX app_note ON workbook (note COLLATE NOCASE)');
+  new Device(storage, [byNote]).close();
+  expect(plan(storage, "SELECT id FROM workbook WHERE note = 'a'")).toEqual(['SEARCH workbook USING INDEX workbook_note (note=?)']);
+});
+
+test('a full download keeps the collation and order of the indexes it copies, beside a declared index over the same columns', async () => {
+  const storage = deviceStorage();
+  new Device(storage, [byNote]).close();
+  storage.sql.exec('CREATE INDEX app_note ON workbook (note COLLATE NOCASE DESC)');
+  const device = new Device(storage, [byNote]);
+  for (const message of download([put('workbook', 'w1')])) await device.private.receive(message);
+  device.close();
+  expect(plan(storage, "SELECT id FROM workbook WHERE note = 'a'")).toEqual(['SEARCH workbook USING INDEX workbook_note#1 (note=?)']);
+  expect(plan(storage, 'SELECT id FROM workbook ORDER BY note COLLATE NOCASE DESC')).toEqual(['SCAN workbook USING INDEX app_note#1']);
+});
+
+test('a declared index over a column with its own collation stays as stored across opens', () => {
+  const storage = deviceStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY NOT NULL, note TEXT COLLATE NOCASE, day INTEGER)');
+  new Device(storage, [byNote]).close();
+  const version = () => storage.sql.exec('PRAGMA schema_version').toArray();
+  const before = version();
+  new Device(storage, [byNote]).close();
+  expect(version()).toEqual(before);
+});
+
+test('a full download staged with indexes under other collations and orders resumes after reopening', async () => {
+  const storage = deviceStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY NOT NULL, note TEXT COLLATE NOCASE, day INTEGER)');
+  storage.sql.exec('CREATE INDEX app_note ON workbook (note COLLATE NOCASE DESC)');
+  const device = new Device(storage, [byNote]);
+  const chunks = download([put('workbook', 'w1')]);
+  for (const message of chunks.slice(0, 1)) await device.private.receive(message);
+  device.close();
+  const reopened = new Device(storage, [byNote]);
+  expect(reopened.private.staging()).toBe(true);
+  for (const message of chunks.slice(1)) await reopened.private.receive(message);
+  expect(storage.sql.exec('SELECT id FROM workbook').toArray()).toEqual([{ id: 'w1' }]);
+});
