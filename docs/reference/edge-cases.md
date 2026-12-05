@@ -32,6 +32,12 @@ A table that leaves the private space without being retired keeps its rows until
 
 Retiring a table drops it only if some space declared it when that space last opened. Pending writes do not stop it.
 
+### A retired column your own view, trigger, index, or constraint references stays
+
+SQLite cannot drop a column that something of your own references: a view, a trigger, a partial or expression index, or a `UNIQUE`, `CHECK`, or generated column constraint. Opening then keeps the column and its values, no longer synced, and reports it on the first such open. Rows updated since keep their value in it. New rows hold the column's default, as do rows a full download, or a download of part of a table again after a failed checksum, writes anew. Drop or change what references it, and the next open drops the column.
+
+While it stays, a constraint of your own on the column applies to rows that hold its default. Declared `NOT NULL` without a default, it refuses every insert; declared `UNIQUE`, it refuses a second row with the same default. Your app's writes then fail, and rows the cloud sends are [set aside](#a-value-the-local-column-cannot-hold-is-set-aside).
+
 ### A table a shared space stops declaring is wiped
 
 A table a shared space stops declaring is wiped when that space opens. So is a table that turns local-only from a shared space.
@@ -94,6 +100,14 @@ If another program has the database file open, such as a second SQLite library r
 ### An app that keeps writing without ever syncing eventually cannot download
 
 An app that writes on about 48,000 launches without ever syncing can no longer download.
+
+### A device offline while rows change again and again downloads more than everything
+
+A device that comes back while the cloud still holds the history since it left downloads the changes, not everything. Each part of that download carries the current value of every row changed in the history it covers, so a row changed many times can arrive once per part. When a few rows change very often, such as a counter, this can be far larger than downloading everything; the history the cloud keeps bounds it.
+
+### A full download restarts while the space writes more history than it keeps
+
+A full download arrives in parts. If the space writes more changes during it than the history the cloud keeps, as in [Cloud storage](limits.md#cloud-storage), the download starts over. It finishes once writes slow down; a single private space rarely writes that much.
 
 ### An app update during a download can restart it
 

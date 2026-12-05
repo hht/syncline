@@ -69,6 +69,15 @@ pub struct Host {
     agent: ureq::Agent,
 }
 
+/// Text a panic was raised with, or empty when it carried something else.
+pub fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
 impl Host {
     pub fn new(path: PathBuf, ticket: files::Ticket, events: Sender<Event>, outbox: Arc<Outbox>) -> Host {
         Host {
@@ -94,11 +103,7 @@ impl Host {
         // Close database and release ticket before delivering broken, ensuring immediate deletion succeeds.
         drop(self);
         if let Err(panic) = served {
-            let message = panic
-                .downcast_ref::<&str>()
-                .map(|text| (*text).to_owned())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_default();
+            let message = panic_message(panic.as_ref());
             outbox.push([json!({ "type": "broken", "message": format!("Syncline sync thread panicked: {message}") }).to_string()]);
         }
         outbox.finish();

@@ -9,12 +9,13 @@ use crate::error::Error;
 use crate::protocol::{Checksum, ChecksumPart, PullRange};
 use rusqlite::Connection;
 use rusqlite::types::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Range currently being verified: initial state mark, primary keys of synced tables, expected checksum from cloud, parts to read, current position, accumulated checksum.
 pub(super) struct Running {
     start: String,
     keys: HashMap<String, Vec<String>>,
+    retired: HashSet<String>,
     expected: Checksum,
     parts: Vec<ChecksumPart>,
     part: usize,
@@ -40,6 +41,7 @@ impl Verifier {
         self.running = Some(Running {
             start,
             keys: moment.keys.clone(),
+            retired: moment.retired.clone(),
             expected,
             parts,
             part: 0,
@@ -63,7 +65,7 @@ impl Verifier {
             return Ok(Progress::Done(None));
         }
         if let Some(part) = running.parts.get(running.part) {
-            let (sum, next) = checksum::step(db, &running.keys, part, running.position.as_ref())?;
+            let (sum, next) = checksum::step(db, &running.keys, &running.retired, part, running.position.as_ref())?;
             running.sum = running.sum.wrapping_add(sum);
             if next.is_none() {
                 running.part += 1;

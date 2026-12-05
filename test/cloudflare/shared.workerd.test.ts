@@ -56,6 +56,16 @@ test('delivers empty catch-up on connect at head, filters live notices by subscr
   expect((await admin.next()).patch).toEqual([{ op: 'put', table: 'project', key: { id: 'q1' }, row: { id: 'q1', status: 'draft' } }]);
 });
 
+test('a server upsert of the values a row already holds sends online devices nothing; the next change arrives on its own', async () => {
+  await cabinet().publish('q7');
+  const { chunk: last } = (await pullAll('admin')).at(-1) as { chunk: Poke };
+  const admin = await connect('admin', last.cookie);
+  await admin.next();
+  await cabinet().publish('q7');
+  await cabinet().publish('q8');
+  expect((await admin.next()).patch).toEqual([{ op: 'put', table: 'project', key: { id: 'q8' }, row: { id: 'q8', status: 'published' } }]);
+});
+
 /** Publishes id, connects an admin device, and awaits catch-up across broadcast shards. */
 async function adminOnline(id: string) {
   await cabinet().publish(id);

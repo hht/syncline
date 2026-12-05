@@ -154,3 +154,24 @@ test('a shard keeps an alarm already stored, as by its instance before a restart
   await connect(shard, Date.now() + 600_000);
   expect(await runInDurableObject(shard, (_, state) => state.storage.getAlarm())).toBe(soon);
 });
+
+test('a connection whose expiry alarm fails to store is closed, and the next connection stores the alarm', async () => {
+  const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
+  await runInDurableObject(shard, (_, state) => {
+    const setAlarm = state.storage.setAlarm.bind(state.storage);
+    let failures = 1;
+    Object.assign(state.storage, {
+      setAlarm: (at: number) => (failures-- > 0 ? Promise.reject(new Error('injected setAlarm failure')) : setAlarm(at)),
+    });
+  });
+  const expiresAt = Date.now() + 120_000;
+  await expect(connect(shard, expiresAt)).rejects.toThrow('injected setAlarm failure');
+  const socket = await connect(shard, expiresAt + 60_000);
+  socket.accept();
+  const { alarm, open } = await runInDurableObject(shard, async (_, state) => ({
+    alarm: await state.storage.getAlarm(),
+    open: state.getWebSockets().filter((each) => each.readyState === WebSocket.OPEN).length,
+  }));
+  expect([alarm, open]).toEqual([Math.ceil((expiresAt + 60_000) / 60_000) * 60_000, 1]);
+  socket.close();
+});

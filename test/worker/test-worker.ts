@@ -138,10 +138,10 @@ export class TestSpace extends SynclineSpace<Env> {
     this.resubmit(client, id, changes);
   }
 
-  /** Server write: inserts notes; rolls back and rethrows if fail is true. */
-  importNotes(notes: { id: string; text: string }[], fail = false) {
+  /** Server write: inserts (or upserts) notes; rolls back and rethrows if fail is true. */
+  importNotes(notes: { id: string; text: string }[], fail = false, write: 'insert' | 'upsert' = 'insert') {
     this.mutate((tx) => {
-      for (const row of notes) tx.insert(note, row);
+      for (const row of notes) tx[write](note, row);
       if (fail) throw new Error('Import failed');
     });
   }

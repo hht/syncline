@@ -11,16 +11,21 @@ afterAll(() => fannedOut('quiet'));
 
 const quiet = () => env.CABINET.getByName('quiet');
 
-test('a server write changing no rows commits no version and leaves the hourly wakeup in place', async () => {
+/** Head version, and how long until the next delivery to the shards is due. */
+const state = () =>
+  runInDurableObject(quiet(), (_, { storage }) => ({
+    head: storage.sql.exec('SELECT max(version) AS version FROM _syncline_commit').one().version,
+    deliverIn: Number(storage.sql.exec("SELECT at FROM _syncline_schedule WHERE name = 'syncline:deliver'").one().at) - Date.now(),
+  }));
+
+test.for([
+  ['deleting a row that does not exist', () => quiet().withdraw('missing')],
+  ['upserting the values a row already holds', () => quiet().publish('z1')],
+] as const)('a server write changing no rows (%s) commits no version and leaves the hourly wakeup in place', async ([, write]) => {
   await quiet().publish('z1');
   await fannedOut('quiet');
-  const state = () =>
-    runInDurableObject(quiet(), (_, { storage }) => ({
-      head: storage.sql.exec('SELECT max(version) AS version FROM _syncline_commit').one().version,
-      deliverIn: Number(storage.sql.exec("SELECT at FROM _syncline_schedule WHERE name = 'syncline:deliver'").one().at) - Date.now(),
-    }));
   const { head } = await state();
-  await quiet().withdraw('missing');
+  await write();
   // No delivery is made due; the hourly wakeup stays about an hour away
   expect(await state()).toEqual({ head, deliverIn: expect.toSatisfy((ms: number) => ms > 3_500_000) });
 });

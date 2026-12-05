@@ -106,21 +106,28 @@ impl Stage {
         Ok(ops)
     }
 
-    /// Returns staged row ops for table.
+    /// Passes each staged row op for table to `write` in primary key order, reading them `rows` at a time ([`crate::sql::batch`]): a
+    /// table can stage every row of a full download, which read at once would all be held in memory.
     ///
     /// # Errors
-    /// Database read error; deserialization error.
-    pub fn ops(&self, db: &Connection, table: &str) -> Result<Vec<Op>, Error> {
-        let rows = db
-            .prepare_cached("SELECT key, kind, row FROM _syncline_staged WHERE space = ? AND tbl = ? AND kind IN ('put', 'del')")?
-            .query_map(params![self.space, table], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|(key, kind, row)| {
+    /// Database read error; deserialization error; error from `write`.
+    pub fn each_op(&self, db: &Connection, table: &str, rows: i64, mut write: impl FnMut(&Op) -> Result<(), Error>) -> Result<(), Error> {
+        let mut after = String::new();
+        loop {
+            let batch = crate::sql::batch(
+                db,
+                "SELECT key, kind, row FROM _syncline_staged WHERE space = ? AND tbl = ? AND kind IN ('put', 'del') AND key > ? ORDER BY key LIMIT ?",
+                params![self.space, table, after, rows],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
+                |(key, _, row)| key.len() + row.len(),
+            )?;
+            let Some((last, ..)) = batch.last() else {
+                return Ok(());
+            };
+            after.clone_from(last);
+            for (key, kind, row) in batch {
                 let key: Row = parsed(&key)?;
-                Ok(if kind == "put" {
+                write(&if kind == "put" {
                     Op::Put {
                         table: table.to_owned(),
                         key,
@@ -131,9 +138,9 @@ impl Stage {
                         table: table.to_owned(),
                         key,
                     }
-                })
-            })
-            .collect()
+                })?;
+            }
+        }
     }
 
     /// Returns whether table has staged entries other than clear, drop table, or drop columns (rows or dropped ranges).
@@ -254,4 +261,62 @@ impl Stage {
 
 fn parsed<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, Error> {
     serde_json::from_str(text).map_err(|error| Error::Failed(format!("failed to read staged entry: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every row staged for a table reaches `write` exactly once, in primary key order, whatever the batch size and however the keys
+    // compare as text (a quote, a prefix of another key, text past ASCII)
+    #[test]
+    fn each_op_passes_every_staged_row_once_in_key_order_whatever_the_batch_size() {
+        let ids = ["a", "a\"", "aa", "b", "é", "😀", "z", "", " ", "a\\"];
+        for count in 0..=ids.len() {
+            let db = crate::internal::prepared_in_memory();
+            let stage = Stage::new("");
+            let patch: Vec<Op> = ids[..count]
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    let key = Row(vec![("id".to_owned(), Value::Text((*id).to_owned()))]);
+                    if index % 3 == 2 {
+                        Op::Del {
+                            table: "t".to_owned(),
+                            key,
+                        }
+                    } else {
+                        Op::Put {
+                            table: "t".to_owned(),
+                            row: key.clone(),
+                            key,
+                        }
+                    }
+                })
+                .collect();
+            stage.add(&db, &patch).unwrap();
+            let passed = |rows: i64| {
+                let mut seen = Vec::new();
+                stage
+                    .each_op(&db, "t", rows, |op| {
+                        seen.push(format!("{op:?}"));
+                        Ok(())
+                    })
+                    .unwrap();
+                seen
+            };
+            let mut expected: Vec<(String, String)> = patch
+                .iter()
+                .map(|op| match op {
+                    Op::Put { key, .. } | Op::Del { key, .. } => (key_text(key), format!("{op:?}")),
+                    _ => unreachable!(),
+                })
+                .collect();
+            expected.sort();
+            let expected: Vec<String> = expected.into_iter().map(|(_, op)| op).collect();
+            for rows in 1..=12 {
+                assert_eq!(passed(rows), expected, "{count} rows staged, {rows} per batch");
+            }
+        }
+    }
 }

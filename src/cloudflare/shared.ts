@@ -3,7 +3,7 @@ import { Broadcast } from '../cloud/broadcast.ts';
 import { Buckets } from '../cloud/buckets.ts';
 import { type Events, isolated, quiet } from '../cloud/events.ts';
 import { type Confirmed, Fanout } from '../cloud/fanout.ts';
-import { nameBytes } from '../cloud/limits.ts';
+import { nameBytes, notifyTimeout } from '../cloud/limits.ts';
 import type { Round } from '../cloud/shared.ts';
 import { Space } from '../cloud/space.ts';
 import { withTimeout } from '../cloud/timeout.ts';
@@ -50,9 +50,6 @@ const retryDelay = 1000;
 const retry = { base: retryDelay, max: 60_000 };
 // Periodic wakeup interval (24 alarms per day) to retry unacknowledged fanouts or push newly scanned versions across deploys.
 const refreshInterval = 3_600_000;
-
-/** Maximum duration to await fanout delivery to a single broadcast shard before timing out. */
-const notifyTimeout = 10_000;
 
 /** Maximum character count of changed rows in a fanout round to keep individual shard notices within socketLimit. */
 const roundLimit = 10 * socketLimit;
@@ -260,7 +257,14 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
     if (expiresAt === undefined || !subscribed) throw new Error('WebSocket connection was not forwarded through the entry Worker');
     const { 0: client, 1: server } = new WebSocketPair();
     await this.#broadcast.accept(server, parsePullRequest(new URL(request.url)).cookie, expiresAt, subscribed);
-    await this.#wakeBy(expiresAt);
+    // Accepted first, so an alarm firing meanwhile finds the connection; failing to store its alarm, it closes rather than outliving
+    // its token unwatched
+    try {
+      await this.#wakeBy(expiresAt);
+    } catch (error) {
+      if (server.readyState === WebSocket.OPEN) server.close(1011, 'internal error');
+      throw error;
+    }
     return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': subprotocol } });
   }
 
@@ -292,6 +296,12 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
     }
     if (this.#alarm !== null && this.#alarm <= minute) return;
     this.#alarm = minute;
-    await this.ctx.storage.setAlarm(minute);
+    try {
+      await this.ctx.storage.setAlarm(minute);
+    } catch (error) {
+      // Not stored: the next connection reads the stored alarm again, unless an earlier one has been set since
+      if (this.#alarm === minute) this.#alarm = undefined;
+      throw error;
+    }
   }
 }

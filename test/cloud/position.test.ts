@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { decodePosition, encodePosition, type Position, rangesOf, recognize } from '../../src/cloud/position.ts';
+import { canonicalPosition, decodePosition, encodePosition, type Position, rangesOf, recognize } from '../../src/cloud/position.ts';
 
 // Reader positions as cursor text: every position survives encoding exactly, in one canonical text whatever order its key columns come
 // in; a cursor holding a malformed range is refused; recognition keeps the ranges whose bounds hold their table's key.
@@ -52,6 +52,17 @@ test('a position decodes from its cursor text as it was, and encodes to one text
       const text = encodePosition(position);
       expect(decodePosition(text)).toEqual(position);
       expect(encodePosition(reversed(position))).toBe(text);
+    }),
+  );
+});
+
+// A device compares the cursor the shared cloud echoes, canonical, byte for byte with the one it staged, which the cloud sent: an
+// encoding whose canonical form differed would make devices refuse every response until resync.
+test('a cursor the cloud sends is already canonical: canonicalizing it changes no byte', () => {
+  fc.assert(
+    fc.property(position, (position) => {
+      const text = encodePosition(position);
+      expect(canonicalPosition(text)).toBe(text);
     }),
   );
 });

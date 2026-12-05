@@ -115,40 +115,15 @@ impl SyncedTables {
     /// Writes a row of cloud values: undeclared columns placed into `_extra`; if values do not fit local columns (incompatible column types across sides), row is retained and reported without rolling back the entire receive,
     /// reattempting restore on next open (upgrade). Old value in synced table deleted: one primary key lives in only one place, UI never reads stale values, and checksum does not double-count.
     fn put(&self, db: &Connection, synced: &SyncedTable, table: &str, key: &Row, row: &Row, effects: &mut Effects) -> Result<(), Error> {
-        let extra = Row(row
-            .0
-            .iter()
-            .filter(|(column, _)| !synced.columns.contains(column))
-            .cloned()
-            .collect());
-        let mut values: Vec<Value> = synced
-            .columns
-            .iter()
-            .map(|column| row.get(column).cloned().unwrap_or(Value::Null))
-            .collect();
-        values.push(if extra.0.is_empty() {
-            Value::Null
-        } else {
-            Value::Text(extra.json())
-        });
-        match db.prepare_cached(&synced.put)?.execute(params_from_iter(values)) {
-            Ok(_) => Ok(()),
-            // Reported as JS reports SQLite errors: "Error code N: ..."
-            // A violation that ended the transaction fails the landing (`Error::is_constraint`).
-            Err(rusqlite::Error::SqliteFailure(code, message))
-                if code.code == rusqlite::ErrorCode::ConstraintViolation && !db.is_autocommit() =>
-            {
-                effects.report(format!(
-                    "syncline: a row in {table} does not fit the local column, retained in unknown rows: Error code {}: {}",
-                    code.extended_code,
-                    message.unwrap_or_else(|| rusqlite::ffi::code_to_str(code.extended_code).to_owned())
-                ));
-                delete_row(db, synced, table, key)?;
-                self.unknown.put(db, table, key, row)?;
-                Ok(())
-            }
-            Err(error) => Err(error.into()),
-        }
+        let Some(reason) = unfit(db, synced, row)? else {
+            return Ok(());
+        };
+        effects.report(format!(
+            "syncline: a row in {table} does not fit the local column, retained in unknown rows: {reason}"
+        ));
+        delete_row(db, synced, table, key)?;
+        self.unknown.put(db, table, key, row)?;
+        Ok(())
     }
 
     /// Clears synced tables (except those in `except`) and retained unknown rows for this space.
@@ -232,6 +207,41 @@ fn table_columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<(String, 
             ))
         })?
         .collect()
+}
+
+/// Writes a row of cloud values into its synced table, undeclared columns placed into `_extra`; returns why it does not fit the local
+/// columns (reported as JS reports SQLite errors: "Error code N: ..."), writing nothing, or None once written.
+fn unfit(db: &Connection, synced: &SyncedTable, row: &Row) -> Result<Option<String>, Error> {
+    let extra = Row(row
+        .0
+        .iter()
+        .filter(|(column, _)| !synced.columns.contains(column))
+        .cloned()
+        .collect());
+    let mut values: Vec<Value> = synced
+        .columns
+        .iter()
+        .map(|column| row.get(column).cloned().unwrap_or(Value::Null))
+        .collect();
+    values.push(if extra.0.is_empty() {
+        Value::Null
+    } else {
+        Value::Text(extra.json())
+    });
+    match db.prepare_cached(&synced.put)?.execute(params_from_iter(values)) {
+        Ok(_) => Ok(None),
+        // A violation that ended the transaction fails the landing (`Error::is_constraint`).
+        Err(rusqlite::Error::SqliteFailure(code, message))
+            if code.code == rusqlite::ErrorCode::ConstraintViolation && !db.is_autocommit() =>
+        {
+            Ok(Some(format!(
+                "Error code {}: {}",
+                code.extended_code,
+                message.unwrap_or_else(|| rusqlite::ffi::code_to_str(code.extended_code).to_owned())
+            )))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Deletes a row from a synced table.

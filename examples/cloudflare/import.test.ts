@@ -29,7 +29,11 @@ test('an import interrupted by an error continues from the last recorded batch',
 
 test('one shared space write takes at most 10,000 rows', async () => {
   const outcome = await space()
-    .importDocuments('too-big', rows(10_001))
+    // New documents: rows the space already holds unchanged would not count
+    .importDocuments(
+      'too-big',
+      rows(10_001).map((row) => ({ ...row, id: `big-${row.id}` })),
+    )
     .then(
       () => 'committed',
       (error: unknown) => String(error),

@@ -7,6 +7,7 @@ use crate::effects::Effects;
 use crate::error::Error;
 use crate::protocol::Op;
 use crate::shadow_tables::{drop_shadow, same_shape, shadowed, stash, swap_shadow};
+use crate::sql::BATCH_ROWS;
 use crate::stage::Stage;
 use crate::staged_write::write_table;
 use rusqlite::Connection;
@@ -60,15 +61,11 @@ impl SyncedTables {
                     Err(error) => return Err(error),
                 }
             }
-            for op in stage.ops(db, name)? {
-                self.write(db, &op, effects)?;
-            }
+            stage.each_op(db, name, BATCH_ROWS, |op| self.write(db, op, effects))?;
         }
         // Tables not yet present locally: store row-by-row.
         for table in staged.iter().filter(|table| !table.is_empty() && !self.tables.contains_key(*table)) {
-            for op in stage.ops(db, table)? {
-                self.write(db, &op, effects)?;
-            }
+            stage.each_op(db, table, BATCH_ROWS, |op| self.write(db, op, effects))?;
         }
         Ok(())
     }

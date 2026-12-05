@@ -55,7 +55,7 @@ It returns a [`Syncline`](#syncline) at once and opens the database in the backg
 | `localOnly` | `{ tableName: drizzleTable }` | Tables kept on this device and never synced. Moving a table into or out of this list can wipe its rows: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). |
 | `validation` | `Map<drizzleTable, StandardSchema>` | A schema per table, checked on every write. A key that is not a table, or another table object than the one `schema` or `localOnly` declares under its name, throws; tables of other names are ignored. It must answer synchronously: a schema that returns a Promise fails the write, as do `issues` that are set but not an array and an issue whose `message` is not text or whose `path` is not an array of text, finite numbers, symbols, or `{ key }` holding one of them. |
 | `readOnly` | `drizzleTable[]` | Synced tables only the cloud writes. A local write to one throws and rolls back. Each must be in `schema` and can reference only read-only tables, or `openSyncline` throws. Pass the same list in the cloud. |
-| `retired` | `string[]` | Tables and columns (`'table.column'`) removed from sync for good. Opening drops the retired columns, and the retired tables a space declared when it last opened: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). Pass the same list in the cloud. A retired name can never be declared again, in any list or for a table of your own: use a new name. See [How do I change my schema?](faq.md#how-do-i-change-my-schema) |
+| `retired` | `string[]` | Tables and columns (`'table.column'`) removed from sync for good. Opening drops the retired columns (one that something of your own references [stays](edge-cases.md#a-retired-column-your-own-view-trigger-index-or-constraint-references-stays)), and the retired tables a space declared when it last opened: see [Tables entering and leaving sync](edge-cases.md#tables-entering-and-leaving-sync). Pass the same list in the cloud. A retired name can never be declared again, in any list or for a table of your own: use a new name. See [How do I change my schema?](faq.md#how-do-i-change-my-schema) |
 | `discardPending` | `boolean` | Drops the previous user's pending writes when `userID` changes. See [Switching users](#switching-users). |
 | `allowCleartext` | `boolean` | Accepts `http://` URLs for the private space and shared spaces. Tokens and rows travel unencrypted: use it only for local development, such as against `wrangler dev`. |
 | `checksumRowsPerDay` | `number` | Rows the daily [data check](limits.md#data-checks) may verify, default 1,000,000. The cloud reads them, which is billed. |
@@ -142,6 +142,7 @@ Runs `body(tx)` in a local transaction and resolves to what `body` returns. `tx`
 ```
 
 - **Await only `tx` inside `body`.** Until `body` settles, every other read and write and every change from the cloud waits. A `body` that awaits a `db` query or another `write` never finishes. Anything that waits 5 seconds behind a write logs a console warning, so keep `body` short.
+- **A `tx` call made after `body` settles is refused**, such as one in a `setTimeout`: it throws that the local write has already finished, and saves nothing.
 - **A failed write saves nothing.** If `body` throws or the write breaks a rule, the transaction rolls back and `write` rejects. See [A write throws](errors.md#a-write-throws).
 
 #### `sync(options?)`
@@ -260,7 +261,7 @@ function useNotes() {
 }
 ```
 
-The query runs again only when a table it reads changes. A changed SQL text, parameter, or result field name, such as a captured variable, makes it a new query. Queries alike in all three share one cached result, so two that decode a column differently, as with `mapWith`, need different field names.
+The query runs again only when a table it reads changes. A query that reads only a virtual table, such as an FTS5 index, never runs again: join it to the synced table it indexes, or select from that table `WHERE rowid IN` the index's matches. A changed SQL text, parameter, or result field name, such as a captured variable, makes it a new query. Queries alike in all three share one cached result, so two that decode a column differently, as with `mapWith`, need different field names.
 
 ### `useSyncline()`
 
@@ -377,6 +378,10 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 ```
 
 `tx` is a `Transaction`: `select`, plus `insert`, `upsert`, `update`, and `delete` by primary key. A write that breaks a rule, such as a [limit](limits.md#size), throws and rolls back.
+
+- `insert` of a row that exists changes nothing.
+- `upsert` of a row that exists changes it only when a column you give differs from what it holds, letter case included. Otherwise nothing changes: no version, no download, no export, and `$onUpdateFn` columns keep their values. SQLite compares numbers by value, so `1.0` in place of `1` counts as no change.
+- `update`, and `upsert` given only the primary key, always change the row, so devices download it again.
 
 #### `held(options?)` and `resubmit(client, id, changes?)`
 

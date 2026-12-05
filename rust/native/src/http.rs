@@ -8,10 +8,11 @@
 //! @see <https://docs.rs/ureq/3.5.0/ureq/config/struct.ConfigBuilder.html#method.timeout_per_read>
 //! @see <https://docs.rs/ureq/3.5.0/ureq/config/struct.ConfigBuilder.html#method.timeout_resolve>
 
-use crate::host::Event;
+use crate::host::{Event, panic_message};
 use crate::race::{FALLBACK_DELAY, race};
 use std::collections::HashMap;
 use std::io::Read;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 use std::time::Instant;
@@ -125,12 +126,16 @@ pub fn fetch(agent: &ureq::Agent, request: Request, events: Sender<Event>) {
     let agent = agent.clone();
     let id = request.id;
     let thread = move || {
-        let result = send(&agent, request);
-        let input = match result {
-            Ok((status, body)) => Input::Response { request: id, status, body },
-            Err(error) => Input::Failed {
+        // A panic (a bug in the HTTP or TLS library) fails the pull: no core deadline covers it, so it would otherwise wait for ever
+        let input = match catch_unwind(AssertUnwindSafe(|| send(&agent, request))) {
+            Ok(Ok((status, body))) => Input::Response { request: id, status, body },
+            Ok(Err(error)) => Input::Failed {
                 id,
                 error: error.to_string(),
+            },
+            Err(panic) => Input::Failed {
+                id,
+                error: format!("HTTP pull panicked: {}", panic_message(panic.as_ref())),
             },
         };
         let _ = events.send(Event::Network(input));
@@ -242,7 +247,7 @@ mod tests {
         panic!("the listener's queue never filled");
     }
 
-    /// Resolves every host to `addresses`, in order.
+    /// Resolves every host to `addresses`, in order; given none, panics, as a bug in a resolver would.
     #[derive(Debug)]
     struct Resolved(Vec<std::net::SocketAddr>);
 
@@ -253,6 +258,7 @@ mod tests {
             _: &ureq::config::Config,
             _: NextTimeout,
         ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+            assert!(!self.0.is_empty(), "resolver bug");
             let mut resolved = self.empty();
             for address in &self.0 {
                 resolved.push(*address);
@@ -273,6 +279,24 @@ mod tests {
         assert_eq!(result.unwrap(), (200, "ok".to_owned()));
         // Waiting the unanswered address out takes its 30 s.
         assert!(started.elapsed() < crate::HANG, "{:?}", started.elapsed());
+    }
+
+    // A pull's thread panicking would otherwise answer nothing, and the space would wait for that pull for ever
+    #[test]
+    fn a_pull_whose_thread_panics_fails() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let request = Request {
+            id: 7,
+            url: "http://sync.test/pull".to_owned(),
+            method: None,
+            headers: HashMap::new(),
+            body: None,
+        };
+        fetch(&failing_after(Duration::from_secs(30), Resolved(Vec::new())), request, sender);
+        match receiver.recv_timeout(crate::HANG).unwrap() {
+            Event::Network(Input::Failed { id, error }) => assert_eq!((id, error.as_str()), (7, "HTTP pull panicked: resolver bug")),
+            _ => panic!("expected the pull to fail"),
+        }
     }
 
     #[test]

@@ -28,6 +28,17 @@ test('export: schedules an alarm after writes; exporter in alarm receives full s
   await exportedOnce(name);
 });
 
+test('a server upsert of the values notes already hold schedules no export', async () => {
+  const { name, phone: device } = await online(1);
+  device.push(stamp);
+  await device.next();
+  await exportedOnce(name);
+  await object(name).importNotes([{ id: 'n1', text: 'stamp' }], false, 'upsert');
+  expect(await object(name).alarmAt()).toBeNull();
+  await object(name).importNotes([{ id: 'n1', text: 'lid' }], false, 'upsert');
+  expect(await object(name).alarmAt()).not.toBeNull();
+});
+
 test('cloud history replaced after export (point-in-time recovery): exporter in alarm scheduled by next write receives full snapshot marked reset (starting with clear), purging rolled-back data from destination', async () => {
   const { name, phone: device } = await online(1);
   device.push(stamp);
