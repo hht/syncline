@@ -21,9 +21,13 @@ export const sharedWriteRows = 10_000;
  */
 export const lease = 15 * 60_000;
 
+/** Maximum duration to await fanout delivery to a single broadcast shard before timing out. */
+export const notifyTimeout = 10_000;
+
 /**
  * Maximum UTF-8 byte length of a raw push payload accepted by the cloud before JSON parsing.
  * Rejects oversized payloads upfront to prevent isolate resets from exceeding Durable Object CPU limits during JSON parsing.
+ * Only ever raised, as `writeBytes` is: a push of writes a device made under a higher limit would be refused on every retry.
  * @see probes/cloudflare/push-size.ts
  */
 export const pushBytes = writeBytes + 2 ** 20;

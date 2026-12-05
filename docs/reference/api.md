@@ -142,6 +142,7 @@ Runs `body(tx)` in a local transaction and resolves to what `body` returns. `tx`
 ```
 
 - **Await only `tx` inside `body`.** Until `body` settles, every other read and write and every change from the cloud waits. A `body` that awaits a `db` query or another `write` never finishes. Anything that waits 5 seconds behind a write logs a console warning, so keep `body` short.
+- **A `tx` call made after `body` settles is refused**, such as one in a `setTimeout`: it throws that the local write has already finished, and saves nothing.
 - **A failed write saves nothing.** If `body` throws or the write breaks a rule, the transaction rolls back and `write` rejects. See [A write throws](errors.md#a-write-throws).
 
 #### `sync(options?)`
@@ -260,7 +261,7 @@ function useNotes() {
 }
 ```
 
-The query runs again only when a table it reads changes. A changed SQL text, parameter, or result field name, such as a captured variable, makes it a new query. Queries alike in all three share one cached result, so two that decode a column differently, as with `mapWith`, need different field names.
+The query runs again only when a table it reads changes. A query that reads only a virtual table, such as an FTS5 index, never runs again: join it to the synced table it indexes, or select from that table `WHERE rowid IN` the index's matches. A changed SQL text, parameter, or result field name, such as a captured variable, makes it a new query. Queries alike in all three share one cached result, so two that decode a column differently, as with `mapWith`, need different field names.
 
 ### `useSyncline()`
 

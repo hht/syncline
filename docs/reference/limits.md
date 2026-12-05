@@ -96,7 +96,7 @@ Two optional limits protect a private space from runaway uploads:
 - `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't.
 
-Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
+Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. Past `dailyWrites`, a device with writes to upload reconnects about every 15 seconds until the next UTC day: each time it asks `token` again, downloads what changed, and is closed again on uploading. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 
 ### Connections
 
@@ -139,10 +139,11 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 
 - A device's subscription takes at most 8,192 bytes encoded as JSON, sorted bucket names included, and at most 256 bytes per bucket. That is about 150 buckets when rules have one UUID parameter.
 - The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
-- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000 shards. Every server write sends one billed request to each shard and waits for all of them.
+- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000 shards. Every server write sends one billed request to each shard and waits for all of them: while a shard does not answer, each write waits up to 10 seconds for it, and a write arriving meanwhile up to 20 seconds. The write itself is committed before it waits.
 - Unlike a private space, a shared space does not limit connections: every device `verify` accepts can connect, and every download the cache misses reaches the one shared space object. Limit the requests of each user on the route to `forwardShared`, for example with [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
 - Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key, in any order, adds none.
+- The space also counts the rows of each bucket: a write that changes how many rows a bucket holds bills one more row write for that bucket, or two when it empties the bucket.
 - The SQL of the rules covering one table fits in one 100 KB statement: about 2,300 rules without a filter or bucket columns, fewer with them, with longer rule names, or with many or long column names. `SynclineSharedSpace` throws beyond that, and for rules whose combined SQL SQLite refuses to compile, such as a long chain of `OR` conditions nested too deep.
 - New devices start from the nearest saved point, recorded every 1,000 modified rows by default (`chunkRows`).
 - After a deploy changes which rows a rule covers, the cloud recounts the table in steps of up to 20,000 rows.
@@ -154,7 +155,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Stalled connection.** If no data is received for 30 seconds, the device gives up on the attempt and retries.
 - **Heartbeat.** The device sends a ping after being idle for 25 seconds, and if no message arrives within 30 seconds, it reconnects. Pings pause while a large upload is sending, for as long as its bytes take at 1 KB/s.
 - **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). Shared spaces spread reconnects at 500 devices per second.
-- **Exports.** Exports run 60 seconds after a write (`exportDelay`), back off up to 1 hour on failure, and run exports for at most 10 minutes per alarm (`exportBudget`).
+- **Exports.** Exports run 60 seconds after a write (`exportDelay`), back off up to 1 hour on failure, and run exports for at most 10 minutes per alarm (`exportBudget`). Each exporter also bills a few row writes to schedule its export after a quiet spell, and a few more when the alarm runs it.
 - **Point-in-time recovery.** Private spaces can restore any point in the last 30 days (`restoreSpace`). Shared spaces cannot.
 
 ## Things to know

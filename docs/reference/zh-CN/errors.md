@@ -61,6 +61,7 @@ Syncline 会自行从网络和云端故障中恢复，待上传的写入会一�
 - [值](limits.md#值)或[写入](limits.md#大小)超出了限制，比如无效文本、NaN，或行数过多。
 - 某行通过外键引用了不存在的行。
 - 写入了 `readOnly` 表。
+- `body` 结束后才发出的 `tx` 调用，比如放在 `setTimeout` 里的调用："this local write has already finished"。在 `body` 里 await 每个 `tx` 调用。
 
 修正数据后重新写入。
 

@@ -101,6 +101,14 @@ If another program has the database file open, such as a second SQLite library r
 
 An app that writes on about 48,000 launches without ever syncing can no longer download.
 
+### A device offline while rows change again and again downloads more than everything
+
+A device that comes back while the cloud still holds the history since it left downloads the changes, not everything. Each part of that download carries the current value of every row changed in the history it covers, so a row changed many times can arrive once per part. When a few rows change very often, such as a counter, this can be far larger than downloading everything; the history the cloud keeps bounds it.
+
+### A full download restarts while the space writes more history than it keeps
+
+A full download arrives in parts. If the space writes more changes during it than the history the cloud keeps, as in [Cloud storage](limits.md#cloud-storage), the download starts over. It finishes once writes slow down; a single private space rarely writes that much.
+
 ### An app update during a download can restart it
 
 An app update that changes columns or indexes of tables being downloaded restarts the download.

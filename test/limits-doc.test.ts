@@ -3,7 +3,7 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { defaultShards, maxShards, reconnectRate } from '../src/cloud/broadcast.ts';
 import { Buckets, bucketBytes } from '../src/cloud/buckets.ts';
-import { commitFloor, nameBytes, readRows, sharedWriteRows } from '../src/cloud/limits.ts';
+import { commitFloor, nameBytes, notifyTimeout, readRows, sharedWriteRows } from '../src/cloud/limits.ts';
 import { defaultConnections } from '../src/cloud/server.ts';
 import { defaultRows } from '../src/cloud/shared.ts';
 import { Space } from '../src/cloud/space.ts';
@@ -125,6 +125,8 @@ const stated = [
   `the cloud closes the connection with ${overQuota}.`,
   `A private space accepts ${count(defaultConnections)} concurrent connections (\`connections\`).`,
   `that device waits a random time up to ${seconds(maxDelay)} before reconnecting.`,
+  // Backoff after an upload refused for the day waits a random time up to its longest delay
+  `reconnects about every ${seconds(maxDelay / 2)} until the next UTC day`,
   // Downloads, storage, and shared spaces
   `closes its connection (${pullNeeded})`,
   `requests at most ${count(rowsPerDay)} rows per day (\`checksumRowsPerDay\`)`,
@@ -134,6 +136,8 @@ const stated = [
   `That is about ${Math.round(subscriptionBytes / bucketEntry / 10) * 10} buckets when rules have one UUID parameter.`,
   `(\`#${defaultShards - 1}\` with the default ${count(defaultShards)} shards), fits in ${count(nameBytes)} bytes (UTF-8)`,
   `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`), and at most ${count(maxShards)} shards.`,
+  // A round queued behind the one in flight waits for both to time out
+  `each write waits up to ${seconds(notifyTimeout)} for it, and a write arriving meanwhile up to ${seconds(2 * notifyTimeout)}.`,
   // Cloudflare allows 10,000 subrequests per invocation by default, and a publish calls every shard.
   // @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
   `One request can await about ${count(Math.floor(10_000 / defaultShards))} publishes`,

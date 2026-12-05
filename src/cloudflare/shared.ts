@@ -3,7 +3,7 @@ import { Broadcast } from '../cloud/broadcast.ts';
 import { Buckets } from '../cloud/buckets.ts';
 import { type Events, isolated, quiet } from '../cloud/events.ts';
 import { type Confirmed, Fanout } from '../cloud/fanout.ts';
-import { nameBytes } from '../cloud/limits.ts';
+import { nameBytes, notifyTimeout } from '../cloud/limits.ts';
 import type { Round } from '../cloud/shared.ts';
 import { Space } from '../cloud/space.ts';
 import { withTimeout } from '../cloud/timeout.ts';
@@ -50,9 +50,6 @@ const retryDelay = 1000;
 const retry = { base: retryDelay, max: 60_000 };
 // Periodic wakeup interval (24 alarms per day) to retry unacknowledged fanouts or push newly scanned versions across deploys.
 const refreshInterval = 3_600_000;
-
-/** Maximum duration to await fanout delivery to a single broadcast shard before timing out. */
-const notifyTimeout = 10_000;
 
 /** Maximum character count of changed rows in a fanout round to keep individual shard notices within socketLimit. */
 const roundLimit = 10 * socketLimit;

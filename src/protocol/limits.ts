@@ -59,6 +59,8 @@ export const writeKeyBytes = 16_000_000;
 /**
  * Maximum UTF-8 byte length of JSON-serialized changes in a single mutation.
  * Enforced on local writes so pushed mutations fit inside WebSocket messages and execute within Durable Object CPU limits.
+ * Only ever raised: devices keep writes made under it until they upload, and a lower limit (with `pushBytes`) would refuse them
+ * for good; lowering it needs a new protocol version.
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/
  * @see probes/cloudflare/push-size.ts
  */

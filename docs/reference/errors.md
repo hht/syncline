@@ -59,6 +59,7 @@ The cloud closes a connection with codes such as these. Devices handle them on t
 - A [value](limits.md#values) or [write](limits.md#size) past a limit, such as invalid text, NaN, or too many rows.
 - A row that references a missing row through a foreign key.
 - A write to a `readOnly` table.
+- A `tx` call made after `body` settled, such as one in a `setTimeout`: "this local write has already finished". Await every `tx` call inside `body`.
 
 Fix the data and write again.
 
