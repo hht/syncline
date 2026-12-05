@@ -1,4 +1,5 @@
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Device, Space } from '../support/test-checksum.ts';
 import { captureReported } from '../support/test-errors.ts';
@@ -220,4 +221,56 @@ test('an open interrupted while restoring retained rows leaves them all retained
   expect(() => new Device(storage, [workbookWithRuns])).toThrow(injectedError);
   expect(storage.sql.exec('SELECT count(*) AS n FROM _syncline_unknown').toArray()).toEqual([{ n: 2 }]);
   expect(rows(storage, 'workbook')).toEqual([]);
+});
+
+/** Whole pull in chunks of `chars` characters, so landing reads staged rows back. */
+async function pullAll(space: Space, device: Device, chars: number) {
+  for (let step = 0; ; step += 1) {
+    if (step > 1000) throw new Error('pull did not complete');
+    const result = space.pull(device.private.pullRequest(), chars);
+    expect(await device.private.receive(result)).toBe(true);
+    if ('cookie' in result) return;
+  }
+}
+
+test('landing staged rows of tables the device does not declare, or that hold retained rows, keeps every row however many there are', async () => {
+  const tag = sqliteTable('tag', { id: text().primaryKey(), name: text() });
+  const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${String(index).padStart(5, '0')}`);
+  await fc.assert(
+    fc.asyncProperty(
+      fc.integer({ min: 0, max: 2500 }),
+      fc.integer({ min: 1, max: 1500 }),
+      fc.integer({ min: 0, max: 1500 }),
+      fc.integer({ min: 20_000, max: 200_000 }),
+      async (tags, unfit, later, chars) => {
+        captureReported();
+        const cloud = cloudStorage(createWorkbook, 'CREATE TABLE tag (id TEXT PRIMARY KEY, name TEXT)');
+        const space = new Space(cloud, [workbookWithRuns, tag]);
+        space.mutate((tx) => {
+          for (const id of ids('t', tags)) tx.insert(tag, { id, name: 'lid' });
+        });
+        // Values the device column cannot hold, which server writes refuse
+        for (const id of ids('u', unfit)) cloud.sql.exec("INSERT INTO workbook VALUES (?, 'stamp', 'abc')", id);
+        const storage = deviceStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY NOT NULL, note TEXT, runs INTEGER) STRICT');
+        const device = new Device(storage, [workbookWithRuns]);
+        await pullAll(space, device, chars);
+        // An incremental pull in chunks: workbook holds retained rows, so its staged rows land one by one too
+        space.mutate((tx) => {
+          for (const id of ids('w', later)) tx.insert(workbookWithRuns, { id, note: 'box', runs: 1 });
+          for (const id of ids('v', later)) tx.insert(tag, { id, name: 'brick' });
+        });
+        await pullAll(space, device, chars);
+        const synced = storage.sql.exec('SELECT id FROM workbook ORDER BY id').toArray();
+        expect(synced).toEqual(ids('w', later).map((id) => ({ id })));
+        const retained = storage.sql
+          .exec("SELECT name, json_extract(key, '$.id') AS id FROM _syncline_unknown ORDER BY name, id")
+          .toArray();
+        expect(retained).toEqual([
+          ...[...ids('t', tags), ...ids('v', later)].map((id) => ({ name: 'tag', id })),
+          ...ids('u', unfit).map((id) => ({ name: 'workbook', id })),
+        ]);
+      },
+    ),
+    { numRuns: 12 },
+  );
 });
