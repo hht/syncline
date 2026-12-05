@@ -32,6 +32,12 @@ A table that leaves the private space without being retired keeps its rows until
 
 Retiring a table drops it only if some space declared it when that space last opened. Pending writes do not stop it.
 
+### A retired column your own view, trigger, index, or constraint references stays
+
+SQLite cannot drop a column that something of your own references: a view, a trigger, a partial or expression index, or a `UNIQUE`, `CHECK`, or generated column constraint. Opening then keeps the column and its values, no longer synced, and reports it on the first such open. Rows updated since keep their value in it. New rows hold the column's default, as do rows a full download, or a download of part of a table again after a failed checksum, writes anew. Drop or change what references it, and the next open drops the column.
+
+While it stays, a constraint of your own on the column applies to rows that hold its default. Declared `NOT NULL` without a default, it refuses every insert; declared `UNIQUE`, it refuses a second row with the same default. Your app's writes then fail, and rows the cloud sends are [set aside](#a-value-the-local-column-cannot-hold-is-set-aside).
+
 ### A table a shared space stops declaring is wiped
 
 A table a shared space stops declaring is wiped when that space opens. So is a table that turns local-only from a shared space.

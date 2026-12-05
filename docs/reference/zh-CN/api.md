@@ -57,7 +57,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 | `localOnly` | `{ tableName: drizzleTable }` | 只保存在这台设备上、从不同步的表。把表移入或移出这个列表可能清空它的行：见[表进出同步](edge-cases.md#表进出同步)。 |
 | `validation` | `Map<drizzleTable, StandardSchema>` | 每张表一个 schema，每次写入都会检查。键不是表，或者与 `schema` 或 `localOnly` 中同名的表不是同一个对象时，会抛错；其他名字的表会被忽略。它必须同步给出结果：返回 Promise 的 schema 会让写入失败；`issues` 有值但不是数组，或 issue 的 `message` 不是文本，或 `path` 不是由文本、有限数、symbol 或装着其中之一的 `{ key }` 组成的数组，也会让写入失败。 |
 | `readOnly` | `drizzleTable[]` | 只有云端写入的同步表。本地写入这些表会抛错并回滚。每张都必须在 `schema` 中，而且只能引用只读表，否则 `openSyncline` 抛错。在云端传同一个列表。 |
-| `retired` | `string[]` | 永久移出同步的表和列（`'table.column'`）。打开时删除已退役的列，以及某个空间上次打开时声明过的已退役的表：见[表进出同步](edge-cases.md#表进出同步)。在云端传同一个列表。已退役的名字永远不能再声明，无论在哪个列表里，还是用于你自己的表：请换个新名字。见[怎么修改表结构？](faq.md#怎么修改表结构) |
+| `retired` | `string[]` | 永久移出同步的表和列（`'table.column'`）。打开时删除已退役的列（你自己的东西引用的列会[保留](edge-cases.md#你自己的视图触发器索引或约束引用的已退役列会保留)），以及某个空间上次打开时声明过的已退役的表：见[表进出同步](edge-cases.md#表进出同步)。在云端传同一个列表。已退役的名字永远不能再声明，无论在哪个列表里，还是用于你自己的表：请换个新名字。见[怎么修改表结构？](faq.md#怎么修改表结构) |
 | `discardPending` | `boolean` | `userID` 改变时丢弃上一个用户待上传的写入。见[切换用户](#切换用户)。 |
 | `allowCleartext` | `boolean` | 私有空间和共享空间接受 `http://` 地址。token 和行以明文传输：只在本地开发时使用，比如连接 `wrangler dev`。 |
 | `checksumRowsPerDay` | `number` | 每日[数据校验](limits.md#数据校验)最多校验的行数，默认 1,000,000。云端会读取这些行，读取计费。 |

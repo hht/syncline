@@ -105,7 +105,7 @@ impl Device {
         let wipes = switching || !returning(self.db.connection(), "", &names)?.is_empty() || !foreign.is_empty();
         let upgrade = move |device: &mut Device| -> Result<bool, Error> {
             let db = device.db.connection();
-            retire(db, &device.retired)?;
+            retire(db, &mut device.effects, &device.retired)?;
             for name in &foreign {
                 wipe(db, &mut device.effects, name)?;
             }

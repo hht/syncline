@@ -12,7 +12,7 @@ use crate::protocol::{Checksum, Cookie, PullRange};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Interval after previous round before verifying again; also defines daily row budget window.
 pub const INTERVAL: f64 = 24.0 * 3_600_000.0;
@@ -56,6 +56,8 @@ pub struct Moment<'a> {
     pub mark: Option<String>,
     pub cookie: Option<Cookie>,
     pub keys: &'a HashMap<String, Vec<String>>,
+    /// Retired tables and columns ("table.column"): a retired column an app object kept in its table counts in no checksum
+    pub retired: &'a HashSet<String>,
 }
 
 /// Result of one verification step: continue verifying, or completed (whether matched; None if aborted).

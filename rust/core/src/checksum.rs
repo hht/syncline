@@ -14,7 +14,7 @@ use crate::protocol::{ChecksumPart, KeyRange};
 use crate::sql::quote;
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Maximum rows per range (or fewer if requested by device).
 pub const RANGE_ROWS: i64 = 20_000;
@@ -50,7 +50,7 @@ pub enum Position {
 
 /// Reads a batch within a checksum part starting from `position`, returning their hash sum and the next position, or `None` when finished.
 ///
-/// Keys map local synced table names to their primary key columns.
+/// Keys map local synced table names to their primary key columns; retired columns ("table.column", any ASCII case) are left out of row hashes.
 /// Reads synced table rows in primary-key order first, then reads unknown rows for this table in seq order, filtering by stored primary keys in range.
 ///
 /// # Errors
@@ -59,19 +59,26 @@ pub enum Position {
 pub fn step<S: std::hash::BuildHasher>(
     db: &Connection,
     keys: &HashMap<String, Vec<String>, S>,
+    retired: &HashSet<String>,
     part: &ChecksumPart,
     position: Option<&Position>,
 ) -> Result<(u32, Option<Position>), Error> {
     match (keys.get(&part.table), position) {
-        (Some(key), None) => synced_step(db, key, part, None),
-        (Some(key), Some(Position::After(after))) => synced_step(db, key, part, Some(after)),
+        (Some(key), None) => synced_step(db, key, retired, part, None),
+        (Some(key), Some(Position::After(after))) => synced_step(db, key, retired, part, Some(after)),
         (_, Some(Position::Seq(seq))) => stored_step(db, part, *seq),
         (None, _) => stored_step(db, part, 0),
     }
 }
 
 /// Reads a batch of synced table rows starting after `after` (or range start if None); transitions to unknown rows when finished.
-fn synced_step(db: &Connection, key: &[String], part: &ChecksumPart, after: Option<&Row>) -> Result<(u32, Option<Position>), Error> {
+fn synced_step(
+    db: &Connection,
+    key: &[String],
+    retired: &HashSet<String>,
+    part: &ChecksumPart,
+    after: Option<&Row>,
+) -> Result<(u32, Option<Position>), Error> {
     let range = &part.range;
     if key.len() != range.key.len() || !range.key.iter().all(|column| key.contains(column)) {
         return Err(Error::Failed(format!(
@@ -107,9 +114,15 @@ fn synced_step(db: &Connection, key: &[String], part: &ChecksumPart, after: Opti
                 .collect::<rusqlite::Result<_>>()?))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    // Retired columns of this table, lowercase: a value of one in `_extra` the cloud still sends counts, as the cloud counts it
+    let prefix = format!("{}.", part.table.to_ascii_lowercase());
+    let kept: HashSet<String> = retired
+        .iter()
+        .filter_map(|name| name.to_ascii_lowercase().strip_prefix(&prefix).map(str::to_owned))
+        .collect();
     let mut sum = 0u32;
     for row in &rows {
-        sum = sum.wrapping_add(row_hash(&part.table, &seen(row)?));
+        sum = sum.wrapping_add(row_hash(&part.table, &seen(&unretired(row, &kept))?));
     }
     let next = match rows.last() {
         Some(last) if i64::try_from(rows.len()).is_ok_and(|count| count == BATCH) => Position::After(last.pick(&range.key)),
@@ -170,6 +183,17 @@ pub fn others<S: std::hash::BuildHasher>(
         .collect())
 }
 
+/// Row without the table columns named in `kept` (lowercase): the cloud no longer reads a retired column, and one an app object kept
+/// in the table (`evolution::retire`) holds only local values.
+fn unretired(row: &Row, kept: &HashSet<String>) -> Row {
+    Row(row
+        .0
+        .iter()
+        .filter(|(column, _)| !kept.contains(&column.to_ascii_lowercase()))
+        .cloned()
+        .collect())
+}
+
 /// Reconstructs device-visible row values: restores columns from `_extra` (with `_extra` taking precedence).
 fn seen(row: &Row) -> Result<Row, Error> {
     let mut columns: Vec<(String, Value)> = row.0.iter().filter(|(name, _)| name != "_extra").cloned().collect();
@@ -226,9 +250,9 @@ mod tests {
         let db = database();
         let keys = HashMap::from([("workbook".to_owned(), vec!["id".to_owned()])]);
         let part = whole("workbook", &["id"]);
-        let (_, next) = step(&db, &keys, &part, None).unwrap();
+        let (_, next) = step(&db, &keys, &HashSet::new(), &part, None).unwrap();
         assert!(matches!(next, Some(Position::Seq(0))), "{next:?}");
-        let (_, next) = step(&db, &keys, &part, next.as_ref()).unwrap();
+        let (_, next) = step(&db, &keys, &HashSet::new(), &part, next.as_ref()).unwrap();
         assert!(next.is_none(), "{next:?}");
     }
 
