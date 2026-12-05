@@ -380,6 +380,10 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 `tx` 是一个 `Transaction`：`select`，外加按主键的 `insert`、`upsert`、`update` 和 `delete`。违反规则（比如某项[限制](limits.md#大小)）的写入会抛错并回滚。
 
+- `insert` 已存在的行，什么都不改。
+- `upsert` 已存在的行，只有你给出的某一列与现值不同（包括字母大小写）时才修改。否则什么都不改：不产生版本、下载和导出，`$onUpdateFn` 列保持原值。SQLite 按数值比较数字，所以用 `1.0` 代替 `1` 算作没有变化。
+- `update`，以及只给主键的 `upsert`，总会修改这一行，设备会重新下载它。
+
 #### `held(options?)` 和 `resubmit(client, id, changes?)`
 
 `held({ limit?, after? })` 返回云端暂扣的写入：`{ client, id, reason, version, at, changes }[]`。

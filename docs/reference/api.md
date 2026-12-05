@@ -378,6 +378,10 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 
 `tx` is a `Transaction`: `select`, plus `insert`, `upsert`, `update`, and `delete` by primary key. A write that breaks a rule, such as a [limit](limits.md#size), throws and rolls back.
 
+- `insert` of a row that exists changes nothing.
+- `upsert` of a row that exists changes it only when a column you give differs from what it holds, letter case included. Otherwise nothing changes: no version, no download, no export, and `$onUpdateFn` columns keep their values. SQLite compares numbers by value, so `1.0` in place of `1` counts as no change.
+- `update`, and `upsert` given only the primary key, always change the row, so devices download it again.
+
 #### `held(options?)` and `resubmit(client, id, changes?)`
 
 `held({ limit?, after? })` returns the writes the cloud holds: `{ client, id, reason, version, at, changes }[]`.

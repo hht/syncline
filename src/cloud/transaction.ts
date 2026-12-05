@@ -133,6 +133,42 @@ function proposed(table: SQLiteTable, row: Record<string, unknown>) {
   );
 }
 
+/** Conflict clause of an upsert: on its primary key, set the columns {@link proposed} gives where {@link differs}. */
+function conflict(table: SQLiteTable, row: Record<string, unknown>) {
+  const setWhere = differs(table, row);
+  return { target: primaryKey(table).map(([, column]) => column), set: proposed(table, row), ...(setWhere && { setWhere }) };
+}
+
+/**
+ * Condition under which an upsert updates the row it conflicts with: a column given besides the key differs from the value the insert
+ * proposed, so writing the values a row already holds changes nothing, commits nothing, and sends devices nothing ($onUpdateFn columns
+ * left as they were). Compared byte for byte: a column's own collation could take `abc` and `ABC` as equal, losing the change; SQLite
+ * still takes 1 and 1.0 as equal. Undefined when only the key is given, which touches the row ({@link changes}) so devices receive it again.
+ * @see https://sqlite.org/lang_upsert.html
+ * @see https://sqlite.org/datatype3.html#collating_sequences
+ * @see https://sqlite.org/rowvalue.html
+ * @see https://sqlite.org/limits.html#max_expr_depth
+ */
+function differs(table: SQLiteTable, row: Record<string, unknown>) {
+  const key = new Set(primaryKey(table).map(([field]) => field));
+  const columns = getTableColumns(table);
+  const given = Object.entries(row).flatMap(([field, value]) =>
+    !key.has(field) && Object.hasOwn(columns, field) && value !== undefined ? [sql.identifier((columns[field] as SQLiteColumn).name)] : [],
+  );
+  if (given.length === 0) return undefined;
+  const name = sql.identifier(getTableConfig(table).name);
+  // Row values: a chain of comparisons would pass SQLite's expression depth of 100 for a table of 50 columns
+  const stored = sql.join(
+    given.map((column) => sql`${name}.${column}`),
+    sql`, `,
+  );
+  const proposed = sql.join(
+    given.map((column) => sql`excluded.${column} COLLATE BINARY`),
+    sql`, `,
+  );
+  return sql`(${stored}) IS NOT (${proposed})`;
+}
+
 /**
  * Returns tx with every method throwing once close is called: a call after the server write returned (an async write past its await)
  * would run outside its commit, unrecorded and unvalidated.
@@ -184,6 +220,18 @@ export function transaction(
     const [row] = db.select(stored).from(table).where(where).all();
     if (row) before(name, row);
   };
+  /** Writes a row that may exist (upsert, update): records its prior state, then reports each row `write` returns as written. */
+  const rewrite = (
+    table: SQLiteTable,
+    row: Record<string, unknown>,
+    write: (located: ReturnType<typeof locate>) => Record<string, unknown>[],
+  ) => {
+    flush();
+    wellFormed(table, row);
+    const located = locate(table, row);
+    prior(table, located);
+    for (const written of write(located)) changed(located.name, written);
+  };
   /** Batched deletions mapping table to queued row key fields. */
   const pending = new Map<SQLiteTable, Record<string, unknown>[]>();
   const flush = () => {
@@ -210,23 +258,10 @@ export function transaction(
       for (const written of db.insert(table).values(row).onConflictDoNothing().returning(located.stored).all())
         changed(located.name, written);
     },
-    upsert: (table: SQLiteTable, row: Record<string, unknown>) => {
-      flush();
-      wellFormed(table, row);
-      const conflict = { target: primaryKey(table).map(([, column]) => column), set: proposed(table, row) };
-      const located = locate(table, row);
-      prior(table, located);
-      for (const written of db.insert(table).values(row).onConflictDoUpdate(conflict).returning(located.stored).all())
-        changed(located.name, written);
-    },
-    update: (table: SQLiteTable, row: Record<string, unknown>) => {
-      flush();
-      wellFormed(table, row);
-      const located = locate(table, row);
-      prior(table, located);
-      for (const written of db.update(table).set(changes(table, row)).where(located.where).returning(located.stored).all())
-        changed(located.name, written);
-    },
+    upsert: (table: SQLiteTable, row: Record<string, unknown>) =>
+      rewrite(table, row, ({ stored }) => db.insert(table).values(row).onConflictDoUpdate(conflict(table, row)).returning(stored).all()),
+    update: (table: SQLiteTable, row: Record<string, unknown>) =>
+      rewrite(table, row, ({ stored, where }) => db.update(table).set(changes(table, row)).where(where).returning(stored).all()),
     delete: (table: SQLiteTable, key: Record<string, unknown>) => {
       // Enforces complete primary keys immediately on call (locate throws if incomplete), refuses a key no row can hold as writes do rather than deleting nothing, and copies the key fields so later mutations of the caller object do not affect queued deletions.
       locate(table, key);

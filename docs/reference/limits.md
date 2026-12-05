@@ -85,7 +85,7 @@ If a cascading delete is too large, delete the child rows in batches first.
 
 - Write a few thousand rows per server write at most.
 - A write that runs past the CPU time limit resets the object.
-- Shared spaces accept only server writes, up to 10,000 rows each.
+- Shared spaces accept only server writes, up to 10,000 rows each. A row an `upsert` leaves unchanged does not count, yet costs CPU all the same: keep to a few thousand rows per write either way.
 
 For scale: inserting 10,000 rows into one bucket of a shared space took about 2 seconds of CPU. Moving each of them to another bucket took about 5 seconds.
 
