@@ -15,8 +15,9 @@ pub struct UnknownRows {
     space: String,
 }
 
-/// A taken row: primary key and full row.
-pub struct Taken {
+/// A retained row: primary key as stored, primary key, and full row.
+pub struct Retained {
+    pub stored: String,
     pub key: Row,
     pub row: Row,
 }
@@ -92,26 +93,28 @@ impl UnknownRows {
         Ok(())
     }
 
-    /// Takes retained rows for this table (deletes them and returns to caller for writing back; caller re-stores any that fail).
+    /// Retained rows for this table in primary key order after the key stored as `after` (from the start if None), at most `rows`
+    /// ([`crate::sql::batch`]): callers writing rows back delete each one written, so reading all at once would hold the whole table.
     ///
     /// # Errors
-    /// Returns an error if reading/writing database fails or retained rows cannot be parsed.
-    pub fn take(&self, db: &Connection, table: &str) -> Result<Vec<Taken>, Error> {
-        let rows = db
-            .prepare_cached("SELECT seq, row, key FROM _syncline_unknown WHERE space = ? AND name = ?")?
-            .query_map(params![self.space, table], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut taken = Vec::new();
-        for (seq, row, key) in rows {
-            db.prepare_cached("DELETE FROM _syncline_unknown WHERE seq = ?")?.execute([seq])?;
-            taken.push(Taken {
-                key: parsed(&key)?,
+    /// Returns an error if reading the database fails or retained rows cannot be parsed.
+    pub fn batch(&self, db: &Connection, table: &str, after: Option<&str>, rows: i64) -> Result<Vec<Retained>, Error> {
+        crate::sql::batch(
+            db,
+            "SELECT key, row FROM _syncline_unknown WHERE space = ? AND name = ? AND key > ? ORDER BY key LIMIT ?",
+            params![self.space, table, after.unwrap_or_default(), rows],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            |(key, row)| key.len() + row.len(),
+        )?
+        .into_iter()
+        .map(|(stored, row)| {
+            Ok(Retained {
+                key: parsed(&stored)?,
                 row: parsed(&row)?,
-            });
-        }
-        Ok(taken)
+                stored,
+            })
+        })
+        .collect()
     }
 }
 
@@ -126,4 +129,37 @@ pub fn clear_table(db: &Connection, table: &str) -> rusqlite::Result<()> {
 
 fn parsed(text: &str) -> Result<Row, Error> {
     serde_json::from_str(text).map_err(|error| Error::Failed(format!("failed to parse retained row: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Paging by the last stored key returns every retained row of the table once, in key order, whatever the page size
+    #[test]
+    fn batches_return_every_retained_row_once_in_key_order_whatever_their_size() {
+        let ids = ["a", "a\"", "aa", "b", "é", "😀", "z", "", " ", "a\\"];
+        let db = crate::internal::prepared_in_memory();
+        let unknown = UnknownRows::new("");
+        for id in ids {
+            let key = Row(vec![("id".to_owned(), Value::Text(id.to_owned()))]);
+            unknown.put(&db, "t", &key, &key).unwrap();
+        }
+        UnknownRows::new("other").put(&db, "t", &Row(vec![]), &Row(vec![])).unwrap();
+        let mut expected: Vec<String> = ids
+            .iter()
+            .map(|id| key_text(&Row(vec![("id".to_owned(), Value::Text((*id).to_owned()))])))
+            .collect();
+        expected.sort();
+        for rows in 1..=12 {
+            let (mut seen, mut after) = (Vec::new(), None);
+            loop {
+                let batch = unknown.batch(&db, "t", after.as_deref(), rows).unwrap();
+                let Some(last) = batch.last() else { break };
+                after = Some(last.stored.clone());
+                seen.extend(batch.into_iter().map(|retained| retained.stored));
+            }
+            assert_eq!(seen, expected, "{rows} per batch");
+        }
+    }
 }

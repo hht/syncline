@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { Device, Space } from '../support/test-checksum.ts';
 import { captureReported } from '../support/test-errors.ts';
 import { pulled } from '../support/test-schema.ts';
-import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
+import { cloudStorage, deviceStorage, failOnce, injectedError } from '../support/test-storage.ts';
 
 // Cloud value incompatible with device column (types diverge across sides): row stored in _syncline_unknown and reported;
 // if cloud later modifies or deletes this row, stored copy is cleared.
@@ -187,4 +187,37 @@ test('migrating _extra row by row during upgrade: exceeding one batch (1000 rows
     { moved: 2499 },
   ]);
   expect(reported).toEqual([expect.stringContaining('has 1 row(s)')]);
+});
+
+test('rows that still do not fit stay retained on reopen, unrewritten, reported once per table; a row that fits again is restored', async () => {
+  const { space, storage, device } = seeded("INSERT INTO workbook VALUES ('w1', 'stamp', 'abc'), ('w2', 'lid', 'def'), ('w3', 'box', 4)");
+  const reported = captureReported();
+  await device.private.receive(pulled(space, device));
+  device.close();
+  const retained = () => storage.sql.exec('SELECT seq, key FROM _syncline_unknown ORDER BY seq').toArray();
+  const before = retained();
+  reported.length = 0;
+  new Device(storage, [workbookWithRuns]).close();
+  expect(retained()).toEqual(before);
+  expect(reported).toEqual([expect.stringMatching(/^syncline: 2 row\(s\) in workbook do not fit the local columns, still retained: /)]);
+  // The row becomes one the column holds: retained in storage until now, the next open restores it alone
+  storage.sql.exec(`UPDATE _syncline_unknown SET row = '{"id":"w2","note":"lid","runs":5}' WHERE key = '{"id":"w2"}'`);
+  new Device(storage, [workbookWithRuns]).close();
+  expect(rows(storage, 'workbook').map(({ id, runs }) => ({ id, runs }))).toEqual([
+    { id: 'w2', runs: 5 },
+    { id: 'w3', runs: 4 },
+  ]);
+  expect(retained()).toEqual([before[0]]);
+});
+
+test('an open interrupted while restoring retained rows leaves them all retained and none restored', async () => {
+  const { space, storage, device } = seeded("INSERT INTO workbook VALUES ('w1', 'stamp', 'abc'), ('w2', 'lid', 'def')");
+  captureReported();
+  await device.private.receive(pulled(space, device));
+  device.close();
+  storage.sql.exec(`UPDATE _syncline_unknown SET row = json_set(row, '$.runs', 7)`);
+  failOnce(storage, 'DELETE FROM _syncline_unknown');
+  expect(() => new Device(storage, [workbookWithRuns])).toThrow(injectedError);
+  expect(storage.sql.exec('SELECT count(*) AS n FROM _syncline_unknown').toArray()).toEqual([{ n: 2 }]);
+  expect(rows(storage, 'workbook')).toEqual([]);
 });

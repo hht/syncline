@@ -2,10 +2,9 @@
 //! without redownloading.
 //! What it should not know: whether to trigger full resync, rollback, and replay.
 
-use super::SyncedTables;
+use super::{SyncedTables, unfit};
 use crate::effects::Effects;
 use crate::error::Error;
-use crate::protocol::Op;
 use crate::sql::{column_names, json_path, quote};
 use crate::staged_write::SyncedTable;
 use rusqlite::{Connection, params};
@@ -38,18 +37,34 @@ impl SyncedTables {
         Ok(())
     }
 
-    /// Rows stored in unknown rows for this synced table (stored before upgrade or with incompatible values): write into table, clearing from unknown once written.
+    /// Rows stored in unknown rows for this synced table (stored before upgrade or with incompatible values): writes each into the table,
+    /// clearing it from unknown rows once written. Rows that still do not fit stay where they are, unwritten, reported once per table:
+    /// every open tries again, recovering once the app updates to matching types.
     pub(super) fn restore_unknown(&self, db: &Connection, name: &str, effects: &mut Effects) -> Result<(), Error> {
-        for taken in self.unknown.take(db, name)? {
-            self.write(
-                db,
-                &Op::Put {
-                    table: name.to_owned(),
-                    key: taken.key,
-                    row: taken.row,
-                },
-                effects,
-            )?;
+        let synced = &self.tables[name];
+        let (mut kept, mut reason) = (0, None);
+        let mut after: Option<String> = None;
+        loop {
+            let batch = self.unknown.batch(db, name, after.as_deref(), crate::sql::BATCH_ROWS)?;
+            let Some(last) = batch.last() else { break };
+            after = Some(last.stored.clone());
+            for retained in batch {
+                match unfit(db, synced, &retained.row)? {
+                    None => {
+                        self.unknown.del(db, name, &retained.key)?;
+                        effects.touch(name);
+                    }
+                    Some(unfit) => {
+                        kept += 1;
+                        reason.get_or_insert(unfit);
+                    }
+                }
+            }
+        }
+        if let Some(reason) = reason {
+            effects.report(format!(
+                "syncline: {kept} row(s) in {name} do not fit the local columns, still retained: {reason}"
+            ));
         }
         Ok(())
     }
