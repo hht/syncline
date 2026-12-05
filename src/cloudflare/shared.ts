@@ -260,7 +260,14 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
     if (expiresAt === undefined || !subscribed) throw new Error('WebSocket connection was not forwarded through the entry Worker');
     const { 0: client, 1: server } = new WebSocketPair();
     await this.#broadcast.accept(server, parsePullRequest(new URL(request.url)).cookie, expiresAt, subscribed);
-    await this.#wakeBy(expiresAt);
+    // Accepted first, so an alarm firing meanwhile finds the connection; failing to store its alarm, it closes rather than outliving
+    // its token unwatched
+    try {
+      await this.#wakeBy(expiresAt);
+    } catch (error) {
+      if (server.readyState === WebSocket.OPEN) server.close(1011, 'internal error');
+      throw error;
+    }
     return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': subprotocol } });
   }
 
@@ -292,6 +299,12 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
     }
     if (this.#alarm !== null && this.#alarm <= minute) return;
     this.#alarm = minute;
-    await this.ctx.storage.setAlarm(minute);
+    try {
+      await this.ctx.storage.setAlarm(minute);
+    } catch (error) {
+      // Not stored: the next connection reads the stored alarm again, unless an earlier one has been set since
+      if (this.#alarm === minute) this.#alarm = undefined;
+      throw error;
+    }
   }
 }
