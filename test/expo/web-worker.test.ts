@@ -107,6 +107,11 @@ test.for([
   { option: 'schema', legal: tables, edges: [{ note }, namespaceOf({ note }), note, { note, size: 1 }] },
   { option: 'localOnly', legal: tables, edges: [{ local }, namespaceOf({ local }), local] },
   { option: 'readOnly', legal: (value: unknown) => Array.isArray(value) && value.length === 0, edges: [] },
+  {
+    option: 'atomic',
+    legal: (value: unknown) => Array.isArray(value) && value.length === 0,
+    edges: [[[]], [[note.id]], [[note.id, note.id]]],
+  },
   { option: 'retired', legal: isRetired, edges: [['a.b'], ['gone', 'gone.note'], ['a', 1], ['a.b.c'], ['1a']] },
   { option: 'validation', legal: (value: unknown) => value instanceof Map, edges: [new Map()] },
   { option: 'checksumRowsPerDay', legal: positiveInteger, edges: [1_000_000] },

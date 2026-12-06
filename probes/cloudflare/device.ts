@@ -54,6 +54,25 @@ export async function connect(url: string, token: string) {
   return socket;
 }
 
+/** Pushes mutation `id` of client probe (changes) and waits for confirmation, returning elapsed time or failure reason. */
+export async function push(url: string, token: string, changes: unknown[], id = 1) {
+  const socket = await connect(url, token);
+  try {
+    const text = JSON.stringify([{ client: 'probe', id, changes }]);
+    const sentAt = performance.now();
+    socket.send(text);
+    const reply = await next(socket, 180_000);
+    if ('failure' in reply) return reply.failure;
+    const confirmed = JSON.parse(reply.message) as { hint?: unknown; lmids?: Record<string, number>; held?: unknown[] };
+    const executed = confirmed.hint !== undefined || (confirmed.lmids?.probe === id && !confirmed.held?.length);
+    return executed
+      ? `executed, ${Math.round(performance.now() - sentAt)} ms (${Buffer.byteLength(text)} bytes)`
+      : `not executed: ${reply.message.slice(0, 300)}`;
+  } finally {
+    socket.close();
+  }
+}
+
 /**
  * Tails live Worker logs, reporting invocations with CPU time over 100 ms or non-ok outcomes such as exceededCpu, registering process cleanup with onCleanUp.
  * Waits 5 seconds before returning to avoid missing subsequent invocations while tail connects; events arrive with a delay, so callers wait briefly after probing finishes.

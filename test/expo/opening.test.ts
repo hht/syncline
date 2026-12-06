@@ -1,11 +1,11 @@
-import { type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { opening, sharing } from '../../src/expo/opening.ts';
 import type { OpenOptions, Schema } from '../../src/expo/syncline.ts';
 import type { StandardSchema } from '../../src/tables/validation.ts';
 
 // What openSyncline and openShared send the core: each option of the wrong type is refused with an error naming it, the rule it breaks,
-// and the value given; read-only tables, validated tables, and checksum settings reach the core as given.
+// and the value given; read-only tables, validated tables, atomic groups, and checksum settings reach the core as given.
 
 const note = sqliteTable('note', { id: text().primaryKey() });
 const label = sqliteTable('label', { id: text().primaryKey() });
@@ -69,4 +69,62 @@ test('openSyncline sends the core its read-only tables, the tables validation na
   expect(open({ checksumRowsPerDay: 500 }).checksum).toEqual({ rowsPerDay: 500 });
   expect(open({}).config).toMatchObject({ readOnly: [], retired: [], schemas: [] });
   expect(open({ retired: ['gone', 'note.old'] }).config).toMatchObject({ retired: ['gone', 'note.old'] });
+});
+
+const reading = sqliteTable('reading', { id: text().primaryKey(), value: integer(), unit: text(), at: integer(), zone: text() });
+const rate = sqliteTable('rate', { id: text().primaryKey(), value: integer(), currency: text() });
+const scratch = sqliteTable('scratch', { id: text().primaryKey(), a: text(), b: text() });
+const grouped = (atomic: unknown) =>
+  open({ schema: { note, reading, rate }, readOnly: [rate], localOnly: { scratch }, atomic }).config.atomic;
+
+test('openSyncline sends the core atomic groups by table and column name, none when the option is left out', () => {
+  expect(
+    grouped([
+      [reading.value, reading.unit],
+      [reading.zone, reading.at],
+    ]),
+  ).toEqual([
+    { table: 'reading', columns: ['value', 'unit'] },
+    { table: 'reading', columns: ['zone', 'at'] },
+  ]);
+  expect(grouped([])).toEqual([]);
+  expect(open({}).config.atomic).toEqual([]);
+});
+
+test('openSyncline refuses an atomic option that is not arrays of Drizzle columns, or a group breaking a rule, naming the rule', () => {
+  for (const atomic of [
+    null,
+    'weight',
+    {},
+    [reading.value],
+    [['weight', 'unit']],
+    [[reading.value, { name: 'unit' }]],
+    [[reading]],
+    [[Number.NaN, reading.unit]],
+    // biome-ignore lint/suspicious/noSparseArray: a hole is a value integrators can pass
+    [[reading.value, , reading.unit]],
+    // biome-ignore lint/suspicious/noSparseArray: a hole is a value integrators can pass
+    [, [reading.value, reading.unit]],
+  ])
+    expect(() => grouped(atomic)).toThrow(new TypeError('atomic must be an array of arrays of Drizzle SQLite columns'));
+  for (const [atomic, message] of [
+    [[[]], 'An atomic group must hold at least two columns'],
+    [[[reading.value]], 'An atomic group must hold at least two columns'],
+    [[[reading.value, rate.value]], 'Atomic group holds columns of several tables: reading.value, rate.value'],
+    [[[scratch.a, scratch.b]], "Atomic group's table is not in synced tables: scratch; include it in schema tables"],
+    [[[rate.value, rate.currency]], "Atomic group's table is read-only, so local writes never change it: rate"],
+    [[[reading.id, reading.value]], 'Atomic group holds a primary key column, which never changes: reading.id'],
+    [
+      [[reading.value, reading.value]],
+      'Column reading.value is in two atomic groups, or twice in one; merge groups sharing a column into one',
+    ],
+    [
+      [
+        [reading.value, reading.unit],
+        [reading.at, reading.unit],
+      ],
+      'Column reading.unit is in two atomic groups, or twice in one; merge groups sharing a column into one',
+    ],
+  ] as const)
+    expect(() => grouped(atomic)).toThrow(new Error(message));
 });

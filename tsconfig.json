@@ -25,7 +25,9 @@
     "probes/cloudflare/d1-batch.ts",
     "probes/cloudflare/rowid.ts",
     "probes/cloudflare/index-rebuild.ts",
-    "probes/cloudflare/aborted-writes.ts"
+    "probes/cloudflare/aborted-writes.ts",
+    "probes/cloudflare/index-writes.ts",
+    "probes/cloudflare/patches.ts"
   ],
   "exclude": [
     "vitest.workerd.config.ts",

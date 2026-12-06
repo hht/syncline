@@ -1,4 +1,4 @@
-import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Change } from '../protocol/messages.ts';
 import type { Schema } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
@@ -75,6 +75,12 @@ export type OpenOptions<S extends Schema = Schema> = {
   validation?: Validation;
   /** Synced tables modified exclusively by the cloud; local writes throw. */
   readOnly?: SQLiteTable[];
+  /**
+   * Groups of columns that sync as one value: a local write changing any column of a group uploads the whole group, so concurrent
+   * writes leave every column of it as one write left them. Each group holds at least two columns of one synced, writable table, none
+   * in its primary key, and a column belongs to one group at most; otherwise openSyncline throws.
+   */
+  atomic?: SQLiteColumn[][];
   /** Maximum number of rows verified daily by online checksums (default 1,000,000). */
   checksumRowsPerDay?: number;
   /**

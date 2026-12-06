@@ -29,6 +29,9 @@
         "probes/cloudflare/rowid.ts",
         "probes/cloudflare/rowid-worker.ts",
         "probes/cloudflare/d1-worker.ts",
+        "probes/cloudflare/index-writes.ts",
+        "probes/cloudflare/index-writes-worker.ts",
+        "probes/cloudflare/patches.ts",
         // Example Worker and app code the guides and the API reference quote, with the Worker's tests and their setup file.
         "examples/cloudflare/worker.ts",
         "examples/cloudflare/*.test.ts",

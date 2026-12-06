@@ -272,6 +272,7 @@ mod tests {
             read_only: Vec::new(),
             retired: Vec::new(),
             schemas: Vec::new(),
+            atomic: Vec::new(),
         };
         let options = Options {
             config,

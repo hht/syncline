@@ -12,7 +12,8 @@ import { storageTypeOf } from './validation.ts';
 /**
  * Applies local and remote row changes to the SQLite database.
  * Shared execution engine for cloud push intake and device rebase replay.
- * Applies column-level overwrites: put upserts the full row; patch updates specified columns if the row exists; del deletes by primary key.
+ * Applies column-level overwrites: put upserts the full row; patch updates, if the row exists, the specified columns whose values
+ * differ from it, writing nothing when none does; del deletes by primary key.
  * Cascade deletes follow Drizzle foreign keys (matching SQLite ON DELETE CASCADE).
  * Foreign key violations reject mutations to prevent orphan rows.
  * @see https://docs.powersync.com/client-sdks/writing-data
@@ -139,12 +140,36 @@ export class Rows {
         `INSERT INTO ${quote(change.table)} (${quoteAll(columns)}) VALUES (${columns.map(() => '?').join(', ')}) ON CONFLICT (${quoteAll(key)}) DO ${update} RETURNING ${quoteAll(key)}`,
         ...columns.map((column) => change.row[column]),
       );
-    } else if (rest.length > 0)
-      written = query(
-        `UPDATE ${quote(change.table)} SET ${rest.map((column) => `${quote(column)} = ?`).join(', ')} WHERE ${whereKey(key)} RETURNING ${quoteAll(key)}`,
-        ...rest.map((column) => change.row[column]),
-        ...key.map((column) => change.row[column]),
-      );
+    } else if (rest.length > 0) {
+      // SQLite rewrites the index entries of every column an UPDATE sets, changed or not, and the cloud bills each one, so it sets
+      // only those that differ, compared byte for byte, as a column's own collation could take a change of letter case as no change.
+      // One column needs no read: a condition skips the update. Several are read first, as a condition would set them all once one
+      // differs.
+      const differs = (column: string) => `${quote(column)} IS NOT ? COLLATE BINARY`;
+      const keyed = key.map((column) => change.row[column]);
+      const [only] = rest;
+      if (rest.length === 1 && only !== undefined)
+        written = query(
+          `UPDATE ${quote(change.table)} SET ${quote(only)} = ? WHERE ${whereKey(key)} AND ${differs(only)} RETURNING ${quoteAll(key)}`,
+          change.row[only],
+          ...keyed,
+          change.row[only],
+        );
+      else {
+        const [read] = query(
+          `SELECT ${rest.map((column, index) => `${differs(column)} AS "${index}"`).join(', ')} FROM ${quote(change.table)} WHERE ${whereKey(key)}`,
+          ...rest.map((column) => change.row[column]),
+          ...keyed,
+        );
+        const differing = rest.filter((_, index) => read?.[index] === 1);
+        if (differing.length > 0)
+          written = query(
+            `UPDATE ${quote(change.table)} SET ${differing.map((column) => `${quote(column)} = ?`).join(', ')} WHERE ${whereKey(key)} RETURNING ${quoteAll(key)}`,
+            ...differing.map((column) => change.row[column]),
+            ...keyed,
+          );
+      }
+    }
     const [stored] = written;
     if (stored) changed(change.table, keyOf(key, stored));
   }

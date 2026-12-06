@@ -117,6 +117,26 @@ impl Recorder {
         Ok(changes)
     }
 
+    /// Adds to `row`, a put or patch of `table`, the columns of each atomic group it changes some of and leaves the rest of out, with
+    /// their values in `stored`, the row the write stored.
+    pub(super) fn complete(&self, table: &str, row: &mut Row, stored: &Row) -> Result<(), Error> {
+        let given = |column: &String| row.0.iter().any(|(name, _)| name == column);
+        let left_out: Vec<(String, Value)> = self
+            .atomic
+            .get(table)
+            .into_iter()
+            .flatten()
+            .filter(|group| group.iter().any(given))
+            .flatten()
+            .filter_map(|column| stored.0.iter().find(|(name, _)| name == column && !given(column)).cloned())
+            .collect();
+        for (_, value) in &left_out {
+            transferable(table, true, value)?;
+        }
+        row.0.extend(left_out);
+        Ok(())
+    }
+
     /// Total bytes of synced columns for a row in database (excluding _extra, which is local-only).
     /// The row exists: a changeset records each row's net change, so a put or patch row is stored when the write finishes.
     pub(super) fn row_bytes(&self, db: &Connection, table: &Table, row: &Row) -> Result<usize, Error> {
