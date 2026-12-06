@@ -17,6 +17,7 @@ import { DailyWrites } from './daily-writes.ts';
 import { type Events, isolated, quiet } from './events.ts';
 import { evolveOnOpen, reviseRules } from './evolution.ts';
 import { HeldWrites, heldIn } from './held.ts';
+import { readRows } from './limits.ts';
 import { pull, type SpaceChecksum } from './pulls.ts';
 import { PushedWrites } from './pushed-writes.ts';
 import { Reader } from './reader.ts';
@@ -222,6 +223,8 @@ export class Space {
    * Only a catch-up returned counts as a pulled chunk.
    */
   catchUp<T>(cookie: Cookie, limit: number, encode: (poke: Poke) => T | undefined): T | undefined {
+    // A chunk reading Commits.after counts 2 rows per commit, so from readRows / 2 commits it stops short of the head: skips reading it.
+    if (this.#log.head().version - cookie.version >= readRows / 2) return undefined;
     const { chunk, chars } = this.#pull({ cookie }, limit, true);
     const message = 'next' in chunk ? undefined : encode(chunk);
     if (message !== undefined) this.#pulled('private', chunk, chars);
