@@ -2,7 +2,7 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Commits, type Entry } from '../../src/cloud/commits.ts';
 import { Space } from '../../src/cloud/space.ts';
-import type { Op, Poke } from '../../src/protocol/messages.ts';
+import type { Op } from '../../src/protocol/messages.ts';
 import { queryOf } from '../../src/sqlite/storage.ts';
 import { prepareInternalTables } from '../../src/tables/internal-tables.ts';
 import { admin, createProject, project, subscribed, viewer } from '../support/test-cabinet.ts';
@@ -216,8 +216,8 @@ test('lmidsSince returns latest mutation ID for clients committing after cookie,
     { client: 'c1', id: 2, changes: put('c') },
     { client: 'c1', id: 3, changes: put('d') },
   ]);
-  expect(space.pull({ cookie }, 1_000_000, true)).toMatchObject({ lmids: { c1: 3 } });
-  expect(Object.keys((space.pull({ cookie }, 1_000_000, true) as Poke).lmids)).toEqual(['c1']);
+  expect(space.catchUp(cookie, 1_000_000, (poke) => poke)).toMatchObject({ lmids: { c1: 3 } });
+  expect(Object.keys(space.catchUp(cookie, 1_000_000, (poke) => poke)?.lmids ?? {})).toEqual(['c1']);
 });
 
 test('device write split across multi-segment commit confirms client when catching up from prior cookie; server writes omit client', () => {
@@ -231,5 +231,5 @@ test('device write split across multi-segment commit confirms client when catchi
   space.push([{ client: 'c1', id: 1, changes }]);
   expect(space.head().version - cookie.version).toBeGreaterThan(1);
   space.mutate((tx) => tx.insert(project, { id: 'server', status: 'draft' }));
-  expect((space.pull({ cookie }, Number.POSITIVE_INFINITY, true) as Poke).lmids).toEqual({ c1: 1 });
+  expect(space.catchUp(cookie, Number.POSITIVE_INFINITY, (poke) => poke)?.lmids).toEqual({ c1: 1 });
 });

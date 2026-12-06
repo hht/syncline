@@ -135,15 +135,29 @@ test('catch-up on connect: one client per version after cookie reading in one ch
   inSpace(({ raw, storage, reads }) => {
     const space = new Space(storage, tables);
     const cookie = space.head();
-    // Max commits fitting in one chunk: reader counts 2 rows per version.
+    // Near the most commits fitting in one chunk: reader counts 2 rows per version.
     const count = readRows / 2 - 100;
     fillCommits(raw, count, `'[]'`);
     raw.sql.exec("UPDATE _syncline_commit SET client = 'c' || version WHERE version > 0");
     fillRows(raw, '_syncline_client', count, `'c' || i, 1`);
     reads.reset();
-    const catchUp = space.pull({ cookie }, Number.POSITIVE_INFINITY, true);
-    expect(Object.keys((catchUp as Poke).lmids)).toHaveLength(count);
+    const catchUp = space.catchUp(cookie, Number.POSITIVE_INFINITY, (poke) => poke);
+    expect(Object.keys(catchUp?.lmids ?? {})).toHaveLength(count);
     expect(reads.total, `read ${reads.total} rows`).toBeLessThanOrEqual(readBound + 3 * count);
+  }));
+
+test('catch-up on connect: from readRows / 2 commits after cookie it reads none of them, as their 2 rows each spend the chunk', () =>
+  inSpace(({ raw, storage, reads }) => {
+    const space = new Space(storage, tables);
+    const cookie = space.head();
+    fillCommits(raw, readRows / 2 - 1, `'[]'`);
+    const whole = (poke: Poke) => poke;
+    expect(space.catchUp(cookie, Number.POSITIVE_INFINITY, whole)).toHaveProperty('cookie', space.head());
+    fillCommits(raw, 1, `'[]'`);
+    reads.reset();
+    expect(space.catchUp(cookie, Number.POSITIVE_INFINITY, whole)).toBeUndefined();
+    expect(reads.total, `read ${reads.total} rows`).toBeLessThanOrEqual(10);
+    expect(space.pull({ cookie }, Number.POSITIVE_INFINITY), 'reading them stops short of the head').toHaveProperty('next');
   }));
 
 test('final chunk returning lmids for device client list: rowsRead has upper bound with H commits in database', () =>

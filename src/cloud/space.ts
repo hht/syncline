@@ -17,6 +17,7 @@ import { DailyWrites } from './daily-writes.ts';
 import { type Events, isolated, quiet } from './events.ts';
 import { evolveOnOpen, reviseRules } from './evolution.ts';
 import { HeldWrites, heldIn } from './held.ts';
+import { readRows } from './limits.ts';
 import { pull, type SpaceChecksum } from './pulls.ts';
 import { PushedWrites } from './pushed-writes.ts';
 import { Reader } from './reader.ts';
@@ -210,12 +211,30 @@ export class Space {
     return this.#notify(base, head, { lmids: {} }, written);
   }
 
-  /** Fetches a pull chunk; catchUp indicates connection handshake catch-up. */
-  pull(request: PullRequest, limit: number, catchUp = false): Poke | Chunk {
+  /** Fetches a pull chunk for an HTTP pull. */
+  pull(request: PullRequest, limit: number): Poke | Chunk {
+    const { chunk, chars } = this.#pull(request, limit, false);
+    return this.#pulled('private', chunk, chars);
+  }
+
+  /**
+   * Builds the catch-up of a connection whose cookie is on history, returning the message `encode` makes of it, or undefined when the
+   * catch-up takes more than one chunk or `encode` refuses it, as past the size of a message: the device then gets a hint, and pulls.
+   * Only a catch-up returned counts as a pulled chunk.
+   */
+  catchUp<T>(cookie: Cookie, limit: number, encode: (poke: Poke) => T | undefined): T | undefined {
+    // A chunk reading Commits.after counts 2 rows per commit, so from readRows / 2 commits it stops short of the head: skips reading it.
+    if (this.#log.head().version - cookie.version >= readRows / 2) return undefined;
+    const { chunk, chars } = this.#pull({ cookie }, limit, true);
+    const message = 'next' in chunk ? undefined : encode(chunk);
+    if (message !== undefined) this.#pulled('private', chunk, chars);
+    return message;
+  }
+
+  #pull(request: PullRequest, limit: number, catchUp: boolean) {
     const checksum = this.#checksum;
     const report = {
       databaseSize: () => this.#storage.sql.databaseSize,
-      pulled: <T extends Poke | Chunk>(chunk: T, chars: number) => this.#pulled('private', chunk, chars),
       held: this.#held,
       ...(checksum && { checksum: (cursor: string, rows: number | undefined) => checksum(this.#reader.tables, cursor, rows) }),
     };

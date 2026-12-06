@@ -1,5 +1,6 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
+import type { SynclineEvent } from '../src/cloud/events.ts';
 import { Server, type Socket } from '../src/cloud/server.ts';
 import { Space } from '../src/cloud/space.ts';
 import { type Mutation, socketLimit } from '../src/protocol/messages.ts';
@@ -39,6 +40,30 @@ test('catch-up sized in UTF-8 bytes: character count within limit but byte size 
   expect(end.closed).toEqual([]);
   expect(messages(end)).toEqual([{ hint: space.head() }]);
   expect(messages(connect())).toEqual([expect.objectContaining({ base: space.head(), patch: [] })]);
+});
+
+test('a catch-up sent as a hint is no pulled chunk, whether it took more than one chunk or exceeded the byte limit', () => {
+  const events: SynclineEvent[] = [];
+  const space = new Space(cloudStorage(createNote), [note], { events: (event) => events.push(event) });
+  const sockets: Socket[] = [];
+  const server = new Server({ acceptWebSocket: (end) => sockets.push(end), getWebSockets: () => sockets }, space);
+  const connect = (cookie = space.head()) => {
+    const end = new RecordingSocket();
+    server.accept(end, cookie, Number.POSITIVE_INFINITY);
+    return messages(end);
+  };
+  const start = space.head();
+  // Each row takes more than half the limit: the chunk passes it at the second row, leaving the third for the next chunk.
+  const long = 'x'.repeat(Math.ceil(socketLimit * 0.6));
+  for (const id of ['n1', 'n2']) server.mutate((tx) => tx.insert(note, { id, body: long }));
+  const read = space.head();
+  server.mutate((tx) => tx.insert(note, { id: 'n3', body: wide }));
+  expect([connect(start), connect(read)]).toEqual([[{ hint: space.head() }], [{ hint: space.head() }]]);
+  expect(events.filter(({ type }) => type === 'chunk.pulled')).toEqual([]);
+  expect(connect()).toEqual([expect.objectContaining({ base: space.head(), patch: [] })]);
+  expect(events.filter(({ type }) => type === 'chunk.pulled')).toEqual([
+    { type: 'chunk.pulled', space: 'private', rows: 0, chars: 0, last: true },
+  ]);
 });
 
 test('poke sized in UTF-8 bytes: byte size exceeding limit sends hint to online connection without disconnect', () => {
