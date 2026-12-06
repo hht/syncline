@@ -1,5 +1,5 @@
-import { is } from 'drizzle-orm';
-import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getColumnTable, is } from 'drizzle-orm';
+import { getTableConfig, SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Change } from '../protocol/messages.ts';
 import { isRecord } from '../protocol/parse.ts';
 import { foldCase } from '../sqlite/sql.ts';
@@ -125,6 +125,42 @@ export function readOnlyOf(tables: SQLiteTable[], readOnly: SQLiteTable[]): Read
   if (writable.length > 0)
     throw new Error(`Read-only table references writable table (${writable.join(', ')}); mark parent table readOnly as well`);
   return names;
+}
+
+/**
+ * Returns the atomic option as column groups to upload together: each group at least two Drizzle columns of one synced, writable
+ * table, none in its primary key, none in two groups or twice in one; throws naming the rule a group breaks. Groups sharing a column
+ * are refused rather than kept: a write to one would upload the shared column's value past a concurrent write to the other, so only
+ * their union stays whole.
+ */
+export function atomicOf(tables: SQLiteTable[], readOnly: ReadonlySet<string>, atomic: unknown) {
+  // Array.from turns holes into undefined, which every() and flat() would otherwise skip
+  const groups = Array.isArray(atomic) ? Array.from(atomic, (group) => (Array.isArray(group) ? Array.from(group) : group)) : atomic;
+  if (!(Array.isArray(groups) && groups.every((group) => Array.isArray(group) && group.every((column) => is(column, SQLiteColumn)))))
+    throw new TypeError('atomic must be an array of arrays of Drizzle SQLite columns');
+  const columns = (groups as SQLiteColumn[][]).flat();
+  const repeated = columns.find((column, index) => columns.indexOf(column) !== index);
+  if (repeated)
+    throw new Error(`Column ${qualified(repeated)} is in two atomic groups, or twice in one; merge groups sharing a column into one`);
+  return (groups as SQLiteColumn[][]).map((group) => atomicGroup(tables, readOnly, group));
+}
+
+const qualified = (column: SQLiteColumn) => `${getTableConfig(getColumnTable<SQLiteTable>(column)).name}.${column.name}`;
+
+/** Returns one atomic group by table and column names, throwing naming the rule it breaks. */
+function atomicGroup(tables: SQLiteTable[], readOnly: ReadonlySet<string>, group: SQLiteColumn[]) {
+  const [first] = group;
+  if (!first || group.length < 2) throw new Error('An atomic group must hold at least two columns');
+  const table = getColumnTable<SQLiteTable>(first);
+  const name = getTableConfig(table).name;
+  if (group.some((column) => getColumnTable(column) !== table))
+    throw new Error(`Atomic group holds columns of several tables: ${group.map(qualified).join(', ')}`);
+  if (!tables.includes(table)) throw new Error(`Atomic group's table is not in synced tables: ${name}; include it in schema tables`);
+  if (readOnly.has(name)) throw new Error(`Atomic group's table is read-only, so local writes never change it: ${name}`);
+  const key = keyColumns(table);
+  const keyed = group.find((column) => key.includes(column.name));
+  if (keyed) throw new Error(`Atomic group holds a primary key column, which never changes: ${name}.${keyed.name}`);
+  return { table: name, columns: group.map((column) => column.name) };
 }
 
 /** Finds the first read-only table touched by a list of changes, returning undefined if none match. */

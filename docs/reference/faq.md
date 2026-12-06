@@ -18,6 +18,8 @@ To reconnect at once, call `reconnect()` when your network listener reports that
 
 The cloud applies writes column by column, in the order they arrive. If both devices change the same column, the later write wins. Changes to different columns are both kept.
 
+To keep columns whose values only make sense together from mixing, list them as a group in [`atomic`](api.md#opensynclineoptions): a device write changing any of them uploads them all, and the later write wins for the whole group.
+
 ### How do I know sync has finished?
 
 Call `await syncline.sync()`. It resolves once the device is up to date and the cloud has confirmed every local write.

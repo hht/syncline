@@ -254,17 +254,28 @@ function randomWrite(next: () => number, id: number): Pushed {
   return write(id, ...Array.from({ length: next() < 0.7 ? 1 : 2 }, change));
 }
 
-/** Rows an incremental pull from cookie emits, in any order: commit log entries name the rows each commit wrote. */
-const pulledSince = (space: Space, cookie: Cookie) => {
+/**
+ * Rows a device holding `before` at cookie ends with once it applies an incremental pull from there. Pulls of a batch pushed at once
+ * and one write at a time may differ: a run whose final values match a row's stored ones leaves the row out of its commit.
+ */
+function landed(space: Space, cookie: Cookie, before: ReturnType<typeof rows>) {
   const pulled = space.pull({ cookie }, Number.POSITIVE_INFINITY);
-  return ('patch' in pulled ? pulled.patch : []).map((op) => JSON.stringify(op)).sort();
-};
+  const tables = new Map(Object.entries(before).map(([table, held]) => [table, new Map(held.map((row) => [row.id, row]))]));
+  for (const op of 'patch' in pulled ? pulled.patch : []) {
+    if (op.op === 'put') tables.get(op.table)?.set(op.row.id, op.row);
+    else if (op.op === 'del') tables.get(op.table)?.delete(op.key.id);
+    else throw new Error(`Pushes never drop: ${JSON.stringify(op)}`);
+  }
+  const byId = (a: Record<string, unknown>, b: Record<string, unknown>) => (String(a.id) < String(b.id) ? -1 : 1);
+  return Object.fromEntries([...tables].map(([table, held]) => [table, [...held.values()].sort(byId)]));
+}
 
 test.for(Array.from({ length: 300 }, (_, seed) => seed))('seed %i: a batch pushed at once ends as one write at a time does', (seed) => {
   const next = random(seed);
   const batch = Array.from({ length: 6 }, (_, index) => randomWrite(next, index + 1));
   const together = opened();
   const alone = opened();
+  const before = rows(together.storage);
   together.space.push(batch);
   for (const mutation of batch) alone.space.push([mutation]);
 
@@ -272,7 +283,8 @@ test.for(Array.from({ length: 300 }, (_, seed) => seed))('seed %i: a batch pushe
   expect(together.space.push(batch)).toBeUndefined();
   if (held(together.space).join() === held(alone.space).join()) {
     expect(rows(together.storage)).toEqual(rows(alone.storage));
-    expect(pulledSince(together.space, together.base)).toEqual(pulledSince(alone.space, alone.base));
+    expect(landed(together.space, together.base, before)).toEqual(rows(together.storage));
+    expect(landed(alone.space, alone.base, before)).toEqual(rows(alone.storage));
   } else {
     // A run checks only its final rows: it may commit a write that fails alone, and its final rows still hold every rule.
     const { card: cards, folder: folders } = rows(together.storage);

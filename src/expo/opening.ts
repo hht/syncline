@@ -1,4 +1,4 @@
-import { readOnlyOf, retiredOf, tableList, tablesOf } from '../tables/declaration.ts';
+import { atomicOf, readOnlyOf, retiredOf, tableList, tablesOf } from '../tables/declaration.ts';
 import { deviceDefinitions } from '../tables/device-definitions.ts';
 import { tableName } from '../tables/table-definitions.ts';
 import type { OpenOptions, Schema } from './syncline.ts';
@@ -77,13 +77,15 @@ export function opening<S extends Schema>(options: OpenOptions<S>) {
   const localTables = tablesOf(options.localOnly === undefined ? {} : options.localOnly, 'localOnly');
   const readOnly = tableList(options.readOnly === undefined ? [] : options.readOnly, 'readOnly');
   const retired = retiredOf(options.retired === undefined ? [] : options.retired);
+  const readOnlyNames = readOnlyOf(tables, readOnly);
   return {
     config: {
       synced: deviceDefinitions(tables),
       localOnly: deviceDefinitions(localTables, { localOnly: true }),
-      readOnly: [...readOnlyOf(tables, readOnly)],
+      readOnly: [...readOnlyNames],
       retired,
       schemas: [...tables, ...localTables].filter((table) => options.validation?.has(table)).map(tableName),
+      atomic: atomicOf(tables, readOnlyNames, options.atomic === undefined ? [] : options.atomic),
     },
     owner: userID,
     ...(discardPending && { discardPending }),

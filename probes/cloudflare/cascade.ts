@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeRows } from '../../src/protocol/limits.ts';
 import { untilJson, withWorker } from './deploy.ts';
-import { connect, next, sleep, tailCalls } from './device.ts';
+import { push, sleep, tailCalls } from './device.ts';
 
 /**
  * Probes the most CPU-intensive writes within limits on live Cloudflare: deleting a parent row cascading up to the per-write limit (writeRows rows, including cascaded deletes),
@@ -17,25 +17,6 @@ type Child = 'narrow' | 'wide';
 
 const children = Number(process.argv[2] ?? writeRows - 1);
 const seedBatch = 10_000;
-
-/** Pushes one mutation (changes) and waits for confirmation, returning elapsed time or failure reason. */
-async function push(url: string, token: string, changes: unknown[]) {
-  const socket = await connect(url, token);
-  try {
-    const text = JSON.stringify([{ client: 'probe', id: 1, changes }]);
-    const sentAt = performance.now();
-    socket.send(text);
-    const reply = await next(socket, 180_000);
-    if ('failure' in reply) return reply.failure;
-    const confirmed = JSON.parse(reply.message) as { hint?: unknown; lmids?: Record<string, number>; held?: unknown[] };
-    const executed = confirmed.hint !== undefined || (confirmed.lmids?.probe === 1 && !confirmed.held?.length);
-    return executed
-      ? `executed, ${Math.round(performance.now() - sentAt)} ms (${Buffer.byteLength(text)} bytes)`
-      : `not executed: ${reply.message.slice(0, 300)}`;
-  } finally {
-    socket.close();
-  }
-}
 
 /** Deletes a parent row, cascading to children rows in the child table. */
 async function cascade(url: string, secret: string, child: Child) {

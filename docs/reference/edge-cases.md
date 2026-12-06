@@ -121,6 +121,12 @@ A value the local column type cannot hold is set aside with a warning. A row arr
 
 Rolling back both the cloud and the app after devices synced a release that added a column keeps those devices retrying without syncing. They resume once the cloud declares the column again or the app lists it in `retired`. Pending writes are kept.
 
+### An atomic group holds once every device declares it
+
+A device on an app release without a group in [`atomic`](api.md#opensynclineoptions), or a write made before the app updated, uploads only the columns it changes. Until every device runs a release declaring the group, a concurrent write can still mix with such a write.
+
+Server writes are not grouped: one giving only some columns of a group mixes with what a device uploaded. Give every column of the group.
+
 ### A silent disconnect during a large upload goes unnoticed for a while
 
 A silent disconnect while pings pause for a large upload goes unnoticed until the pause ends: up to about 2.3 hours for one 8 MiB write.

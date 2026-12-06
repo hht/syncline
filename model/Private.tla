@@ -119,7 +119,9 @@ SetMax(S) == CHOOSE x \in S : \A y \in S : y <= x
 SetMin(S) == CHOOSE x \in S : \A y \in S : x <= y
 SyncedOf(in) == KeysOf({t \in Tables : in[t]})
 
-\* Mutators: inc(k), del(k); no-op when row is absent (patch and del in rows.ts). w: row actually modified (RETURNING rows recorded in commit)
+\* Mutators: inc(k), del(k); no-op when row is absent (patch and del in rows.ts). w: row actually modified (RETURNING rows recorded in commit);
+\* a patch, or a run of patches merged into one, giving every column its stored value is the same no-op on a present row, which values
+\* abstracted to counters never produce
 Run(t, k, op) ==
     IF t[k] = Absent THEN [ok |-> TRUE, w |-> FALSE, t |-> t]
     ELSE IF op = "del" THEN [ok |-> TRUE, w |-> TRUE, t |-> [t EXCEPT ![k] = Absent]]
@@ -846,7 +848,7 @@ P1_AtMostOnceInOrder ==
           sCommits[i].steps[j].mid = sCommits[i].mid - Len(sCommits[i].steps) + j
 
 \* P2 (No lost writes): every device write that advanced mutation ID executed against previous cloud version, in order with the other writes of its commit:
-\*     recorded touched keys when modifying rows; unmodified tables occur only from business rejection, absent rows, or modifying non-synced tables
+\*     recorded touched keys when modifying rows; unmodified tables occur only from business rejection, absent rows, patches or runs giving stored values, or modifying non-synced tables
 \*     (storage errors do not advance mutation ID); a rejected write is never part of a run (each write held alone: in the model a write
 \*     that fails alone also fails in any run, see model-assumptions.md).
 \*     Compares synced tables only: non-synced rows may be modified directly on cloud without commits

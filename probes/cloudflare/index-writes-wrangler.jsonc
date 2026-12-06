@@ -1,0 +1,8 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Ephemeral Worker for index-writes.ts, deployed under an ephemeral name (--name) and deleted when finished; omits name to prevent direct deployment.
+  "main": "index-writes-worker.ts",
+  "compatibility_date": "2026-09-30",
+  "durable_objects": { "bindings": [{ "name": "PROBE", "class_name": "IndexWritesProbe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IndexWritesProbe"] }]
+}
