@@ -4,7 +4,7 @@ import { retiredGrace } from '../../src/cloud/evolution.ts';
 import { readRows, truncateBytes, truncateRows } from '../../src/cloud/limits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { writeRows } from '../../src/protocol/limits.ts';
-import { chunkLimit, type Poke, socketLimit } from '../../src/protocol/messages.ts';
+import { chunkLimit, socketLimit } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
 import { expectBounded, fillCommits, fillRows, measured, type Reads, readBound, scale } from '../worker/test-reads.ts';
 import { note, plan, tag } from '../worker/test-worker.ts';
@@ -141,8 +141,8 @@ test('catch-up on connect: one client per version after cookie reading in one ch
     raw.sql.exec("UPDATE _syncline_commit SET client = 'c' || version WHERE version > 0");
     fillRows(raw, '_syncline_client', count, `'c' || i, 1`);
     reads.reset();
-    const catchUp = space.pull({ cookie }, Number.POSITIVE_INFINITY, true);
-    expect(Object.keys((catchUp as Poke).lmids)).toHaveLength(count);
+    const catchUp = space.catchUp(cookie, Number.POSITIVE_INFINITY, (poke) => poke);
+    expect(Object.keys(catchUp?.lmids ?? {})).toHaveLength(count);
     expect(reads.total, `read ${reads.total} rows`).toBeLessThanOrEqual(readBound + 3 * count);
   }));
 

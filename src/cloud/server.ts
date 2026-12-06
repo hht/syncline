@@ -176,9 +176,10 @@ export class Server<S extends Socket> {
     // Cookie is off current history: incremental catch-up cannot chain; client must full-pull over HTTP (Connect in TLA+ models).
     if (!this.#space.onHistory(cookie)) return closeSocket(this.#events, socket, pullNeeded, 'not on history');
     // Catch-up confirms clients with commits after cookie and reports writes held in that range.
-    const catchUp = this.#space.pull({ cookie }, this.#socketLimit, true);
     // JSON.stringify leaves space out when undefined.
-    const text = 'next' in catchUp ? undefined : this.#fitting(JSON.stringify({ ...catchUp, ...expiresIn(expiresAt), space }));
+    const text = this.#space.catchUp(cookie, this.#socketLimit, (poke) =>
+      this.#fitting(JSON.stringify({ ...poke, ...expiresIn(expiresAt), space })),
+    );
     socket.send(text ?? JSON.stringify({ hint: this.#space.head(), ...expiresIn(expiresAt), space }));
   }
 

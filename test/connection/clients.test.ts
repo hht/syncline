@@ -61,7 +61,7 @@ test('reconnect catch-up confirms applied mutations by cookie without re-executi
   connection.stop();
 });
 
-test('falls back to hint and HTTP pull when catch-up poke exceeds message size limit due to 200 client confirmations', async () => {
+test('falls back to hint and HTTP pull when the catch-up of 200 writes does not fit one message', async () => {
   const storage = deviceStorage(createWorkbook);
   const device = new Device(storage, tables);
   const limit = 4000;
@@ -69,10 +69,11 @@ test('falls back to hint and HTTP pull when catch-up poke exceeds message size l
   connection.start();
   await drain(network, { advance: false });
   connection.stop();
-  const cookie = device.private.cookie();
+  const cookie = space.head();
+  expect(device.private.cookie()).toEqual(cookie);
   for (let index = 0; index < 200; index += 1)
     space.push([{ client: crypto.randomUUID(), id: 1, changes: [{ op: 'put', table: 'workbook', row: { id: `w${index}`, note: null } }] }]);
-  expect(JSON.stringify(space.pull({ cookie }, limit, true)).length).toBeGreaterThan(limit);
+  expect(space.catchUp(cookie, limit, (poke) => poke)).toBeUndefined();
   connection.start();
   await drain(network);
   expect(device.private.cookie()).toEqual(space.head());

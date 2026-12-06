@@ -22,12 +22,11 @@ import type { Begun, Reader } from './reader.ts';
 export type SpaceChecksum = (tables: TableReads, cursor: string, rows: number | undefined) => Checksum;
 
 /**
- * Pull reporting interface: reports completed chunks, attaches held writes to final chunks (from earliest pending per client or since version),
+ * Pull reporting interface: attaches held writes to final chunks (from earliest pending per client or since version),
  * computes on-demand checksums from cursor (omitted if checksum feature not installed), and provides database size for progress estimation.
  */
 type Report = {
   databaseSize: () => number;
-  pulled: <T extends Poke | Chunk>(chunk: T, chars: number) => T;
   held: Pick<HeldWrites, 'from' | 'since'>;
   checksum?: ((cursor: string, rows: number | undefined) => Checksum) | undefined;
 };
@@ -46,7 +45,10 @@ function begin(commits: Commits, reader: Reader, { cookie, cursor, refetch, rang
   return { position: { ...reader.start(full ? null : cookie, head, full ? [] : ranges), seen: head }, fresh: true, head };
 }
 
-/** Pulls one chunk; `catchUp` indicates initial connection handshake (omits explicit client list; see final chunk handling). */
+/**
+ * Pulls one chunk, with `chars` its op characters; `catchUp` indicates initial connection handshake (omits explicit client list; see final
+ * chunk handling).
+ */
 export function pull(
   commits: Commits,
   reader: Reader,
@@ -54,7 +56,7 @@ export function pull(
   limit: number,
   report: Report,
   catchUp: boolean,
-): Poke | Chunk {
+): { chunk: Poke | Chunk; chars: number } {
   const { cookie, cursor } = request;
   const basisOf = (full: boolean) => (full ? null : cookie);
   // Progress state carried via cursor: initialized on first chunk of multi-chunk pull, omitted on single-chunk pulls.
@@ -72,10 +74,10 @@ export function pull(
   );
   const continued = cursor === undefined ? {} : { cursor };
   if ('next' in read)
-    return report.pulled(
-      { base: cookie, ...continued, next: read.next, patch: read.ops, ...(progressed && { progress: progressed }) },
-      read.chars,
-    );
+    return {
+      chunk: { base: cookie, ...continued, next: read.next, patch: read.ops, ...(progressed && { progress: progressed }) },
+      chars: read.chars,
+    };
   // HTTP pulls include lmids only for clients listed in the request (clients with pending writes plus current client): devices discard confirmed writes on landing; queried by primary key on client table without scaling with commit log size.
   // Held writes are delivered only for listed clients starting from their earliest pending write (or next expected write for current client without pending writes): devices process held writes only for writes confirmed in this cycle.
   // Connection catch-up is always incremental (performed only when cookie is on history): returns clients with commits since cookie (LmidsSince in model) and held writes within that range, bounded by commits read.
@@ -84,8 +86,8 @@ export function pull(
   const lmids = since === undefined ? commits.lmidsOf(request.clients ?? []) : commits.lmidsSince(since);
   const checksum = request.checksum !== undefined &&
     report.checksum && { checksum: report.checksum(request.checksum, request.checksumRows) };
-  return report.pulled(
-    {
+  return {
+    chunk: {
       base: cookie,
       ...continued,
       cookie: read.at,
@@ -94,6 +96,6 @@ export function pull(
       ...heldIn(since === undefined ? report.held.from(request.earliest ?? {}) : report.held.since(since)),
       ...checksum,
     },
-    read.chars,
-  );
+    chars: read.chars,
+  };
 }
