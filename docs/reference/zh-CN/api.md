@@ -596,4 +596,4 @@ export async function verifyToken(token: string, secret: string): Promise<User |
 - **使用 `jwks` 时，在 `fetch` 之外只创建一次，**让各个请求共用它缓存的密钥集。密钥集 10 分钟后会重新拉取；遇到用它没有的密钥签名的 token 时，最多每 30 秒重新拉取一次。
 - **没有 `kid` 的 token 会被拒绝**，如果密钥集里有多个密钥与它匹配。
 - **类型参数标注你期望的 claims 类型。** 运行时不检查。
-- **它无法在 token 过期前吊销它。** 要提前拒绝某个用户，比如在 [`eraseSpace`](#erasespacenamespace-name) 之前，在 `verify` 里调用它之后再查一遍被拒用户的名单。
+- **它无法在 token 过期前吊销它。** 要提前拒绝某个用户，比如在 [`eraseSpace`](#erasespacenamespace-name) 之前，在 `verify` 里调用它之后再查一遍被拒用户的名单。这样会拒绝新的请求和连接，已经打开的请求和连接不受影响（见[安全](#安全)）。

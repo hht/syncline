@@ -594,4 +594,4 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 - **With `jwks`, create it once, outside `fetch`,** so requests share its cached key set. The key set is fetched again after 10 minutes, and at most every 30 seconds for a token signed with a key it does not hold.
 - **A token without `kid` is refused** when several keys of the key set match it.
 - **The type parameter types the claims you expect.** They are not checked at run time.
-- **It cannot revoke a token before it expires.** To refuse a user early, such as before [`eraseSpace`](#erasespacenamespace-name), check a list of refused users in `verify` after it.
+- **It cannot revoke a token before it expires.** To refuse a user early, such as before [`eraseSpace`](#erasespacenamespace-name), check a list of refused users in `verify` after it. This refuses new requests and connections, not those already open ([Security](#security)).
