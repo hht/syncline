@@ -106,6 +106,40 @@ export class StreamProbe extends DurableObject<Env> {
     } as ResponseInit);
   }
 
+  /**
+   * A body of each piece `next` gives when read, ending when it gives none, recording in `#stream` how many it produced and whether
+   * its reader let go. highWaterMark 0: pull() runs only when the reader wants more.
+   * @see https://streams.spec.whatwg.org/#rs-constructor
+   */
+  #counted(next: () => Uint8Array | undefined) {
+    this.#stream = { produced: 0, cancelled: false, at: Date.now() };
+    const state = this.#stream;
+    return new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          const piece = next();
+          if (piece === undefined) return controller.close();
+          state.produced += 1;
+          state.at = Date.now();
+          controller.enqueue(piece);
+        },
+        cancel: () => {
+          state.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  /** `pieces` newly allocated MiB of random bytes, which nothing can compress: how much a stopped reader lets the object produce. */
+  #flood(pieces: number) {
+    const random = new Uint8Array(1 << 20);
+    for (let at = 0; at < random.length; at += 65_536) crypto.getRandomValues(random.subarray(at, at + 65_536));
+    let made = 0;
+    const body = this.#counted(() => (made++ < pieces ? random.slice() : undefined));
+    return new Response(body, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
+  }
+
   override async fetch(request: Request) {
     const url = new URL(request.url);
     if (url.pathname === '/chunk') {
@@ -133,29 +167,18 @@ export class StreamProbe extends DurableObject<Env> {
       // At most `lines` chunks, then the stream ends with the last one's next: the resume path a budget takes.
       const lines = Number(url.searchParams.get('lines') ?? Infinity);
       let after: string | undefined = url.searchParams.get('after') ?? '';
-      this.#stream = { produced: 0, cancelled: false, at: Date.now() };
-      const state = this.#stream;
+      let sent = 0;
       const encoder = new TextEncoder();
-      // highWaterMark 0: pull() runs only when the reader wants more, so a slow device holds the object to about one chunk in memory
-      // @see https://streams.spec.whatwg.org/#rs-constructor
-      const body = new ReadableStream<Uint8Array>(
-        {
-          pull: (controller) => {
-            if (after === undefined || state.produced >= lines) return controller.close();
-            const { text, next } = this.#chunk(after);
-            state.produced += 1;
-            state.at = Date.now();
-            after = next;
-            controller.enqueue(encoder.encode(`${text}\n`));
-          },
-          cancel: () => {
-            state.cancelled = true;
-          },
-        },
-        { highWaterMark: 0 },
-      );
+      const body = this.#counted(() => {
+        if (after === undefined || sent >= lines) return undefined;
+        const { text, next } = this.#chunk(after);
+        sent += 1;
+        after = next;
+        return encoder.encode(`${text}\n`);
+      });
       return typed(url, body);
     }
+    if (url.pathname === '/flood') return this.#flood(Number(url.searchParams.get('mib')));
     if (url.pathname === '/stats') return Response.json(this.#stream);
     if (url.pathname === '/ping') {
       const started = Date.now();
@@ -203,6 +226,63 @@ async function chained(
   }
 }
 
+/**
+ * The chunks `fetchAfter` answers, from key `after` on, as one body in the shape the shipped chain has (`chained` in
+ * src/cloudflare/shared-forward.ts): each chunk's body read here and enqueued piece by piece, the next fetched while one is read.
+ */
+function pumped(after: string, fetchAfter: (after: string) => Promise<Response>) {
+  let current: Promise<Response> | undefined = fetchAfter(after);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  // The next chunk's body, fetching the one after it meanwhile; undefined after the last
+  const opened = async () => {
+    if (!current) return undefined;
+    const response = await current;
+    const following = response.headers.get('Probe-Next');
+    current = following === null ? undefined : fetchAfter(following);
+    return (response.body as ReadableStream<Uint8Array>).getReader();
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        for (reader ??= await opened(); reader; reader = await opened()) {
+          const part = await reader.read();
+          if (!part.done) return controller.enqueue(part.value);
+        }
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/** The responses joining cached chunks in one body, for the paths that ask for one; undefined for any other path. */
+function chainedResponse(url: URL, entry: Fetcher, ctx: ExecutionContext) {
+  // The cache key is the URL without the secret, as forwardShared strips the token
+  const chunkRequest = (after: string) => new Request(`${url.origin}/chunk?${new URLSearchParams({ after })}`);
+  if (url.pathname === '/chain') {
+    // Chains cached chunks into one streamed response: each chunk is still its own cache entry, shared by every device
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const fetchAfter = (after: string) => entry.fetch(chunkRequest(after));
+    ctx.waitUntil(chained(writable, url.searchParams.get('after') ?? '', fetchAfter, { separator: new TextEncoder().encode('\n') }));
+    return typed(url, readable);
+  }
+  if (url.pathname === '/gzchain') {
+    // Joins compressed cached chunks byte for byte: nothing is compressed here, and each chunk is compressed once for every device
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const after = url.searchParams.get('after') ?? '';
+    const fetchAfter = (key: string) => entry.fetch(new Request(`${url.origin}/gzchunk?${new URLSearchParams({ after: key })}`));
+    // ?prefetch=1 asks for the next chunk as soon as this one's headers name it, overlapping lookups with copying; ?pump=1 copies in
+    // JavaScript instead, as the shipped chain does
+    const pump = url.searchParams.get('pump') === '1';
+    if (!pump) ctx.waitUntil(chained(writable, after, fetchAfter, { prefetch: url.searchParams.get('prefetch') === '1' }));
+    return new Response(pump ? pumped(after, fetchAfter) : readable, {
+      headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' },
+      encodeBody: 'manual',
+    } as ResponseInit);
+  }
+  return undefined;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
@@ -216,34 +296,13 @@ export default {
     const entry = (ctx as unknown as { exports: { ChunkEntry: (options: { props: object }) => Fetcher } }).exports.ChunkEntry({
       props: {},
     });
-    // The cache key is the URL without the secret, as forwardShared strips the token
-    const chunkRequest = (after: string) => new Request(`${url.origin}/chunk?${new URLSearchParams({ after })}`);
     if (url.pathname === '/cached') {
-      const response = await entry.fetch(chunkRequest(url.searchParams.get('after') ?? ''));
+      const after = url.searchParams.get('after') ?? '';
+      const response = await entry.fetch(new Request(`${url.origin}/chunk?${new URLSearchParams({ after })}`));
       const answer = new Response(response.body, response);
       answer.headers.set('Cache-Control', 'no-store');
       return answer;
     }
-    if (url.pathname === '/chain') {
-      // Chains cached chunks into one streamed response: each chunk is still its own cache entry, shared by every device
-      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-      const fetchAfter = (after: string) => entry.fetch(chunkRequest(after));
-      ctx.waitUntil(chained(writable, url.searchParams.get('after') ?? '', fetchAfter, { separator: new TextEncoder().encode('\n') }));
-      return typed(url, readable);
-    }
-    if (url.pathname === '/gzchain') {
-      // Joins compressed cached chunks byte for byte: nothing is compressed here, and each chunk is compressed once for every device
-      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-      const fetchAfter = (after: string) => entry.fetch(new Request(`${url.origin}/gzchunk?${new URLSearchParams({ after })}`));
-      // ?prefetch=1 asks for the next chunk as soon as this one's headers name it, overlapping lookups with copying
-      ctx.waitUntil(
-        chained(writable, url.searchParams.get('after') ?? '', fetchAfter, { prefetch: url.searchParams.get('prefetch') === '1' }),
-      );
-      return new Response(readable, {
-        headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' },
-        encodeBody: 'manual',
-      } as ResponseInit);
-    }
-    return probe.fetch(request);
+    return chainedResponse(url, entry, ctx) ?? probe.fetch(request);
   },
 };

@@ -160,7 +160,33 @@ const summary = (result: Streamed) => ({
   longestGap: Math.max(...result.gaps.slice(1)),
 });
 
-/** Each way to read every chunk, by name; PROBES=a,b runs only the named ones. */
+/**
+ * A reader that takes the first piece of `mib` MiB of random bytes from the object, then stops reading for 30 seconds: how many MiB the
+ * object produced meanwhile, every 5 seconds, then after the reader disconnects. An object that ran out of memory shows in the
+ * platform's outcomes (`exceededMemory`); one that kept running records the disconnect (`cancelled`) in the same count.
+ */
+function flooded(at: (path: string) => string, mib: number) {
+  return new Promise<unknown>((resolve, reject) => {
+    const req = request(`${at('/flood')}&mib=${mib}`, (res) => {
+      if (res.statusCode !== 200) return reject(new Error(`/flood: ${res.statusCode}`));
+      res.once('data', async () => {
+        res.pause();
+        const whilePaused: unknown[] = [];
+        for (let turn = 0; turn < 6; turn += 1) {
+          await sleep(5000);
+          whilePaused.push(await untilJson(at('/stats')).catch((error: unknown) => String(error)));
+        }
+        req.destroy();
+        await sleep(5000);
+        resolve({ mib, whilePaused, afterDisconnect: await untilJson(at('/stats')).catch((error: unknown) => String(error)) });
+      });
+    });
+    req.on('error', () => undefined);
+    req.end();
+  });
+}
+
+/** Each measurement, by name; PROBES=a,b runs only the named ones. */
 async function speeds(at: (path: string) => string) {
   const report: Record<string, unknown> = {};
   const chosen = process.env.PROBES?.split(',');
@@ -168,6 +194,7 @@ async function speeds(at: (path: string) => string) {
     if (!chosen || chosen.includes(key)) report[key] = await measure();
   };
   await run('fromObject', () => oneByOne(at('/chunk')));
+  await run('pausedFlood', () => flooded(at, 400));
   await run('cacheMiss', () => oneByOne(at('/cached')));
   await run('cacheHit', () => oneByOne(at('/cached')));
   await run('objectStream', async () => summary(await streamed(at('/stream'))));
@@ -179,6 +206,7 @@ async function speeds(at: (path: string) => string) {
   await run('compressedChainMiss', async () => summary(await streamed(at('/gzchain'))));
   await run('compressedChainHit', async () => summary(await streamed(at('/gzchain'))));
   await run('compressedChainPrefetch', async () => summary(await streamed(`${at('/gzchain')}&prefetch=1`)));
+  await run('compressedPump', async () => summary(await streamed(`${at('/gzchain')}&pump=1`)));
   await run('compressedObjectStream', async () => summary(await streamed(at('/gzstream'))));
   return report;
 }
@@ -230,7 +258,10 @@ function billed(logged: string) {
   });
   const kinds = new Map<string, { n: number; cpu: number[]; wall: number[]; outcomes: Set<string> }>();
   for (const event of events) {
-    const path = event.event?.request?.url ? new URL(event.event.request.url).pathname : '(rpc)';
+    const target = event.event?.request?.url ? new URL(event.event.request.url) : undefined;
+    // The variants a path takes are told apart by their flags
+    const flags = ['prefetch', 'pump'].filter((flag) => target?.searchParams.has(flag)).map((flag) => ` ${flag}`);
+    const path = target ? `${target.pathname}${flags.join('')}` : '(rpc)';
     const kind = `${event.executionModel}${event.entrypoint ? `:${event.entrypoint}` : ''} ${path}`;
     const entry = kinds.get(kind) ?? { n: 0, cpu: [], wall: [], outcomes: new Set() };
     entry.n += 1;
