@@ -15,16 +15,15 @@ use crate::sync::{Context, Job, wire};
 pub(super) struct Stream {
     pub(super) request: u32,
     pub(super) continued: Target,
-    pub(super) token: String,
 }
 
 impl Stream {
-    /// The response `request` (sent to `target` with `token`) kept open after `pulled`: only an intermediate chunk leaves it open, for the
-    /// cloud to go on with the pull this device sends next (`url` is the sync endpoint of the space).
-    pub(super) fn after(pulled: &Pulled, request: u32, target: &Target, url: &str, token: String) -> Result<Option<Self>, Failure> {
+    /// The response `request` (sent to `target`) kept open after `pulled`: only an intermediate chunk leaves it open, for the cloud to go
+    /// on with the pull this device sends next (`url` is the sync endpoint of the space).
+    pub(super) fn after(pulled: &Pulled, request: u32, target: &Target, url: &str) -> Result<Option<Self>, Failure> {
         let Pulled::Chunk(chunk) = pulled else { return Ok(None) };
         let continued = target.continued(url, &chunk.next)?;
-        Ok(Some(Self { request, continued, token }))
+        Ok(Some(Self { request, continued }))
     }
 }
 
@@ -39,7 +38,7 @@ impl Pull {
 
 impl Connection {
     /// A successful status's answer, enqueued to receive; the response stays open after an intermediate chunk, and is closed otherwise.
-    pub(super) fn answered(&mut self, ctx: &mut Context, request: u32, sent: Option<Cookie>, token: String, target: &Target, body: &str) {
+    pub(super) fn answered(&mut self, ctx: &mut Context, request: u32, sent: Option<Cookie>, target: &Target, body: &str) {
         let pulled = match wire::pulled(body) {
             Ok(pulled) => pulled,
             Err(error) => {
@@ -47,7 +46,7 @@ impl Connection {
                 return self.thrown(ctx, Failure::new(error));
             }
         };
-        let stream = Stream::after(&pulled, request, target, &self.url, token);
+        let stream = Stream::after(&pulled, request, target, &self.url);
         if !matches!(stream, Ok(Some(_))) {
             ctx.out.push(Instruction::Abort { request });
         }
