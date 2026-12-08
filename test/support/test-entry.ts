@@ -24,7 +24,7 @@ export type Cloud = {
 export const privateCloud = (server: Server<CloudEnd>, space?: string): Cloud => ({
   accept: (socket, url, expiresAt, fingerprint) => server.accept(socket, parsePullRequest(url).cookie, expiresAt, fingerprint, space),
   receive: (socket, message) => server.receive(socket, message),
-  pull: (_url, body) => server.pulls(parsePullBody(body ?? ''), space).next().value as string,
+  pull: (_url, body) => server.pulls(parsePullBody(body ?? ''), Number.MAX_SAFE_INTEGER, space).next().value as string,
   schemaConflict: (fingerprint) => server.schemaConflict(fingerprint),
 });
 

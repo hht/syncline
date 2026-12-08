@@ -228,7 +228,7 @@ export class Simulation {
       await this.#resume();
       const checksum = String(next() ?? '');
       await device.private.receive(
-        JSON.parse(this.#cloud.server.pulls({ ...device.private.pullRequest(), checksum }).next().value as string),
+        JSON.parse(this.#cloud.server.pulls({ ...device.private.pullRequest(), checksum }, Number.MAX_SAFE_INTEGER).next().value as string),
       );
       let done = false;
       const verified = device.private.verify().finally(() => {

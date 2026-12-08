@@ -120,7 +120,7 @@ async function routed<Broadcast extends Rpc.DurableObjectBranded>(request: Reque
   // Cache by subscription behind the entry: downstream caches key by URL alone, so prevent intermediate caching with no-store.
   // @see https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5
   const streams = holdsFrames(cached);
-  const response = new Response(streams ? chained(cached, pull, fetchPull) : cached.body, cached);
+  const response = new Response(streams ? chained(cached, pull, fetchPull, identity.expiresAt) : cached.body, cached);
   // The first answer's length is not the stream's
   if (streams) response.headers.delete('Content-Length');
   response.headers.set('Cache-Control', 'no-store');
@@ -140,13 +140,14 @@ const holdsFrames = (response: Response): response is Response & { body: Readabl
  * The body of `first`, the answer to `pull`, followed after each intermediate chunk by the answer to the pull the device sends next
  * ({@link continued}), up to `streamAnswers` answers: each is fetched through the cache as the device would fetch it, so a chunk is
  * still one cache entry every device shares, and each is fetched while the one before is read. Ends between answers when a chained
- * fetch fails or answers with anything but frames, and the device sends that pull itself; a body breaking partway breaks the stream,
- * failing the device's pull, which it retries with backoff.
+ * fetch fails or answers with anything but frames, or once the token expires (`expiresAt`, epoch milliseconds), and the device sends
+ * that pull itself; a body breaking partway breaks the stream, failing the device's pull, which it retries with backoff.
  */
 function chained(
   first: Response & { body: ReadableStream<Uint8Array> },
   pull: PullRequest,
   fetchPull: (pull: PullRequest) => Promise<Response>,
+  expiresAt: number,
 ) {
   let answers = 1;
   let reader = first.body.getReader();
@@ -154,7 +155,8 @@ function chained(
   type Ahead = { pull: PullRequest; response: Promise<Response | undefined> };
   const after = (response: Response, answered: PullRequest): Ahead | undefined => {
     const next = response.headers.get(nextHeader);
-    if (next === null || answers >= streamAnswers) return undefined;
+    // Access ends when the token expires, as an expired connection closes
+    if (next === null || answers >= streamAnswers || Date.now() >= expiresAt) return undefined;
     const following = continued(answered, decodeURIComponent(next));
     return { pull: following, response: fetchPull(following).catch(() => undefined) };
   };

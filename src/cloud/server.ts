@@ -257,13 +257,16 @@ export class Server<S extends Socket> {
   /**
    * Answers an HTTP pull as a stream: its chunk, then after each intermediate chunk the chunk answering the pull the device would send
    * next ({@link continued}), each read when asked for, so writes between them land as they do between separate pulls. Ends after a
-   * final chunk, or after `streamAnswers` chunks.
+   * final chunk, after `streamAnswers` chunks, or when an answer is asked for from `expiresAt` on (epoch milliseconds, the token's).
    */
-  *pulls(request: PullRequest, space?: string) {
+  *pulls(request: PullRequest, expiresAt: number, space?: string) {
     for (let next: PullRequest | undefined = request, sent = 1; next !== undefined; sent += 1) {
       const chunk = this.#space.pull(next, this.#limit);
       next = 'next' in chunk && sent < streamAnswers ? continued(next, chunk.next) : undefined;
       yield JSON.stringify({ ...chunk, space });
+      // Access ends when the token expires, as an expired connection closes: the device sends the pull that follows itself, which is
+      // refused until it has a new token
+      if (Date.now() >= expiresAt) return;
     }
   }
 

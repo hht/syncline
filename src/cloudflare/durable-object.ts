@@ -176,7 +176,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       return new Response(null, { status: 400 });
     }
     // The first answer is read before answering, so a pull that cannot be read fails with its status rather than as a cut stream
-    const answers = this.#server.pulls(pull, space);
+    const answers = this.#server.pulls(pull, expires, space);
     const first = answers.next();
     if (first.done) throw new Error('a pull stream holds at least one answer');
     return new Response(framed(confirmed(first.value, answers, this.ctx.storage)), { headers: { 'Content-Type': framesType } });

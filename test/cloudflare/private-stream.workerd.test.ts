@@ -1,6 +1,9 @@
+import { exports } from 'cloudflare:workers';
 import { expect, test, vi } from 'vitest';
 import { confirmed } from '../../src/cloudflare/durable-object.ts';
-import { answersOf, object, pull, pullResponse, space } from '../worker/test-space.ts';
+import { unframe } from '../../src/protocol/frames.ts';
+import { pullURL } from '../../src/protocol/pull-url.ts';
+import { answersOf, object, pull, pullResponse, space, url } from '../worker/test-space.ts';
 
 // A private space's streamed pull in the real Workers runtime: the answers after the first are produced once the response has left.
 
@@ -13,6 +16,26 @@ test('one HTTP pull response carries the chunks the device would pull one at a t
   for (let next = pulled[0]?.next; next !== undefined; next = pulled.at(-1)?.next) pulled.push(await pull(name, null, next));
   expect(pulled.length).toBeGreaterThan(2);
   expect(streamed).toEqual(pulled);
+});
+
+test('a stream whose token expires ends between answers, giving nothing written after, as a new pull is refused', async () => {
+  const name = space();
+  await object(name).importNotes(Array.from({ length: 40 }, (_, id) => ({ id: `n${id + 10}`, text: 'x'.repeat(300_000) })));
+  const expiresAt = Date.now() + 1000;
+  const pulled = () =>
+    exports.default.fetch(pullURL(url), {
+      method: 'POST',
+      body: JSON.stringify({ cookie: null }),
+      headers: { Authorization: `Bearer ${name}.${expiresAt}` },
+    });
+  const answers = unframe((await pulled()).body as ReadableStream<Uint8Array>)[Symbol.asyncIterator]();
+  const read = [JSON.parse((await answers.next()).value as string)];
+  await new Promise((resolve) => setTimeout(resolve, expiresAt - Date.now() + 100));
+  await object(name).importNotes([{ id: 'z', text: 'written after the token expired' }]);
+  for (let next = await answers.next(); !next.done; next = await answers.next()) read.push(JSON.parse(next.value));
+  const ids = read.flatMap(({ patch }) => (patch as { row?: { id: string } }[]).map((op) => op.row?.id));
+  // The runtime may read answers ahead before the token expired, but none after
+  expect([ids.includes('z'), 'next' in read.at(-1), (await pulled()).status]).toEqual([false, true, 401]);
 });
 
 test('each answer after the first leaves only once the writes before it are confirmed, read before asking, and letting go returns the rest', async () => {

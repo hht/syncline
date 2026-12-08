@@ -39,7 +39,7 @@ function cloud() {
       pull: (url, body) =>
         new URL(url).pathname === '/cabinet'
           ? JSON.stringify(cabinet.pullShared(parsePullRequest(url), admin))
-          : (server.pulls(parsePullBody(body ?? '')).next().value as string),
+          : (server.pulls(parsePullBody(body ?? ''), Number.MAX_SAFE_INTEGER).next().value as string),
     }),
   );
   const own = (mine: Set<CloudEnd>) => ({

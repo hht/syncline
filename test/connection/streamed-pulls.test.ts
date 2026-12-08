@@ -47,7 +47,7 @@ async function pulled(
       sent.push(request);
       signals.push(init.signal as AbortSignal);
       sending(storage, sent.length, device);
-      return respond([...server.pulls(request)]);
+      return respond([...server.pulls(request, Number.MAX_SAFE_INTEGER)]);
     },
     // Retries at once, ignoring backoff
     schedule: (run) => {

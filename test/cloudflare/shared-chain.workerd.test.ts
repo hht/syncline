@@ -2,7 +2,7 @@ import { exports } from 'cloudflare:workers';
 import { afterAll, expect, test, vi } from 'vitest';
 import { streamAnswers } from '../../src/cloud/limits.ts';
 import { nextHeader } from '../../src/cloudflare/shared-forward.ts';
-import { frame, framesType } from '../../src/protocol/frames.ts';
+import { frame, framesType, unframe } from '../../src/protocol/frames.ts';
 import { type Chunk, chunkLimit } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { cabinet, fannedOut, forwarded, pullAll, token, url } from '../worker/test-shared.ts';
@@ -56,6 +56,20 @@ test('a stream ends between answers when a pull it chains fails, is refused, or 
     const { response } = await forwarded(target, {}, 'GET', (request) => (numberOf(request) === 0 ? chunkAnswer(request) : failed()));
     expect(await answersOf(response)).toEqual([{ at: 0 }]);
   }
+});
+
+test('a stream whose token expires ends between answers, fetching no answer after', async () => {
+  const expiresAt = Date.now() + 1000;
+  const target = pullURL(url, { cookie: null });
+  const { response, seen } = await forwarded(target, {}, 'GET', (request) => chunkAnswer(request), expiresAt);
+  const answers = unframe(response.body as ReadableStream<Uint8Array>)[Symbol.asyncIterator]();
+  const first = await answers.next();
+  await new Promise((resolve) => setTimeout(resolve, expiresAt - Date.now() + 50));
+  const rest: unknown[] = [];
+  for (let next = await answers.next(); !next.done; next = await answers.next()) rest.push(JSON.parse(next.value));
+  // The answer fetched ahead was fetched before the token expired
+  expect([JSON.parse(first.value as string), ...rest]).toEqual([{ at: 0 }, { at: 1 }]);
+  expect(seen).toHaveLength(2);
 });
 
 /** A stream whose answers each arrive without their frame's last byte, recording which are cancelled; the first breaks if `broken`. */

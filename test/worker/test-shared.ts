@@ -92,6 +92,7 @@ export async function forwarded(
   headers: Record<string, string> = {},
   method = 'GET',
   respond?: (request: Request) => Promise<Response>,
+  expiresAt = Number.MAX_SAFE_INTEGER,
 ) {
   const { seen, target: recorded } = recording();
   const entry = respond ? { fetch: (request: Request) => recorded.fetch(request).then(() => respond(request)) } : recorded;
@@ -104,7 +105,7 @@ export async function forwarded(
   const response = await forwardShared(
     new Request(target, { method, headers: { Authorization: 'Bearer t', ...headers } }),
     route,
-    async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER }),
+    async () => ({ buckets: [['public']], expiresAt }),
   );
   return { response, seen };
 }

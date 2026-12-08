@@ -558,7 +558,7 @@ Answers sync requests for a shared space in your Worker's `fetch`.
 
 ### Security
 
-- Access ends when the token expires: each HTTP pull request calls `verify` and then carries up to 32 chunks (a shared space's under the subscription its token granted), and an open connection keeps the space or subscription its token granted until `expiresAt`, so keep token lifetimes short where revoking access must take effect quickly.
+- Access ends when the token expires: each HTTP pull request calls `verify` and then carries up to 32 chunks (a shared space's under the subscription its token granted), making none after `expiresAt`, and an open connection keeps the space or subscription its token granted until `expiresAt`, so keep token lifetimes short where revoking access must take effect quickly.
 - Shared space pull URLs carry bucket parameters and primary keys (in the cursor, and base64-encoded, not encrypted, in the landed subscription), so they appear wherever URLs are logged: use opaque IDs rather than emails or names as bucket parameters and as primary keys of shared tables.
 - Syncline bounds the work of each pull but not how often a valid token pulls; one pull request downloads up to 32 chunks, and every chunk the cache does not answer reads billed rows: add a rate limiting rule on the sync route if tokens can fall into hostile hands.
 
