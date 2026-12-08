@@ -1,7 +1,9 @@
 //! HTTP pulls: spawns a thread per request, sends synchronously, and delivers results to the sync thread: a failed status with its
 //! body, or a successful response's answers (frames: each a 4-byte big-endian length and a gzip member) one at a time, the next read
 //! only when the core asks.
-//! The sync thread discards results of aborted requests; aborting a request ends its thread, closing the connection.
+//! The sync thread discards results of aborted requests; aborting a request ends its thread, closing the connection, once the thread
+//! next waits to read on, or ends: what it is receiving when the request is aborted (the response through its first frame, a whole
+//! body that is not frames, or the frame being read) is received first.
 //! `timeout_per_read` triggers failure when no data arrives within the deadline (resetting timer on each socket read, matching web streaming timeouts).
 //! Address resolution and connect timeouts share this duration (resolution is otherwise unbounded, and no core deadline covers a pull). HTTP 4xx and 5xx deliver status code and body normally (interpreted by sync core).
 //! TLS uses ureq rustls (ring); certificates use the platform verifier on Apple platforms and bundled `WebPki` elsewhere.

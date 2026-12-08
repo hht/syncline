@@ -192,6 +192,7 @@ const outside = [
   'inserting 10,000 rows into one bucket of a shared space took about 2 seconds of CPU. Moving each of them to another bucket took about 5 seconds.',
   'needs about 1.1 times the final database size in free disk space, plus about 64 MiB.',
   'needs about 2 times, plus about 64 MiB.',
+  'folds it into the file each time it passes about 64 MiB.',
   'One space holds at most 10 GB.',
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',

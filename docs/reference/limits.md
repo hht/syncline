@@ -168,6 +168,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Changing tokens.** Call `reconnect()` when a user's permissions change. In shared spaces, live updates follow the old access until the device's next download, at the latest a minute after the old token expires; downloads check the token at the start of each request, which then goes on under the access it started with.
 - **Web.** Only one browser tab per site [can open the database](errors.md#the-web-app-works-in-one-tab-only). A site keeps at most 5 databases: opening another fails until `delete()` removes one.
 - **Download progress** is an estimate.
+- **Disk.** On iOS and Android, the device keeps a write-ahead log next to the database file, and folds it into the file each time it passes about 64 MiB.
 
 ## Requirements
 
