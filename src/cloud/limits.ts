@@ -16,8 +16,9 @@ export const sharedWriteRows = 10_000;
 
 /**
  * Most answers a streamed HTTP pull carries (each about a chunk, `chunkLimit`), the device resuming with the last one's cursor: a
- * Durable Object produces a stream as fast as it can whatever pace the device reads at, so this bounds what a slow device leaves
- * buffered, the CPU one request takes, and the cached pulls an entry Worker chains into one shared space response.
+ * Durable Object produces a stream ahead of the pace the device reads at until the runtime stops reading it (after about 57 MiB for a
+ * reader that stopped), so this bounds what a slow device leaves buffered, the CPU one request takes, and the cached pulls an entry
+ * Worker chains into one shared space response.
  * @see probes/cloudflare/stream.ts
  */
 export const streamAnswers = 32;
