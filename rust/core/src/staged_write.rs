@@ -5,9 +5,11 @@
 //! Executes clears, dropped tables, dropped columns, and dropped key ranges first, then writes staged rows by table, orchestrated by `SyncedTables::land`.
 //! What it should not know: how an individual change is written or how rows for unknown tables are stored.
 
+use crate::change::Row;
 use crate::error::Error;
 use crate::sql::{json_path, literal, quote, quote_all};
 use crate::stage::Stage;
+use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
 /// A synced table: local columns (declared plus existing in database: if app rolls back to release with fewer columns, newly added columns remain in database and continue to be written), primary key, and insert-or-overwrite statement with ON CONFLICT clause
@@ -30,19 +32,44 @@ impl SyncedTable {
             .map(|column| format!("{} = excluded.{}", quote(column), quote(column)))
             .collect();
         let conflict = format!("ON CONFLICT ({}) DO UPDATE SET {}", quote_all(&key), rest.join(", "));
-        let put = format!(
-            "INSERT INTO {} ({}) VALUES ({}) {conflict}",
-            quote(name),
-            quote_all(&all),
-            vec!["?"; all.len()].join(", ")
-        );
-        SyncedTable {
+        let mut table = SyncedTable {
             name: name.to_owned(),
             columns,
             key,
-            put,
+            put: String::new(),
             conflict,
-        }
+        };
+        table.put = table.put_into(name);
+        table
+    }
+
+    /// Statement inserting or overwriting one row in `target` (this table or its shadow table), bound to [`SyncedTable::values`].
+    #[must_use]
+    pub fn put_into(&self, target: &str) -> String {
+        format!(
+            "INSERT INTO {} ({}, _extra) VALUES ({}?) {}",
+            quote(target),
+            quote_all(&self.columns),
+            "?, ".repeat(self.columns.len()),
+            self.conflict
+        )
+    }
+
+    /// A row's values for the local columns in order, missing ones NULL, then its undeclared columns packed into `_extra` (NULL if none).
+    #[must_use]
+    pub fn values(&self, row: &Row) -> Vec<Value> {
+        let extra = Row(row.0.iter().filter(|(column, _)| !self.columns.contains(column)).cloned().collect());
+        let mut values: Vec<Value> = self
+            .columns
+            .iter()
+            .map(|column| row.get(column).cloned().unwrap_or(Value::Null))
+            .collect();
+        values.push(if extra.0.is_empty() {
+            Value::Null
+        } else {
+            Value::Text(extra.json())
+        });
+        values
     }
 }
 
