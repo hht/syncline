@@ -20,6 +20,32 @@ import { ScheduledObject } from './scheduled-object.ts';
 import { Upkeep } from './upkeep.ts';
 
 /**
+ * `first`, then each answer `rest` produces, each given only once `storage` has confirmed the writes before it: a runtime holds a
+ * response until the writes before it are confirmed, but not the bytes a stream produces after it, so each later answer, read when
+ * asked for, waits for the writes it may have read. Returning returns `rest`, whether or not an answer was asked for yet.
+ * @see https://github.com/cloudflare/workerd/blob/d7fcb3b07fe1546eca665bb1cae04f2c65a49b2e/src/workerd/api/http.c++#L1527-L1534
+ * @see https://github.com/cloudflare/workerd/blob/d7fcb3b07fe1546eca665bb1cae04f2c65a49b2e/src/workerd/api/actor-state.c++#L788-L802
+ */
+export function confirmed(first: string, rest: Iterator<string>, storage: Pick<DurableObjectStorage, 'sync'>) {
+  let given = false;
+  return {
+    async next() {
+      if (!given) {
+        given = true;
+        return { value: first, done: false as const };
+      }
+      const produced = rest.next();
+      if (!produced.done) await storage.sync();
+      return produced;
+    },
+    async return() {
+      rest.return?.();
+      return { value: undefined, done: true as const };
+    },
+  };
+}
+
+/**
  * SpaceOptions configuration:
  * - cloud: cloud-only tables, and synced tables declared again with cloud-only columns added (keeping every synced column, its storage
  *   type and default, and the primary key);
@@ -153,14 +179,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     const answers = this.#server.pulls(pull, space);
     const first = answers.next();
     if (first.done) throw new Error('a pull stream holds at least one answer');
-    // A runtime holds a response until the writes before it are confirmed, but not the bytes a stream produces after it: each later
-    // answer waits for the writes it may have read
-    // @see https://github.com/cloudflare/workerd/blob/d7fcb3b07fe1546eca665bb1cae04f2c65a49b2e/src/workerd/api/http.c++#L1527-L1534
-    // @see https://github.com/cloudflare/workerd/blob/d7fcb3b07fe1546eca665bb1cae04f2c65a49b2e/src/workerd/api/actor-state.c++#L788-L802
-    return new Response(
-      framed(first.value, answers, () => this.ctx.storage.sync()),
-      { headers: { 'Content-Type': framesType } },
-    );
+    return new Response(framed(confirmed(first.value, answers, this.ctx.storage)), { headers: { 'Content-Type': framesType } });
   }
 
   /**

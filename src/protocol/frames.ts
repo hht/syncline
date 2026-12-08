@@ -32,29 +32,19 @@ export function prefixed(member: Uint8Array) {
 }
 
 /**
- * A body of frames holding `first`, then each text `rest` produces, each produced only when the body is read past the one before it
- * (though the runtime may read ahead of the device), and sent only once `durable` settles, called after producing it: what the
- * text read must be durable before it leaves, as a response is only held until the writes before it are. Cancelling the body
- * returns `rest`.
+ * A body of frames holding each text `answers` produces, each asked for only when the body is read past the one before it (though the
+ * runtime may read ahead of the device). Cancelling the body returns `answers`.
  */
-export function framed(first: string, rest: Iterator<string>, durable: () => Promise<unknown>) {
-  let next: string | undefined = first;
+export function framed(answers: AsyncIterator<string>) {
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
-        if (next !== undefined) {
-          const text = next;
-          next = undefined;
-          return controller.enqueue(await frame(text));
-        }
-        const produced = rest.next();
+        const produced = await answers.next();
         if (produced.done) return controller.close();
-        const bytes = await frame(produced.value);
-        await durable();
-        controller.enqueue(bytes);
+        controller.enqueue(await frame(produced.value));
       },
-      cancel() {
-        rest.return?.();
+      async cancel() {
+        await answers.return?.();
       },
     },
     { highWaterMark: 0 },

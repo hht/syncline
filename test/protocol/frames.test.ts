@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import fc from 'fast-check';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import { frame, frameBytes, framed, prefixed, unframe } from '../../src/protocol/frames.ts';
 
 // A successful pull's body is a run of frames, each an answer compressed alone, read back one answer at a time.
@@ -106,34 +106,23 @@ test('an empty body holds no frames, and leaving early cancels the body', async 
   expect(state.cancelled).toBe(true);
 });
 
-test('a body of frames sends each text after the first only once what it read is durable, and letting go of it returns the rest', async () => {
-  let returned = false;
+test('a body of frames asks for each text only once it is read past the one before, and letting go of it returns the answers', async () => {
   let asked = 0;
-  let askedBeforeTwo: number | undefined;
-  const rest = (function* () {
+  let returned = false;
+  const texts = (async function* () {
     try {
-      // What the text reads must be read before durability is asked for, so every write it saw is covered
-      askedBeforeTwo = asked;
-      yield 'two';
-      yield 'three';
+      for (const text of ['one', 'two', 'three']) {
+        asked += 1;
+        yield text;
+      }
     } finally {
       returned = true;
     }
   })();
-  const durable = Promise.withResolvers<void>();
-  const answers = unframe(
-    framed('one', rest, () => {
-      asked += 1;
-      return durable.promise;
-    }),
-  );
+  const answers = unframe(framed(texts));
   expect((await answers.next()).value).toBe('one');
-  const second = answers.next();
-  await vi.waitFor(() => expect(asked).toBe(1));
-  const held = await Promise.race([second.then(() => 'sent'), new Promise((resolve) => setTimeout(() => resolve('held'), 50))]);
-  expect(held).toBe('held');
-  durable.resolve();
-  expect([(await second).value, askedBeforeTwo]).toEqual(['two', 0]);
+  expect(asked).toBe(1);
+  expect((await answers.next()).value).toBe('two');
   await answers.return(undefined);
-  expect(returned).toBe(true);
+  expect([asked, returned]).toEqual([2, true]);
 });
