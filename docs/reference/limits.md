@@ -113,7 +113,7 @@ The cloud holds a pushed write it cannot run, for example one breaking a rule ab
 - A first download needs about 1.1 times the final database size in free disk space, plus about 64 MiB.
 - Downloading everything again over existing data needs about 2 times, plus about 64 MiB.
 - An interrupted download resumes from where it stopped.
-- When a full download that arrives in several parts finishes, triggers the app created on synced tables are dropped, and the rows it brings in do not fire them. What your triggers keep in step no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
+- A download that replaces the synced tables, or one of them (a full download, or a table downloaded again), can drop the triggers the app created on them: it does when it arrives in several parts or brings many rows, and the rows it brings in do not fire them. What your triggers keep in step then no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
 
 ### After a cloud deploy
 
