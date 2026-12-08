@@ -69,10 +69,15 @@ export type Pull = {
   answer?: { status: number; body: string | null; message: Message | undefined };
   /** A successful response arrived: its body, open while it may answer more. */
   open?: ReadableStreamDefaultController<Uint8Array>;
+  /** The name of the subscription a shared response's first answer was computed with, which its later answers keep. */
+  subscription?: string;
 };
 
 /** Cloud response generator for a request. */
-export type Answer = (request: Pick<Pull, 'token' | 'url' | 'body' | 'schema'>) => { status: number; body: string | null };
+export type Answer = (request: Pick<Pull, 'token' | 'url' | 'body' | 'schema' | 'subscription'>) => {
+  status: number;
+  body: string | null;
+};
 
 export class Requests {
   #requests: Pull[] = [];
@@ -149,7 +154,7 @@ export class Requests {
     const { status, body, message } = request.answer;
     // Corrupted responses cannot be parsed by device; mapped as Drop in model.
     if (message && !request.gone) this.#watch.trace?.(body === garbled ? 'Drop' : 'Recv', request.device, { message });
-    if (status !== 200) return request.resolve(new Response(body, { status }));
+    if (status !== 200) return this.#failed(request, new Response(body, { status }));
     if (!request.open)
       request.resolve(
         new Response(
@@ -167,6 +172,17 @@ export class Requests {
     // Stays open for the pull the device would send next
     Object.assign(request, continuation(request, next), { answer: undefined });
     this.#requests.push(request);
+  }
+
+  /**
+   * Delivers a failed status: a failing pull answered from an open response ends it as the cloud does, a shared space's entry Worker
+   * between answers, the device then sending that pull itself, and a private space, which checks a pull only as its response starts,
+   * by breaking it.
+   */
+  #failed(request: Pull, response: Response) {
+    if (!request.open) return request.resolve(response);
+    if (request.body === undefined) return request.open.close();
+    request.open.error(new TypeError('network connection lost'));
   }
 
   /** Ends an open response between answers. */

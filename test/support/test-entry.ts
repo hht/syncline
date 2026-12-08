@@ -3,7 +3,7 @@ import { bearer, bearerToken, subprotocol } from '../../src/protocol/messages.ts
 import { parsePullBody, parsePullRequest } from '../../src/protocol/pull-url.ts';
 import { versionConflict, versionParam } from '../../src/protocol/version.ts';
 import { schemaConflict, schemaPrefix } from '../../src/tables/declaration.ts';
-import type { Answer } from './test-requests.ts';
+import type { Answer, Pull } from './test-requests.ts';
 import type { CloudEnd } from './test-sockets.ts';
 
 // Entry Worker in deterministic simulation: validates protocol version (returns cloud version on mismatch),
@@ -14,8 +14,8 @@ import type { CloudEnd } from './test-sockets.ts';
 export type Cloud = {
   accept(socket: CloudEnd, url: URL, expiresAt: number, fingerprint?: string): void | Promise<void>;
   receive(socket: CloudEnd, message: string): void;
-  /** HTTP pull: shared space request in query URL, private space request in POST body. */
-  pull(url: URL, body: string | undefined): string;
+  /** HTTP pull: shared space request in query URL, private space request in POST body; `request` is the pull being answered. */
+  pull(url: URL, body: string | undefined, request: Pick<Pull, 'subscription'>): string;
   /** Private space compares client schema fingerprint: on mismatch returns schemaConflict with cloud schema. */
   schemaConflict?(fingerprint: string): string | undefined;
 };
