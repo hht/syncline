@@ -1,6 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { expect } from 'vitest';
+import { unframe } from '../../src/protocol/frames.ts';
 import { bearer, type Change, type Chunk, type Cookie, type Poke, subprotocol } from '../../src/protocol/messages.ts';
 import { type PullRequest, pullURL } from '../../src/protocol/pull-url.ts';
 import { inbox } from './test-socket.ts';
@@ -51,7 +52,20 @@ export async function connect(
 }
 
 export async function pull(name: string, cookie: Cookie | null, cursor?: string) {
-  return (await (await pullResponse(name, cookie, cursor)).json()) as Poke & Partial<Chunk>;
+  return (await answerOf(await pullResponse(name, cookie, cursor))) as Poke & Partial<Chunk>;
+}
+
+/** Every answer a successful pull response holds, parsed. */
+export async function answersOf(response: Response) {
+  const answers: unknown[] = [];
+  for await (const text of unframe(response.body as ReadableStream<Uint8Array>)) answers.push(JSON.parse(text));
+  return answers;
+}
+
+/** The first answer a successful pull response holds, parsed, letting go of the rest as a device answered once would. */
+export async function answerOf(response: Response) {
+  for await (const text of unframe(response.body as ReadableStream<Uint8Array>)) return JSON.parse(text) as unknown;
+  throw new Error('pull response held no answer');
 }
 
 /** Returns the raw HTTP response for a pull request (POST with body); request and headers supply additional overrides. */

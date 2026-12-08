@@ -40,7 +40,7 @@ function setup(
         socket.send = send;
       },
       receive: (socket, message) => server.receive(socket, message),
-      pull: (_url, body) => server.pull(parsePullBody(body ?? '')),
+      pull: (_url, body) => server.pulls(parsePullBody(body ?? '')).next().value as string,
     }),
   );
   const server: Server<CloudEnd> = new Server(network.sockets(), space);

@@ -22,9 +22,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 ring = "0.17.14"
 # Wait on sockets and wake pipes (poll); tests also shorten a listener's queue
 libc = "0.2.191"
-
-# Construct gzipped bodies in tests (already pulled in by ureq's gzip feature)
-[dev-dependencies]
+# Decompress each frame of a pull answer (src/http.rs), compressed alone (already pulled in by ureq's gzip feature)
 flate2 = "1.1.10"
 
 # Kotlin-to-Rust FFI: used on Android only; host clippy also checks it (see cfg in src/android.rs)

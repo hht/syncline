@@ -61,7 +61,11 @@ impl Connection {
     /// Chunk pull completed (or errored): continues pulling if progressed; otherwise hands back to connection if before connecting, or waits
     /// with backoff if connected, unless the error stops sync (another account) or needs an app update, which fails the attempt.
     pub(super) fn stepped(&mut self, ctx: &mut Context, result: Result<Landed, Failure>) {
-        let Some(pull) = &self.pull else { return };
+        let Some(pull) = &mut self.pull else { return };
+        // Only a staged chunk goes on to the pull an open response may answer
+        if !matches!(result, Ok(Landed::Staged)) {
+            pull.close(ctx.out);
+        }
         let (connected, before) = (pull.connected(), pull.before);
         // Another account, or a cloud the app is too old for, ends the attempt as it does before connecting: retrying cannot help
         if connected
@@ -140,7 +144,8 @@ impl Connection {
             return self.stepped(ctx, Err(error));
         }
         // Gone only after two faults: confirming a landed chunk broke the link (dropping the pull), then a read failed
-        let Some(pull) = self.pull.take() else { return };
+        let Some(mut pull) = self.pull.take() else { return };
+        pull.close(ctx.out);
         self.fail(ctx, pull.attempt, error.clone(), Kind::Download);
         ctx.out.report(error);
     }
@@ -148,7 +153,8 @@ impl Connection {
     /// Pull finished (pull before connecting may carry an error): no longer downloading; proceeds with post-pull actions.
     pub(super) fn finish(&mut self, ctx: &mut Context, result: Result<(), Failure>) {
         // Callers finish only the pull in place
-        let Some(pull) = self.pull.take() else { return };
+        let Some(mut pull) = self.pull.take() else { return };
+        pull.close(ctx.out);
         let attempt = pull.attempt;
         if result.is_ok() {
             self.update_with_local(ctx, crate::sync::status::done_downloading);

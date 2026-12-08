@@ -3,10 +3,13 @@
 //! What it should not know: the connection state machine; how space data is stored or landed.
 
 use crate::device::Device;
+use crate::device::PullRequest;
 use crate::protocol::{Cookie, Heard, Pulled};
+use crate::shared_space::QueryRequest;
 use crate::sync::PROTOCOL_VERSION;
 use crate::sync::error::Failure;
 use crate::upload_queue::Mutation;
+use crate::verifier::Asked;
 use std::fmt::Write;
 
 /// Which space: empty string indicates the private space.
@@ -14,9 +17,83 @@ use std::fmt::Write;
 pub struct Mirror<'a>(pub &'a str);
 
 /// Where and what an HTTP pull sends: private space uses POST with request in body; shared space uses GET with request in URL (for caching).
+/// Two targets are equal when they send the same request.
 pub struct Target {
     pub url: String,
     pub body: Option<String>,
+    request: Box<Request>,
+}
+
+/// The request a target sends.
+enum Request {
+    Private(PullRequest),
+    Shared(QueryRequest),
+}
+
+impl PartialEq for Target {
+    fn eq(&self, other: &Self) -> bool {
+        self.url == other.url && self.body == other.body
+    }
+}
+
+impl Target {
+    fn private(url: &str, request: PullRequest) -> Result<Self, Failure> {
+        let body = serde_json::to_string(&request).map_err(|error| Failure::new(error.to_string()))?;
+        Ok(Self {
+            url: pull_url(url, &[]),
+            body: Some(body),
+            request: Box::new(Request::Private(request)),
+        })
+    }
+
+    fn shared(url: &str, request: QueryRequest) -> Self {
+        let mut params = Vec::new();
+        if let Some(cookie) = request.cookie {
+            params.push(("cookie", format_cookie(cookie)));
+        }
+        params.extend(request.cursor.clone().map(|cursor| ("cursor", cursor)));
+        params.extend(request.landed.clone().map(|landed| ("landed", landed)));
+        params.extend(request.at_least.map(|at_least| ("atLeast", at_least.to_string())));
+        params.extend(request.incarnation.map(|incarnation| ("incarnation", incarnation.to_string())));
+        Self {
+            url: pull_url(url, &params),
+            body: None,
+            request: Box::new(Request::Shared(request)),
+        }
+    }
+
+    /// The pull a device sends after an intermediate chunk answering this one, whose `next` is `cursor` (`url` is the sync endpoint of
+    /// the space): the same request resuming at the cursor, without what only starts a pull (a refetch, ranges to rescan, a version
+    /// floor, an incarnation), as the cloud's `continued` defines it. A streamed pull answers it without the device sending it.
+    ///
+    /// # Errors
+    /// Returns an error if the request cannot be serialized.
+    pub fn continued(&self, url: &str, cursor: &str) -> Result<Self, Failure> {
+        let cursor = Some(cursor.to_owned());
+        match &*self.request {
+            Request::Private(request) => Self::private(
+                url,
+                PullRequest {
+                    cursor,
+                    refetch: false,
+                    asked: Asked {
+                        ranges: None,
+                        ..request.asked.clone()
+                    },
+                    ..request.clone()
+                },
+            ),
+            Request::Shared(request) => Ok(Self::shared(
+                url,
+                QueryRequest {
+                    cursor,
+                    at_least: None,
+                    incarnation: None,
+                    ..request.clone()
+                },
+            )),
+        }
+    }
 }
 
 impl Mirror<'_> {
@@ -93,27 +170,10 @@ impl Mirror<'_> {
     /// Returns an error if reading the database fails.
     pub fn target(self, device: &mut Device, url: &str, now: f64) -> Result<Target, Failure> {
         if self.private() {
-            let request = device.pull_request(now)?;
-            let body = serde_json::to_string(&request).map_err(|error| Failure::new(error.to_string()))?;
-            return Ok(Target {
-                url: pull_url(url, &[]),
-                body: Some(body),
-            });
+            return Target::private(url, device.pull_request(now)?);
         }
         let (space, db, _) = device.shared(self.0)?;
-        let request = space.pull_request(db)?;
-        let mut params = Vec::new();
-        if let Some(cookie) = request.cookie {
-            params.push(("cookie", format_cookie(cookie)));
-        }
-        params.extend(request.cursor.map(|cursor| ("cursor", cursor)));
-        params.extend(request.landed.map(|landed| ("landed", landed)));
-        params.extend(request.at_least.map(|at_least| ("atLeast", at_least.to_string())));
-        params.extend(request.incarnation.map(|incarnation| ("incarnation", incarnation.to_string())));
-        Ok(Target {
-            url: pull_url(url, &params),
-            body: None,
-        })
+        Ok(Target::shared(url, space.pull_request(db)?))
     }
 
     /// Receives pull response and returns whether it connected to the local state.
@@ -200,12 +260,58 @@ mod tests {
 
     #[test]
     fn builds_urls_like_url_search_params() {
-        assert_eq!(pull_url("https://sync.test/space", &[]), "https://sync.test/space?v=5");
-        assert_eq!(pull_url("https://sync.test", &[]), "https://sync.test/?v=5");
+        assert_eq!(pull_url("https://sync.test/space", &[]), "https://sync.test/space?v=6");
+        assert_eq!(pull_url("https://sync.test", &[]), "https://sync.test/?v=6");
         let params = [("cookie", "3.7".to_owned()), ("landed", "a b/{\"c\":1}".to_owned())];
         assert_eq!(
             pull_url("https://sync.test/s", &params),
-            "https://sync.test/s?v=5&cookie=3.7&landed=a+b%2F%7B%22c%22%3A1%7D"
+            "https://sync.test/s?v=6&cookie=3.7&landed=a+b%2F%7B%22c%22%3A1%7D"
         );
+    }
+
+    /// The pull a device reads from a stream is the one the cloud goes on with: the cloud's test of `continued` takes the same request
+    /// and gives the same request out.
+    #[test]
+    fn a_continued_pull_drops_only_what_starts_a_pull_as_the_cloud_does() {
+        let cookie = Some(Cookie { version: 3, nonce: 1 });
+        let private = Target::private(
+            "https://sync.test/space",
+            PullRequest {
+                cookie,
+                cursor: None,
+                refetch: true,
+                asked: Asked {
+                    checksum: Some("c".to_owned()),
+                    checksum_rows: Some(10),
+                    ranges: Some(vec![crate::protocol::PullRange {
+                        table: "note".to_owned(),
+                        after: None,
+                        until: None,
+                    }]),
+                },
+                clients: vec!["c1".to_owned()],
+                earliest: [("c1".to_owned(), 2)].into(),
+            },
+        )
+        .unwrap();
+        let continued = private.continued("https://sync.test/space", "at").unwrap();
+        assert_eq!(
+            continued.body.as_deref(),
+            Some(
+                r#"{"cookie":{"version":3,"nonce":1},"cursor":"at","checksum":"c","checksumRows":10,"clients":["c1"],"earliest":{"c1":2}}"#
+            )
+        );
+        let shared = Target::shared(
+            "https://sync.test/s",
+            QueryRequest {
+                cookie,
+                landed: Some("sub".to_owned()),
+                cursor: None,
+                at_least: Some(4),
+                incarnation: Some(2),
+            },
+        );
+        let continued = shared.continued("https://sync.test/s", "at").unwrap();
+        assert_eq!(continued.url, "https://sync.test/s?v=6&cookie=3.1&cursor=at&landed=sub");
     }
 }

@@ -15,6 +15,14 @@ import { valueBytes } from '../sqlite/storage.ts';
 export const sharedWriteRows = 10_000;
 
 /**
+ * Most answers a streamed HTTP pull carries (each about a chunk, `chunkLimit`), the device resuming with the last one's cursor: a
+ * Durable Object produces a stream as fast as it can whatever pace the device reads at, so this bounds what a slow device leaves
+ * buffered, the CPU one request takes, and the cached pulls an entry Worker chains into one shared space response.
+ * @see probes/cloudflare/stream.ts
+ */
+export const streamAnswers = 32;
+
+/**
  * How long a running entry stays leased: an alarm invocation cannot run longer (15-minute wall-time limit), so a leased entry is
  * never run twice at once, and an entry orphaned by a reset runs again at most this long after its run started.
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/

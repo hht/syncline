@@ -5,6 +5,7 @@ import type { SpaceChecksum } from '../cloud/pulls.ts';
 import { closeSocket, type Quota, Server, serverLimits } from '../cloud/server.ts';
 import { Space } from '../cloud/space.ts';
 import type { ServerWrite } from '../cloud/transaction.ts';
+import { framed, framesType } from '../protocol/frames.ts';
 import { type Change, ping, pong, subprotocol, unsupportedMessage } from '../protocol/messages.ts';
 import { type PullRequest, parsePullBody, parsePullRequest } from '../protocol/pull-url.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
@@ -148,8 +149,18 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     } catch {
       return new Response(null, { status: 400 });
     }
-    const pulled = this.#server.pull(pull, space);
-    return new Response(pulled, { headers: { 'Content-Type': 'application/json' } });
+    // The first answer is read before answering, so a pull that cannot be read fails with its status rather than as a cut stream
+    const answers = this.#server.pulls(pull, space);
+    const first = answers.next();
+    if (first.done) throw new Error('a pull stream holds at least one answer');
+    // A runtime holds a response until the writes before it are confirmed, but not the bytes a stream produces after it: each later
+    // answer waits for the writes it may have read
+    // @see https://github.com/cloudflare/workerd/blob/d7fcb3b07fe1546eca665bb1cae04f2c65a49b2e/src/workerd/api/http.c++#L1527-L1534
+    // @see https://github.com/cloudflare/workerd/blob/d7fcb3b07fe1546eca665bb1cae04f2c65a49b2e/src/workerd/api/actor-state.c++#L788-L802
+    return new Response(
+      framed(first.value, answers, () => this.ctx.storage.sync()),
+      { headers: { 'Content-Type': framesType } },
+    );
   }
 
   /**

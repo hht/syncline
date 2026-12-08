@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import { Device } from '../support/test-device.ts';
 import { flush } from '../support/test-drive.ts';
+import { framedResponse } from '../support/test-requests.ts';
 import { rustLimits } from '../support/test-rust.ts';
 import { createWorkbook, tables, workbook, write } from '../support/test-schema.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
@@ -57,7 +58,7 @@ export async function heartbeat({
     ...(uploadDelay !== undefined && { uploadDelay }),
     fetch: async (address: string) => {
       fetched.push(address);
-      return new Response(JSON.stringify(respond(space.pull(device.private.pullRequest(), 1_000_000))));
+      return framedResponse(JSON.stringify(respond(space.pull(device.private.pullRequest(), 1_000_000))));
     },
     socket: () => {
       beforeSocket();

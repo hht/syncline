@@ -1,0 +1,14 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Ephemeral Worker for stream.ts, deployed under an ephemeral name (--name) and deleted when finished; omits name to prevent direct deployment.
+  "main": "stream-worker.ts",
+  "compatibility_date": "2026-09-30",
+  "durable_objects": { "bindings": [{ "name": "PROBE", "class_name": "StreamProbe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StreamProbe"] }],
+  // Workers Cache in front of the chunk entrypoint only, as docs/guides/shared-spaces.md configures it
+  "cache": { "enabled": true },
+  "exports": {
+    "default": { "type": "worker", "cache": { "enabled": false } },
+    "ChunkEntry": { "type": "worker", "cache": { "enabled": true } }
+  }
+}

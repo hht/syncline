@@ -15,7 +15,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 /// HTTP pull request query parameters.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequest {
     pub cookie: Option<Cookie>,

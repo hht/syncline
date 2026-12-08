@@ -14,7 +14,7 @@
  * @see https://doc.replicache.dev/api/classes/Replicache#onupdateneeded
  * @see https://github.com/rocicorp/mono/blob/main/packages/zero-protocol/src/protocol-version.ts
  */
-export const protocolVersion = 5;
+export const protocolVersion = 6;
 export const versionParam = 'v';
 export const versionMismatch = 4002;
 export const versionConflict = 409;

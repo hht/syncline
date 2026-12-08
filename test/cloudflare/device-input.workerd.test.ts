@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { expiresHeader, spaceHeader } from '../../src/cloudflare/forward.ts';
 import type { Poke } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
-import { object, online, put, url } from '../worker/test-space.ts';
+import { answerOf, object, online, put, url } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
 
 // What a private space reads from devices: an HTTP pull body as it streams in, in chunks the network cuts anywhere, and only text messages.
@@ -26,7 +26,7 @@ test('a pull body split inside a character reads that character whole', async ()
   // Handed to the object as is: a request through its stub arrives in one chunk
   const lmids = await runInDurableObject(object(name), async (instance: TestSpace) => {
     const response = await instance.fetch(new Request(pullURL(url), { method: 'POST', body, headers, duplex: 'half' } as RequestInit));
-    return ((await response.json()) as Poke).lmids;
+    return ((await answerOf(response)) as Poke).lmids;
   });
   expect(lmids).toEqual({ 'c€': 1 });
 });

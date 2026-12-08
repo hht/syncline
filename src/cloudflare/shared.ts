@@ -8,6 +8,7 @@ import type { Round } from '../cloud/shared.ts';
 import { Space } from '../cloud/space.ts';
 import { withTimeout } from '../cloud/timeout.ts';
 import type { ServerWrite } from '../cloud/transaction.ts';
+import { frame, framesType } from '../protocol/frames.ts';
 import { type Chunk, type Poke, ping, pong, type Reset, socketLimit, subprotocol } from '../protocol/messages.ts';
 import { type PullRequest, parsePullRequest } from '../protocol/pull-url.ts';
 import { utf8Bytes } from '../protocol/size.ts';
@@ -21,7 +22,7 @@ import { expiresHeader, numberHeader } from './forward.ts';
 import { isSocket } from './requests.ts';
 import { reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
-import { type SharedDefinition, shardCount, shardName, subscribedOf } from './shared-forward.ts';
+import { nextHeader, type SharedDefinition, shardCount, shardName, subscribedOf } from './shared-forward.ts';
 import { Upkeep } from './upkeep.ts';
 
 export { forwardShared, type SharedDefinition, type SharedIdentity, SynclineSharedEntry } from './shared-forward.ts';
@@ -178,8 +179,11 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
     if (!subscribed) throw new Error('Pull request was not forwarded through the entry Worker');
     const pull = parsePullRequest(new URL(request.url));
     const chunk = this.#space.pullShared(pull, subscribed);
-    return new Response(JSON.stringify(chunk), {
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': cacheControl(pull, chunk) },
+    // Only an intermediate chunk leads to a pull that follows: a final one's next resumes a device whose staged chunks it fell behind. A
+    // cursor is JSON text, which escapes a lone surrogate, so encoding it never throws
+    const next = 'next' in chunk && !('cookie' in chunk) ? { [nextHeader]: encodeURIComponent(chunk.next) } : {};
+    return new Response(await frame(JSON.stringify(chunk)), {
+      headers: { 'Content-Type': framesType, 'Cache-Control': cacheControl(pull, chunk), ...next },
     });
   }
 

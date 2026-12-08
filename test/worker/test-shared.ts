@@ -1,11 +1,14 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, vi } from 'vitest';
 import { subscriptionHash } from '../../src/cloud/buckets.ts';
-import { subHeader, subscriptionHeader } from '../../src/cloudflare/shared-forward.ts';
+import { forwardShared } from '../../src/cloudflare/shared.ts';
+import { nextHeader, subHeader, subscriptionHeader } from '../../src/cloudflare/shared-forward.ts';
 import { bearer, type Chunk, type Cookie, type Poke, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { inbox } from './test-socket.ts';
+import { answerOf, recording } from './test-space.ts';
 
 /**
  * Waits for fanout delivery to complete on shared space name (all broadcast shards confirmed head version and persisted):
@@ -35,14 +38,21 @@ export async function entryHeaders(who: string) {
 
 /** Pulls chunks sequentially until final chunk, capturing client Cache-Control, and the cached entry's headers and body. */
 export async function pullAll(who: string) {
-  const chunks: { chunk: Poke | Chunk; cache: string | null; stored: string | null; body: string }[] = [];
+  const chunks: { chunk: Poke | Chunk; cache: string | null; stored: string | null; next: string | null; body: string }[] = [];
   for (let cursor: string | undefined; chunks.length < 20; ) {
     const target = pullURL(url, { cookie: null, ...(cursor === undefined ? {} : { cursor }) });
     const response = await exports.default.fetch(target, { headers: { Authorization: `Bearer ${token(who)}` } });
     const stored = await cabinet().fetch(new Request(target, { headers: await entryHeaders(who) }));
-    const chunk = (await response.json()) as Poke | Chunk;
+    const chunk = (await answerOf(response)) as Poke | Chunk;
     const cache = response.headers.get('Cache-Control');
-    chunks.push({ chunk, cache, stored: stored.headers.get('Cache-Control'), body: await stored.text() });
+    chunks.push({
+      chunk,
+      cache,
+      stored: stored.headers.get('Cache-Control'),
+      next: stored.headers.get(nextHeader),
+      // The cached entry's text, as it holds frames
+      body: JSON.stringify(await answerOf(stored)),
+    });
     if ('cookie' in chunk) return chunks;
     cursor = chunk.next;
   }
@@ -72,4 +82,29 @@ export async function online(who: string) {
   const device = await connect(who, last.cookie);
   await device.next();
   return device;
+}
+
+const forwardedProject = sqliteTable('project', { id: text().primaryKey(), status: text().notNull() });
+
+/** Invokes forwardShared directly and records requests routed to the cached entrypoint, which `respond` answers. */
+export async function forwarded(
+  target: string,
+  headers: Record<string, string> = {},
+  method = 'GET',
+  respond?: (request: Request) => Promise<Response>,
+) {
+  const { seen, target: recorded } = recording();
+  const entry = respond ? { fetch: (request: Request) => recorded.fetch(request).then(() => respond(request)) } : recorded;
+  const route = {
+    entry: () => entry,
+    broadcast: env.CABINET_BROADCAST,
+    space: 'cabinet',
+    definition: { schema: { project: forwardedProject }, rules: { public: { project: {} } } },
+  };
+  const response = await forwardShared(
+    new Request(target, { method, headers: { Authorization: 'Bearer t', ...headers } }),
+    route,
+    async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER }),
+  );
+  return { response, seen };
 }

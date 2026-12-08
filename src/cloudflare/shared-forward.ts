@@ -1,10 +1,12 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { defaultShards, maxShards } from '../cloud/broadcast.ts';
 import { type Bucket, Buckets, subscriptionHash } from '../cloud/buckets.ts';
+import { streamAnswers } from '../cloud/limits.ts';
 import { canonicalPosition } from '../cloud/position.ts';
 import type { BucketRules } from '../cloud/rules.ts';
 import type { Subscribed } from '../cloud/shared.ts';
-import { parsePullRequest, pullURL } from '../protocol/pull-url.ts';
+import { framesType } from '../protocol/frames.ts';
+import { continued, type PullRequest, parsePullRequest, pullURL } from '../protocol/pull-url.ts';
 import { tablesOf } from '../tables/declaration.ts';
 import type { Schema } from '../tables/table-definitions.ts';
 import { admit, expiresHeader } from './forward.ts';
@@ -22,6 +24,9 @@ export type SharedIdentity = { buckets: Bucket[]; expiresAt: number };
 // Headers carrying the canonical subscription JSON and SHA-256 digest forwarded to Durable Objects.
 export const subscriptionHeader = 'Syncline-Subscription';
 export const subHeader = 'Syncline-Sub';
+// Header naming the cursor an intermediate chunk leads to, URI-encoded as a cursor holds row keys of any text, set by the shared space
+// for the entry to chain the pull that follows.
+export const nextHeader = 'Syncline-Next';
 
 /** Returns the deterministic broadcast shard name: spaceName#shardIndex. */
 export const shardName = (space: string, index: number) => `${space}#${index}`;
@@ -106,19 +111,85 @@ async function routed<Broadcast extends Rpc.DurableObjectBranded>(request: Reque
   // @see https://developers.cloudflare.com/workers/cache/cache-keys/
   if (request.method !== 'GET') return new Response(null, { status: 405 });
   const target = new URL(request.url);
-  let pull = parsePullRequest(target);
-  // Passes unrecognized cursors through so the shared space returns a reset to trigger a fresh full pull.
-  if (pull.cursor !== undefined) pull = { ...pull, cursor: canonicalPosition(pull.cursor) ?? pull.cursor };
-  const canonical = new Request(pullURL(`${target.origin}${target.pathname}`, pull));
   const cache = route.entry({ props: { space: route.space, ...subscribed } });
   if (typeof cache?.fetch !== 'function')
     throw new TypeError('forwardShared route entry must be ctx.exports of a SynclineSharedEntry class');
-  const cached = await cache.fetch(canonical);
+  const fetchPull = (pull: PullRequest) => cache.fetch(new Request(pullURL(`${target.origin}${target.pathname}`, canonical(pull))));
+  const pull = parsePullRequest(target);
+  const cached = await fetchPull(pull);
   // Cache by subscription behind the entry: downstream caches key by URL alone, so prevent intermediate caching with no-store.
   // @see https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5
-  const response = new Response(cached.body, cached);
+  const streams = holdsFrames(cached);
+  const response = new Response(streams ? chained(cached, pull, fetchPull) : cached.body, cached);
+  // The first answer's length is not the stream's
+  if (streams) response.headers.delete('Content-Length');
   response.headers.set('Cache-Control', 'no-store');
   return response;
+}
+
+/** The pull with its cursor canonical, so equal positions share a cache entry; an unrecognized cursor passes unchanged, for the space to answer with a reset. */
+function canonical(pull: PullRequest): PullRequest {
+  return pull.cursor === undefined ? pull : { ...pull, cursor: canonicalPosition(pull.cursor) ?? pull.cursor };
+}
+
+/** Whether a response is a successful one of frames. */
+const holdsFrames = (response: Response): response is Response & { body: ReadableStream<Uint8Array> } =>
+  response.status === 200 && response.body !== null && response.headers.get('Content-Type') === framesType;
+
+/**
+ * The body of `first`, the answer to `pull`, followed after each intermediate chunk by the answer to the pull the device sends next
+ * ({@link continued}), up to `streamAnswers` answers: each is fetched through the cache as the device would fetch it, so a chunk is
+ * still one cache entry every device shares, and each is fetched while the one before is read. Ends between answers when a chained
+ * fetch fails or answers with anything but frames, and the device sends that pull itself; a body breaking partway breaks the stream,
+ * failing the device's pull, which it retries with backoff.
+ */
+function chained(
+  first: Response & { body: ReadableStream<Uint8Array> },
+  pull: PullRequest,
+  fetchPull: (pull: PullRequest) => Promise<Response>,
+) {
+  let answers = 1;
+  let reader = first.body.getReader();
+  // The answer fetched ahead: the pull it answers, and the response, or undefined when fetching it failed
+  type Ahead = { pull: PullRequest; response: Promise<Response | undefined> };
+  const after = (response: Response, answered: PullRequest): Ahead | undefined => {
+    const next = response.headers.get(nextHeader);
+    if (next === null || answers >= streamAnswers) return undefined;
+    const following = continued(answered, decodeURIComponent(next));
+    return { pull: following, response: fetchPull(following).catch(() => undefined) };
+  };
+  let ahead = after(first, pull);
+  // Set once the device lets go: a read under way when it does then cancels the answer it was waiting for, rather than reading it
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        for (;;) {
+          const part = await reader.read().catch(async (error: unknown) => {
+            // A body breaking cuts the device inside a frame, which fails its pull: the answer fetched ahead is not read
+            await (await ahead?.response)?.body?.cancel().catch(() => undefined);
+            throw error;
+          });
+          if (!part.done) return controller.enqueue(part.value);
+          const taken = ahead;
+          const response = await taken?.response;
+          if (cancelled || !(taken && response && holdsFrames(response))) {
+            await response?.body?.cancel();
+            return cancelled ? undefined : controller.close();
+          }
+          answers += 1;
+          reader = response.body.getReader();
+          ahead = after(response, taken.pull);
+        }
+      },
+      async cancel(reason) {
+        cancelled = true;
+        await reader.cancel(reason);
+        await (await ahead?.response)?.body?.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 /** Cached entrypoint for shared space pulls keyed by URL path, query params, and subscription props. */

@@ -37,7 +37,11 @@
 (* opens a next round. Pulls can yield chunks (staged locally without      *)
 (* moving cookie) and resume via cursor (position and head seen when the   *)
 (* chunk was computed), landing together on the final chunk. If position   *)
-(* is off history, falls back to a full refetch from scratch.              *)
+(* is off history, falls back to a full refetch from scratch. A pull may   *)
+(* stream: after an intermediate chunk the cloud may go on as if the       *)
+(* device had asked again with that chunk's cursor, until a budget ends    *)
+(* the stream or the connection cuts it; the device then resumes from what *)
+(* it staged.                                                              *)
 (* Mutation identity: (client, id) is immutable once generated. The client *)
 (* table tracks each client's last mutation ID (lmid) and is never pruned. *)
 (* Pushes carry the earliest pending mutation ID for each client; when     *)
@@ -441,7 +445,8 @@ Ranges(d) ==
 \* (switches to HTTP while keeping connection open; hints may arrive anytime without explicit message, bounded by MaxHints), or requesting range pull; at most one in flight at a time.
 \* Resumes with cursor when chunks are staged
 Wanting(d) == dCookie[d] # CNil /\ dWant[d] > dCookie[d].v
-PullMsg(d, rng) == [type |-> "pullreq", from |-> d, cookie |-> dCookie[d], cursor |-> CursorOf(dStaged[d]), rng |-> rng, full |-> dRefetch[d]]
+PullMsg(d, rng) == [type |-> "pullreq", from |-> d, cookie |-> dCookie[d], cursor |-> CursorOf(dStaged[d]), rng |-> rng,
+                    full |-> dRefetch[d] /\ dStaged[d] = NoStage]
 PullReq(d) ==
     /\ ~PullInFlight(d)
     /\ \/ (dConn[d] = NoConn \/ Wanting(d)) /\ net' = net \cup {PullMsg(d, {})} /\ UNCHANGED hints
@@ -634,6 +639,12 @@ HandlePush(src) == \E m \in {x \in net : x.type = "push"} : \E J \in SUBSET (2..
 \* within scan phase up to a key, or finishing current scan and walking tail up to a version (possibly 0 commits: chunk split mid-commit in implementation);
 \* advances to next round position if needed upon reaching head.
 \* reset: full refetch replacing device staged chunks; ghost onHist allows P8a to check tail start and incremental cookie are on current history
+\* A streamed pull goes on after an intermediate chunk c with the request the device would send next (Continued): a request in flight
+\* like any other, so drops, duplicates, and reordering cover a stream cut or ended at a budget after any chunk; it asks for no refetch, which
+\* a device sends only without a cursor (PullMsg; a valid cursor ignores it, and an invalid one pulls in full either way)
+Continued(m, c) == [type |-> "pullreq", from |-> m.from, cookie |-> m.cookie, cursor |-> CursorOf(c), rng |-> {}, full |-> FALSE]
+TakeChunk(m, c) == \/ Take(m, {c})
+                   \/ Take(m, {c, Continued(m, c)})
 HandlePullOf(src, m) ==
     /\ m.type = "pullreq" /\ m.from = src
     /\ LET fresh == m.cursor = NoStage \/ ~Valid(m)
@@ -649,11 +660,11 @@ HandlePullOf(src, m) ==
           \/ /\ chunks < MaxChunks
              /\ chunks' = chunks + 1
              /\ \/ \E b \in Rem(pos) :
-                      Take(m, {Chunk([pos EXCEPT !.at = b], ScanRows({k \in Rem(pos) : k <= b}))})
+                      TakeChunk(m, Chunk([pos EXCEPT !.at = b], ScanRows({k \in Rem(pos) : k <= b})))
                 \/ \E upTo \in pos.p.v..Len(sCommits) :
                       LET np == IF upTo = Len(sCommits) /\ More(pos) THEN NextRound(pos)
                                 ELSE [pos EXCEPT !.at = IF Rem(pos) = {} THEN @ ELSE NT * NR, !.p = At(upTo)]
-                      IN Take(m, {Chunk(np, Merge(ScanRows(Rem(pos)), TailRows(pos.p.v, upTo, pos)))})
+                      IN TakeChunk(m, Chunk(np, Merge(ScanRows(Rem(pos)), TailRows(pos.p.v, upTo, pos))))
     /\ UNCHANGED <<logVars, sConns, devVars, dConn, nextConn,
                    muts, dels, crashes, deploys, restores, backups, drops, bwrites, errs, returns, hints, truncs, corrupts, refetches,
                    bSnap, ghostVars>>

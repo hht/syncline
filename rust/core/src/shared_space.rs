@@ -42,6 +42,7 @@ use rusqlite::{Connection, OptionalExtension};
 use std::collections::HashSet;
 
 mod pulling;
+pub use pulling::QueryRequest;
 mod receiving;
 
 use pulling::Floor;

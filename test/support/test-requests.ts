@@ -1,8 +1,54 @@
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { type frame, framesType, prefixed } from '../../src/protocol/frames.ts';
+import { continued, parsePullBody, parsePullRequest, pullURL } from '../../src/protocol/pull-url.ts';
 import type { Watch } from './test-sockets.ts';
 import { type Message, pullMessage } from './test-trace.ts';
 
 // Deterministic simulation HTTP pull pipeline (complement of Network): queued requests,
 // computing responses, in-flight delivery, and faults scheduled by pseudo-random picker.
+// A successful response streams as the cloud's does: after an intermediate chunk it stays open, and either answers the pull the
+// device would send next (Continued in model/Private.tla) or ends, as at the cloud's budget.
+
+/**
+ * Decompresses gzip in the stream's own callbacks. The simulation's clock moves only once nothing is pending, which it can tell only of
+ * work done in promise callbacks: the runtime's `DecompressionStream` finishes on another thread, so a device would time out its pull
+ * while the answer decompressed.
+ */
+class Gunzip extends TransformStream<Uint8Array, Uint8Array> {
+  constructor() {
+    const parts: Uint8Array[] = [];
+    super({
+      transform: (part) => {
+        parts.push(part);
+      },
+      flush: (controller) => controller.enqueue(new Uint8Array(gunzipSync(Buffer.concat(parts)))),
+    });
+  }
+}
+globalThis.DecompressionStream = Gunzip as unknown as typeof DecompressionStream;
+
+/** A frame holding `text` ({@link frame} makes the same), made at once so delivery stays in the picker's order. */
+const frameOf = (text: string) => prefixed(gzipSync(text));
+
+/** A successful pull response holding `texts` as its answers, ending after the last. */
+export const framedResponse = (...texts: string[]) =>
+  new Response(
+    // A stream of bytes already in hand, rather than a Blob, whose reads finish outside promise callbacks
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const text of texts) controller.enqueue(frameOf(text));
+        controller.close();
+      },
+    }),
+    { headers: { 'Content-Type': framesType } },
+  );
+
+/** The pull a device sends after an intermediate chunk whose `next` is `cursor`, answering `request` (`continued`). */
+function continuation(request: Pick<Pull, 'url' | 'body'>, cursor: string): Pick<Pull, 'url' | 'body'> {
+  if (request.body !== undefined) return { url: request.url, body: JSON.stringify(continued(parsePullBody(request.body), cursor)) };
+  const url = new URL(request.url);
+  return { url: pullURL(`${url.origin}${url.pathname}`, continued(parsePullRequest(url), cursor)), body: undefined };
+}
 
 /** Corrupted payload marker: invalid JSON. */
 export const garbled = 'garbled{';
@@ -21,6 +67,8 @@ export type Pull = {
   gone?: true;
   /** Computed response in transit; message holds model representation (undefined for error responses). */
   answer?: { status: number; body: string | null; message: Message | undefined };
+  /** A successful response arrived: its body, open while it may answer more. */
+  open?: ReadableStreamDefaultController<Uint8Array>;
 };
 
 /** Cloud response generator for a request. */
@@ -82,6 +130,8 @@ export class Requests {
   respond() {
     const request = this.#pick(this.#requests.filter(({ answer }) => !answer));
     if (!request) return;
+    // An open response answers the pull the device would send next, or ends as at the cloud's budget
+    if (request.open && this.#pick([true, false])) return this.#end(request);
     const answer = this.#answer(request);
     this.#watch.seams?.response(request, answer);
     const message = pullMessage(answer.status, answer.body ?? '');
@@ -99,7 +149,30 @@ export class Requests {
     const { status, body, message } = request.answer;
     // Corrupted responses cannot be parsed by device; mapped as Drop in model.
     if (message && !request.gone) this.#watch.trace?.(body === garbled ? 'Drop' : 'Recv', request.device, { message });
-    request.resolve(new Response(body, { status }));
+    if (status !== 200) return request.resolve(new Response(body, { status }));
+    if (!request.open)
+      request.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              request.open = controller;
+            },
+          }),
+          { headers: { 'Content-Type': framesType } },
+        ),
+      );
+    request.open?.enqueue(frameOf(body ?? ''));
+    const next = message?.t === 'chunk' && body !== garbled ? (JSON.parse(body ?? '') as { next: string }).next : undefined;
+    if (next === undefined) return this.#end(request);
+    // Stays open for the pull the device would send next
+    Object.assign(request, continuation(request, next), { answer: undefined });
+    this.#requests.push(request);
+  }
+
+  /** Ends an open response between answers. */
+  #end(request: Pull) {
+    this.#requests = this.#requests.filter((other) => other !== request);
+    request.open?.close();
   }
 
   /** In-flight 200 OK responses eligible for corruption. */
@@ -137,6 +210,7 @@ export class Requests {
     if (!request) return;
     this.#requests = this.#requests.filter((other) => other !== request);
     this.#dropped(request);
-    request.reject(new TypeError('fetch failed'));
+    if (request.open) request.open.error(new TypeError('network connection lost'));
+    else request.reject(new TypeError('fetch failed'));
   }
 }

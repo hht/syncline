@@ -9,9 +9,9 @@ import { bearer, type Poke, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion } from '../../src/protocol/version.ts';
 import { eachHostile, expectTaken, refusal } from '../support/test-hostile.ts';
-import { fannedOut } from '../worker/test-shared.ts';
+import { fannedOut, forwarded } from '../worker/test-shared.ts';
 import { inbox } from '../worker/test-socket.ts';
-import { recording } from '../worker/test-space.ts';
+import { answerOf } from '../worker/test-space.ts';
 
 // Shared space entry in entry Workers: canonicalizes URLs routed to cached entrypoints and rejects malformed queries with 400.
 
@@ -19,23 +19,6 @@ afterAll(() => fannedOut('cabinet'));
 
 const url = 'https://sync.test/cabinet';
 const project = sqliteTable('project', { id: text().primaryKey(), status: text().notNull() });
-
-/** Invokes forwardShared directly and records requests routed to the cached entrypoint. */
-async function forwarded(target: string, headers: Record<string, string> = {}, method = 'GET') {
-  const { seen, target: entry } = recording();
-  const route = {
-    entry: () => entry,
-    broadcast: env.CABINET_BROADCAST,
-    space: 'cabinet',
-    definition: { schema: { project }, rules: { public: { project: {} } } },
-  };
-  const response = await forwardShared(
-    new Request(target, { method, headers: { Authorization: 'Bearer t', ...headers } }),
-    route,
-    async () => ({ buckets: [['public']], expiresAt: Number.MAX_SAFE_INTEGER }),
-  );
-  return { response, seen };
-}
 
 test('normalizes cache keys for cached entrypoint: canonicalizes query order and cursor, strips headers, and rejects non-GET or invalid queries', async () => {
   const at = '{ "nonce": 7, "version": 3 }';
@@ -284,7 +267,7 @@ test('a subscription to buckets named past Latin-1 reaches the space and the sha
     const verify = async (): Promise<SharedIdentity> => ({ buckets: [['one', id]], expiresAt: Number.MAX_SAFE_INTEGER });
     const put = (status: string) => ({ op: 'put', table: 'project', key: { id }, row: { id, status } });
     const pull = new Request(pullURL(url, { cookie: null }), { headers: { Authorization: 'Bearer t' } });
-    const pulled = (await (await forwardShared(pull, route, verify)).json()) as Poke;
+    const pulled = (await answerOf(await forwardShared(pull, route, verify))) as Poke;
     expect(pulled.patch).toEqual([{ op: 'clear' }, put('published')]);
     const upgrade = new Request(pullURL(url, { cookie: pulled.cookie }), {
       headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `${subprotocol}, ${bearer}t` },

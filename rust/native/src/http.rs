@@ -1,9 +1,11 @@
-//! HTTP pulls: spawns a thread per request, sends synchronously, reads body to completion, and delivers result to sync thread.
-//! The sync thread discards results of aborted requests.
+//! HTTP pulls: spawns a thread per request, sends synchronously, and delivers results to the sync thread: a failed status with its
+//! body, or a successful response's answers (frames: each a 4-byte big-endian length and a gzip member) one at a time, the next read
+//! only when the core asks.
+//! The sync thread discards results of aborted requests; aborting a request ends its thread, closing the connection.
 //! `timeout_per_read` triggers failure when no data arrives within the deadline (resetting timer on each socket read, matching web streaming timeouts).
 //! Address resolution and connect timeouts share this duration (resolution is otherwise unbounded, and no core deadline covers a pull). HTTP 4xx and 5xx deliver status code and body normally (interpreted by sync core).
 //! TLS uses ureq rustls (ring); certificates use the platform verifier on Apple platforms and bundled `WebPki` elsewhere.
-//! Requests send `Accept-Encoding: gzip` and responses are decompressed automatically.
+//! Requests send `Accept-Encoding: gzip` and responses are decompressed automatically; each frame of answers is compressed alone.
 //! What it should not know: request payload schemas or retry backoff strategies.
 //! @see <https://docs.rs/ureq/3.5.0/ureq/config/struct.ConfigBuilder.html#method.timeout_per_read>
 //! @see <https://docs.rs/ureq/3.5.0/ureq/config/struct.ConfigBuilder.html#method.timeout_resolve>
@@ -13,7 +15,7 @@ use crate::race::{FALLBACK_DELAY, race};
 use std::collections::HashMap;
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 use std::time::Instant;
 use syncline::client::Input;
@@ -22,11 +24,15 @@ use ureq::unversioned::transport::{
     ConnectProxyConnector, ConnectionDetails, Connector, Either, NextTimeout, RustlsConnector, TcpConnector, Transport,
 };
 
-/// Maximum response body size in bytes (ureq default is 10 MiB): pull chunks accumulate up to 1,000,000 characters before stopping (~3 MB UTF-8),
-/// plus the final row crossing the threshold: Durable Object max row size is 2 MB, which worst-case escapes up to 6x (~12 MB), totaling ~15 MB.
-/// Allocated 32 MiB (2x margin) to accommodate chunk metadata. Both wire bytes and decompressed bytes enforce this limit.
+/// Maximum size in bytes of a failed status's body, and of a frame's member and the answer it holds (`frameBytes`): pull chunks
+/// accumulate up to 1,000,000 characters before stopping (~3 MB UTF-8), plus the final row crossing the threshold: Durable Object max row
+/// size is 2 MB, which worst-case escapes up to 6x (~12 MB), totaling ~15 MB. Allocated 32 MiB (2x margin) to accommodate chunk
+/// metadata. A successful body holds any number of frames, so it has no limit of its own.
 /// @see <https://docs.rs/ureq/3.5.0/ureq/struct.Body.html>
 const BODY_BYTES: u64 = 32 << 20;
+
+/// Content type of a body of frames (`framesType`).
+const FRAMES_TYPE: &str = "application/octet-stream";
 
 pub struct Request {
     pub id: u32,
@@ -122,28 +128,72 @@ impl<In: Transport> Connector<In> for Racing {
     }
 }
 
-pub fn fetch(agent: &ureq::Agent, request: Request, events: Sender<Event>) {
+/// Runs `request` on its own thread, delivering what it gets to `events`; after each answer the thread waits on `reads` to read the
+/// next, and ends once `reads` is dropped.
+pub fn fetch(agent: &ureq::Agent, request: Request, reads: Receiver<()>, events: Sender<Event>) {
     let agent = agent.clone();
     let id = request.id;
     let thread = move || {
+        let deliver = |input| events.send(Event::Network(input)).is_ok();
         // A panic (a bug in the HTTP or TLS library) fails the pull: no core deadline covers it, so it would otherwise wait for ever
-        let input = match catch_unwind(AssertUnwindSafe(|| send(&agent, request))) {
-            Ok(Ok((status, body))) => Input::Response { request: id, status, body },
-            Ok(Err(error)) => Input::Failed {
-                id,
-                error: error.to_string(),
-            },
-            Err(panic) => Input::Failed {
-                id,
-                error: format!("HTTP pull panicked: {}", panic_message(panic.as_ref())),
-            },
+        let ended = catch_unwind(AssertUnwindSafe(|| answer(&agent, request, &reads, &deliver)));
+        let failed = match ended {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(panic) => format!("HTTP pull panicked: {}", panic_message(panic.as_ref())),
         };
-        let _ = events.send(Event::Network(input));
+        deliver(Input::Failed { id, error: failed });
     };
     std::thread::Builder::new()
         .name("syncline-fetch".to_owned())
         .spawn(thread)
         .expect("failed to spawn HTTP fetch thread");
+}
+
+/// Sends `request` and delivers each answer of a response of frames as `reads` asks for it, then its end, or any other response's status
+/// and body (a successful one followed by its end the same way); stops early once a delivery or `reads` finds the sync thread gone or the
+/// request aborted.
+fn answer(agent: &ureq::Agent, request: Request, reads: &Receiver<()>, deliver: &impl Fn(Input) -> bool) -> Result<(), ureq::Error> {
+    let id = request.id;
+    let mut response = send(agent, request)?;
+    let status = response.status().as_u16();
+    // Anything but frames (a failed status, or a sign-in form some proxy answers with) is handed over as is, for the core to refuse; a
+    // successful one is the response's only answer
+    let framed = response.headers().get("content-type").is_some_and(|value| value == FRAMES_TYPE);
+    if status != 200 || !framed {
+        // Limit decompressed body size to prevent memory exhaustion from zip bombs.
+        let mut text = String::new();
+        let body = response.body_mut().with_config().limit(BODY_BYTES).reader();
+        body.take(BODY_BYTES + 1).read_to_string(&mut text)?;
+        if text.len() as u64 > BODY_BYTES {
+            return Err(ureq::Error::BodyExceedsLimit(BODY_BYTES));
+        }
+        if deliver(Input::Response {
+            request: id,
+            status,
+            body: text,
+        }) && status == 200
+            && reads.recv().is_ok()
+        {
+            deliver(Input::Ended { request: id });
+        }
+        return Ok(());
+    }
+    let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
+    loop {
+        let Some(text) = next_answer(&mut body)? else {
+            deliver(Input::Ended { request: id });
+            return Ok(());
+        };
+        if !deliver(Input::Response {
+            request: id,
+            status,
+            body: text,
+        }) || reads.recv().is_err()
+        {
+            return Ok(());
+        }
+    }
 }
 
 fn send(
@@ -155,250 +205,66 @@ fn send(
         body,
         ..
     }: Request,
-) -> Result<(u16, String), ureq::Error> {
-    let mut response = if method == Some("POST") {
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    if method == Some("POST") {
         let mut request = agent.post(&url);
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        request.send(body.unwrap_or_default())?
+        request.send(body.unwrap_or_default())
     } else {
         let mut request = agent.get(&url);
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        request.call()?
-    };
-    let status = response.status().as_u16();
-    // Limit decompressed body size to prevent memory exhaustion from zip bombs.
-    let mut text = String::new();
-    let body = response.body_mut().with_config().limit(BODY_BYTES).reader();
-    body.take(BODY_BYTES + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > BODY_BYTES {
-        return Err(ureq::Error::BodyExceedsLimit(BODY_BYTES));
+        request.call()
     }
-    Ok((status, text))
+}
+
+/// Reads the next frame of a successful body: its answer, or `None` when the body ends between frames. Fails when the body ends inside
+/// a frame, or when a frame's member, or the text it holds, passes `BODY_BYTES`, is not exactly one gzip member, or is not UTF-8.
+fn next_answer(body: &mut impl Read) -> std::io::Result<Option<String>> {
+    let mut length = [0; 4];
+    let mut first = 0;
+    while first == 0 {
+        match body.read(&mut length[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(read) => first = read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    body.read_exact(&mut length[1..]).map_err(cut)?;
+    let length = u64::from(u32::from_be_bytes(length));
+    if length > BODY_BYTES {
+        return Err(std::io::Error::other(format!(
+            "pull answer frame of {length} bytes exceeds {BODY_BYTES}"
+        )));
+    }
+    let mut decoder = flate2::bufread::GzDecoder::new(std::io::BufReader::new(body.take(length)));
+    let mut text = String::new();
+    (&mut decoder).take(BODY_BYTES + 1).read_to_string(&mut text).map_err(cut)?;
+    if text.len() as u64 > BODY_BYTES {
+        return Err(std::io::Error::other(format!(
+            "pull answer frame holds more than {BODY_BYTES} bytes of text"
+        )));
+    }
+    // A member ending before its frame does leaves bytes unread, buffered or not
+    let rest = decoder.into_inner();
+    if !rest.buffer().is_empty() || rest.get_ref().limit() > 0 {
+        return Err(std::io::Error::other("pull answer frame holds more than its gzip member"));
+    }
+    Ok(Some(text))
+}
+
+/// The error of a body that ended inside a frame.
+fn cut(error: std::io::Error) -> std::io::Error {
+    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+        std::io::Error::other("pull answer ended inside a frame")
+    } else {
+        error
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-
-    /// Starts an ephemeral local HTTP server at `bind`: receives one request and lets `respond` answer it; returns the GET result of
-    /// the agent `agent` builds for the server's address, and the request's lowercase headers.
-    fn served(
-        agent: impl FnOnce(std::net::SocketAddr) -> ureq::Agent,
-        bind: &str,
-        respond: impl FnOnce(&mut std::net::TcpStream) + Send + 'static,
-    ) -> (Result<(u16, String), ureq::Error>, String) {
-        let listener = std::net::TcpListener::bind(bind).unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            // Fails the test, instead of waiting for ever, when the device never connects.
-            listener.set_nonblocking(true).unwrap();
-            let started = std::time::Instant::now();
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(_) if started.elapsed() < crate::HANG => std::thread::sleep(Duration::from_millis(10)),
-                    Err(error) => panic!("the device never connected: {error}"),
-                }
-            };
-            stream.set_nonblocking(false).unwrap();
-            let mut request = [0; 1024];
-            let read = stream.read(&mut request).unwrap();
-            respond(&mut stream);
-            String::from_utf8_lossy(&request[..read]).to_lowercase()
-        });
-        let request = Request {
-            id: 1,
-            url: format!("http://{address}/pull"),
-            method: None,
-            headers: HashMap::new(),
-            body: None,
-        };
-        let result = send(&agent(address), request);
-        (result, server.join().unwrap())
-    }
-
-    /// The device's GET result for a server replying with `response`, and the request's lowercase headers.
-    fn fetched(response: Vec<u8>) -> (Result<(u16, String), ureq::Error>, String) {
-        served(|_| agent(), "127.0.0.1:0", move |stream| stream.write_all(&response).unwrap())
-    }
-
-    /// An address whose connects never complete while the returned guard lives. macOS since 26 answers connection requests to a full
-    /// listener queue with SYN cookies, so a connect there completes or is reset at once; there it is a loopback address no interface
-    /// holds, which drops what is sent to it. Linux drops connection requests to a full accept queue: there it is a listener that
-    /// never accepts, its queue cut to one and filled.
-    /// @see <https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/netinet/tcp_var.h#L932-L939>
-    /// @see <https://github.com/torvalds/linux/blob/v6.8/net/ipv4/tcp_input.c#L7121-L7124>
-    #[cfg(target_os = "macos")]
-    fn unanswered() -> (std::net::SocketAddr, impl Sized) {
-        let address = "127.0.0.2:9".parse().unwrap();
-        // A machine giving the address to an interface would answer it
-        let answer = std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500));
-        assert!(
-            answer.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut),
-            "{address} answers: {answer:?}"
-        );
-        (address, ())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn unanswered() -> (std::net::SocketAddr, impl Sized) {
-        use std::os::fd::AsRawFd;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        // Listening again sets the queue's length, which std leaves at its default.
-        #[expect(unsafe_code, reason = "listen on a socket the listener keeps open for the call")]
-        let listening = unsafe { libc::listen(listener.as_raw_fd(), 1) };
-        assert_eq!(listening, 0);
-        let mut queued = Vec::new();
-        for _ in 0..16 {
-            match std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
-                Ok(stream) => queued.push(stream),
-                Err(_) => return (address, (listener, queued)),
-            }
-        }
-        panic!("the listener's queue never filled");
-    }
-
-    /// Resolves every host to `addresses`, in order; given none, panics, as a bug in a resolver would.
-    #[derive(Debug)]
-    struct Resolved(Vec<std::net::SocketAddr>);
-
-    impl Resolver for Resolved {
-        fn resolve(
-            &self,
-            _: &ureq::http::Uri,
-            _: &ureq::config::Config,
-            _: NextTimeout,
-        ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
-            assert!(!self.0.is_empty(), "resolver bug");
-            let mut resolved = self.empty();
-            for address in &self.0 {
-                resolved.push(*address);
-            }
-            Ok(resolved)
-        }
-    }
-
-    #[test]
-    fn a_pull_whose_first_address_never_answers_connects_to_the_other_family_after_the_fallback_delay() {
-        let (unanswered, _guard) = unanswered();
-        let started = std::time::Instant::now();
-        let (result, _) = served(
-            |live| failing_after(Duration::from_secs(30), Resolved(vec![unanswered, live])),
-            "[::1]:0",
-            |stream| stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
-        );
-        assert_eq!(result.unwrap(), (200, "ok".to_owned()));
-        // The other address is tried once the first has gone unanswered for the fallback delay; waiting it out would take its 30 s.
-        let elapsed = started.elapsed();
-        assert!(elapsed >= FALLBACK_DELAY && elapsed < crate::HANG, "{elapsed:?}");
-    }
-
-    // A pull's thread panicking would otherwise answer nothing, and the space would wait for that pull for ever
-    #[test]
-    fn a_pull_whose_thread_panics_fails() {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let request = Request {
-            id: 7,
-            url: "http://sync.test/pull".to_owned(),
-            method: None,
-            headers: HashMap::new(),
-            body: None,
-        };
-        fetch(&failing_after(Duration::from_secs(30), Resolved(Vec::new())), request, sender);
-        match receiver.recv_timeout(crate::HANG).unwrap() {
-            Event::Network(Input::Failed { id, error }) => assert_eq!((id, error.as_str()), (7, "HTTP pull panicked: resolver bug")),
-            _ => panic!("expected the pull to fail"),
-        }
-    }
-
-    #[test]
-    fn resolving_and_connecting_fail_after_the_receive_timeout() {
-        let timeouts = agent().config().timeouts();
-        assert_eq!(
-            (timeouts.resolve, timeouts.connect),
-            (Some(Duration::from_secs(30)), Some(Duration::from_secs(30)))
-        );
-    }
-
-    #[test]
-    fn a_response_that_stops_arriving_mid_body_fails_once_a_read_waits_longer_than_the_stall_time() {
-        let stall = Duration::from_millis(300);
-        let started = std::time::Instant::now();
-        let (result, _) = served(
-            |_| failing_after(stall, DefaultResolver::default()),
-            "127.0.0.1:0",
-            |stream| {
-                // Under load the device may have given up before this is written.
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf");
-                // Keeps the connection open, sending nothing more, until the device gives up and closes it; closing it after a hang
-                // fails a device still waiting instead of hanging the test.
-                stream.set_read_timeout(Some(crate::HANG)).unwrap();
-                let _ = stream.read(&mut [0; 64]);
-            },
-        );
-        assert!(matches!(result, Err(ureq::Error::Timeout(ureq::Timeout::PerRead))), "{result:?}");
-        let elapsed = started.elapsed();
-        // Not the default per-read timeout's 30 s.
-        assert!(elapsed >= stall && elapsed < crate::HANG, "{elapsed:?}");
-        assert_eq!(agent().config().timeout_per_read(), Some(Duration::from_secs(30)));
-    }
-
-    #[test]
-    fn body_above_the_largest_chunk_reads_completely() {
-        // The largest chunk is about 15 MB.
-        let body = "x".repeat(16 << 20);
-        let (result, _) = fetched(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes());
-        let (status, read) = result.unwrap();
-        assert_eq!((status, read.len()), (200, body.len()));
-    }
-
-    #[test]
-    fn request_sends_gzip_and_decompresses_automatically() {
-        // gzip compressed `{"changes":[]}` with mtime=0
-        let compressed: [u8; 34] = [
-            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xab, 0x56, 0x4a, 0xce, 0x48, 0xcc, 0x4b, 0x4f, 0x2d, 0x56, 0xb2,
-            0x8a, 0x8e, 0xad, 0x05, 0x00, 0xcb, 0xcd, 0x58, 0x53, 0x0e, 0x00, 0x00, 0x00,
-        ];
-        let mut response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
-            compressed.len()
-        )
-        .into_bytes();
-        response.extend(compressed);
-        let (result, head) = fetched(response);
-        assert!(head.contains("accept-encoding: gzip"), "{head}");
-        assert_eq!(result.unwrap(), (200, r#"{"changes":[]}"#.to_owned()));
-    }
-
-    /// The device's GET result for a server replying with `size` bytes of `x`, gzip compressed.
-    fn fetched_gzip(size: usize) -> Result<(u16, String), ureq::Error> {
-        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-        encoder.write_all(&vec![b'x'; size]).unwrap();
-        let compressed = encoder.finish().unwrap();
-        let mut response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
-            compressed.len()
-        )
-        .into_bytes();
-        response.extend(compressed);
-        fetched(response).0
-    }
-
-    #[test]
-    fn decompressed_body_exceeding_byte_limit_errors_to_prevent_oom() {
-        let result = fetched_gzip(32 * 1024 * 1024 + 1);
-        assert!(matches!(result, Err(ureq::Error::BodyExceedsLimit(BODY_BYTES))), "{result:?}");
-    }
-
-    #[test]
-    fn decompressed_body_of_exactly_the_byte_limit_reads_completely() {
-        let (status, read) = fetched_gzip(32 * 1024 * 1024).unwrap();
-        assert_eq!((status, read.len()), (200, 32 * 1024 * 1024));
-    }
-}
+mod tests;

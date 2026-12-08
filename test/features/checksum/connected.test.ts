@@ -99,7 +99,7 @@ test('a verification finishing while a pull started by a hint is in flight leave
     return 'valid';
   };
   const { cloud, storage, connection, settle, server } = await corrupted({ limit: 200, token });
-  const pulls = vi.spyOn(server, 'pull');
+  const pulls = vi.spyOn(server, 'pulls');
   try {
     // Once caught up, a cloud write too large for the socket reaches the device as a hint while the verification runs
     let hinted = false;

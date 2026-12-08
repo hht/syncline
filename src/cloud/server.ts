@@ -14,11 +14,11 @@ import {
   tooManyConnections,
 } from '../protocol/messages.ts';
 import { type Pushed, parseMutations } from '../protocol/parse.ts';
-import type { PullRequest } from '../protocol/pull-url.ts';
+import { continued, type PullRequest } from '../protocol/pull-url.ts';
 import { fitsBytes } from '../protocol/size.ts';
 import { schemaFingerprint, schemaMismatch } from '../tables/declaration.ts';
 import { type Events, isolated, quiet } from './events.ts';
-import { pushBytes } from './limits.ts';
+import { pushBytes, streamAnswers } from './limits.ts';
 import type { Oversized, Space } from './space.ts';
 import type { Transaction } from './transaction.ts';
 
@@ -255,11 +255,16 @@ export class Server<S extends Socket> {
   }
 
   /**
-   * Returns a JSON-serialized pull chunk for an HTTP pull request.
-   * Initiates full pull if cookie is missing or off history, or resumes from cursor for multi-chunk pulls.
+   * Answers an HTTP pull as a stream: its chunk, then after each intermediate chunk the chunk answering the pull the device would send
+   * next ({@link continued}), each read when asked for, so writes between them land as they do between separate pulls. Ends after a
+   * final chunk, or after `streamAnswers` chunks.
    */
-  pull(request: PullRequest, space?: string) {
-    return JSON.stringify({ ...this.#space.pull(request, this.#limit), space });
+  *pulls(request: PullRequest, space?: string) {
+    for (let next: PullRequest | undefined = request, sent = 1; next !== undefined; sent += 1) {
+      const chunk = this.#space.pull(next, this.#limit);
+      next = 'next' in chunk && sent < streamAnswers ? continued(next, chunk.next) : undefined;
+      yield JSON.stringify({ ...chunk, space });
+    }
   }
 
   /**

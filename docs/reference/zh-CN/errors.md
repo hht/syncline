@@ -165,5 +165,5 @@ Syncline 会自行从网络和云端故障中恢复，待上传的写入会一�
 | `write.resubmitted` | 一条被暂扣的写入在 `resubmit` 后执行了 |
 | `schema.changed` | 对象启动时，有表或列进入或离开同步 |
 | `cookie.reset` | 一台设备的位置不在共享空间的历史中，所以它重新下载全部数据 |
-| `chunk.pulled` | 一台设备下载了一块数据行 |
+| `chunk.pulled` | 云端向一台设备发出了一块数据行。云端先于设备读取发出数据块，所以提前停止的下载会计入设备没读到的块 |
 | `connection.closed` | 云端关闭了一个连接，附带关闭码和原因 |

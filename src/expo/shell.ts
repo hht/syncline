@@ -1,3 +1,4 @@
+import { framesType, unframe } from '../protocol/frames.ts';
 import type { SerializedError, SerializedStatus } from './errors.ts';
 
 /**
@@ -29,6 +30,7 @@ type Instruction =
   | { type: 'send'; socket: number; data: string }
   | { type: 'disconnect'; socket: number }
   | { type: 'fetch'; request: number; url: string; method?: 'POST'; headers: Headers; body?: string }
+  | { type: 'read'; request: number }
   | { type: 'abort'; request: number }
   | { type: 'schedule'; timer: number; delay: number }
   | { type: 'cancel'; timer: number };
@@ -102,6 +104,15 @@ function stallWatch(schedule: Schedule, controller: AbortController) {
   };
 }
 
+/** A request in flight, or a successful response kept open: its answers, once read, and what resets its stall watch. */
+type Open = { controller: AbortController; heard: () => void; answers?: AsyncGenerator<string> };
+
+/** The core's input for the next answer of a response: the answer, or the end of the response. */
+async function answerOf(request: number, answers: AsyncGenerator<string>): Promise<Input> {
+  const next = await answers.next();
+  return next.done ? { type: 'ended', request } : { type: 'response', request, status: 200, body: next.value };
+}
+
 /** Reads response body to completion, invoking heard on each received chunk; handles null body for status 204. */
 async function readText(response: Response, heard: () => void): Promise<string> {
   const reader = response.body?.getReader();
@@ -122,7 +133,7 @@ export class Shell {
   readonly #schedule: Schedule;
   readonly #deliver: (instructions: Delivered[]) => void;
   readonly #sockets = new Map<number, WebSocket>();
-  readonly #requests = new Map<number, AbortController>();
+  readonly #requests = new Map<number, Open>();
   readonly #timers = new Map<number, () => void>();
   /** Events queued while processing an instruction batch. */
   readonly #inbox: Input[] = [];
@@ -180,7 +191,7 @@ export class Shell {
     this.#closed = true;
     for (const cancel of this.#timers.values()) cancel();
     for (const socket of this.#sockets.values()) socket.close();
-    for (const controller of this.#requests.values()) controller.abort();
+    for (const { controller } of this.#requests.values()) controller.abort();
     this.#timers.clear();
     this.#sockets.clear();
     this.#requests.clear();
@@ -198,8 +209,10 @@ export class Shell {
         return;
       case 'fetch':
         return void this.#request(instruction);
+      case 'read':
+        return void this.#read(instruction.request);
       case 'abort':
-        this.#requests.get(instruction.request)?.abort();
+        this.#requests.get(instruction.request)?.controller.abort();
         this.#requests.delete(instruction.request);
         return;
       case 'schedule':
@@ -249,23 +262,52 @@ export class Shell {
     }
   }
 
-  /** Executes an HTTP request and reads response text, aborting on receive stall and dropping aborted requests. */
-  async #request({ request, url, method, headers, body }: Extract<Instruction, { type: 'fetch' }>) {
-    const controller = new AbortController();
-    this.#requests.set(request, controller);
-    const watch = stallWatch(this.#schedule, controller);
-    const read = async () => {
-      const init = { headers, signal: controller.signal, ...(method && { method }), ...(body !== undefined && { body }) };
+  /**
+   * Executes an HTTP request: a response of frames hands over its first answer, kept open for `read` until it ends, fails, or is
+   * aborted; any other response hands over its status and body, a successful one kept open the same way with no further answer.
+   */
+  #request({ request, url, method, headers, body }: Extract<Instruction, { type: 'fetch' }>) {
+    const open: Open = { controller: new AbortController(), heard: () => undefined };
+    this.#requests.set(request, open);
+    const init = { headers, signal: open.controller.signal, ...(method && { method }), ...(body !== undefined && { body }) };
+    return this.#watched(request, open, async () => {
       const response = await this.#fetch(url, init);
-      watch.heard();
-      return { status: response.status, text: await readText(response, watch.heard) };
-    };
+      open.heard();
+      // Anything but frames (a failed status, or a sign-in form some proxy answers with) is handed over as is, for the core to refuse;
+      // a successful one is the response's only answer
+      if (response.status !== 200 || response.body === null || response.headers.get('Content-Type') !== framesType) {
+        const body = await readText(response, () => open.heard());
+        if (response.status === 200)
+          open.answers = (async function* () {
+            // Its only answer is the body already handed over
+          })();
+        return { type: 'response', request, status: response.status, body };
+      }
+      open.answers = unframe(response.body, () => open.heard());
+      return await answerOf(request, open.answers);
+    });
+  }
+
+  /** Reads the next answer of a response kept open. */
+  #read(request: number) {
+    const open = this.#requests.get(request);
+    const answers = open?.answers;
+    if (open && answers) return this.#watched(request, open, () => answerOf(request, answers));
+  }
+
+  /**
+   * Runs one step of a request, aborting it when no data arrives for `receiveTimeout`, and hands its result to the core unless the
+   * request was aborted meanwhile; only an answer leaves the response open.
+   */
+  async #watched(request: number, open: Open, step: () => Promise<Input>) {
+    const watch = stallWatch(this.#schedule, open.controller);
+    open.heard = watch.heard;
     watch.heard();
-    const result = await Promise.race([read(), watch.stalled]).catch((error: unknown) => new Error(messageOf(error)));
+    const result = await Promise.race([step(), watch.stalled]).catch((error: unknown) => new Error(messageOf(error)));
     watch.done();
-    if (this.#requests.get(request) !== controller) return;
-    this.#requests.delete(request);
-    if (result instanceof Error) this.send({ type: 'failed', id: request, error: result.message });
-    else this.send({ type: 'response', request, status: result.status, body: result.text });
+    if (this.#requests.get(request) !== open) return;
+    const answered = !(result instanceof Error) && result.type === 'response' && open.answers !== undefined;
+    if (!answered) this.#requests.delete(request);
+    this.send(result instanceof Error ? { type: 'failed', id: request, error: result.message } : result);
   }
 }

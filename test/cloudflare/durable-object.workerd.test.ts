@@ -275,7 +275,7 @@ test('handles schema fingerprints: serves pull on match, returns 412 on mismatch
   expect([refused.status, refused.headers.get('Content-Type')]).toEqual([412, 'application/json']);
   const cloud = JSON.parse(await refused.text()) as { declaration: Declaration };
   const served = await pullResponse(name, null, undefined, { [schemaHeader]: schemaFingerprint(cloud.declaration) });
-  expect([served.status, served.headers.get('Content-Type')]).toEqual([200, 'application/json']);
+  expect([served.status, served.headers.get('Content-Type')]).toEqual([200, 'application/octet-stream']);
   const { cookie } = await pull(name, null);
   const device = await connect(name, cookie, undefined, {}, [`${schemaPrefix}0000000000000000`]);
   expect(await device.next()).toEqual({ close: schemaMismatch });

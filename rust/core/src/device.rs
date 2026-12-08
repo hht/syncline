@@ -35,6 +35,7 @@ use std::collections::{HashMap, HashSet};
 mod local_write;
 mod opening;
 mod private_mirror;
+pub use private_mirror::PullRequest;
 mod rebase;
 mod shared_spaces;
 mod verifying;

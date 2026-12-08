@@ -33,7 +33,7 @@ function setup() {
       accept: (socket, url, expiresAt) =>
         cloud.garbled ? socket.send('{"cookie":1}') : server.accept(socket, parsePullRequest(url).cookie, expiresAt),
       receive: (socket, message) => server.receive(socket, message),
-      pull: (_url, body) => (cloud.garbled ? '[]' : server.pull(parsePullBody(body ?? ''))),
+      pull: (_url, body) => (cloud.garbled ? '[]' : (server.pulls(parsePullBody(body ?? '')).next().value as string)),
     }),
   );
   const server: Server<CloudEnd> = new Server(network.sockets(), space);
