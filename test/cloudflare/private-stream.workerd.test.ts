@@ -1,6 +1,6 @@
-import { exports } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import { expect, test, vi } from 'vitest';
-import { confirmed } from '../../src/cloudflare/durable-object.ts';
+import { confirmed, eraseSpace } from '../../src/cloudflare/durable-object.ts';
 import { unframe } from '../../src/protocol/frames.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { answersOf, object, pull, pullResponse, space, url } from '../worker/test-space.ts';
@@ -36,6 +36,15 @@ test('a stream whose token expires ends between answers, giving nothing written 
   const ids = read.flatMap(({ patch }) => (patch as { row?: { id: string } }[]).map((op) => op.row?.id));
   // The runtime may read answers ahead before the token expired, but none after
   expect([ids.includes('z'), 'next' in read.at(-1), (await pulled()).status]).toEqual([false, true, 401]);
+});
+
+test('erasing the space breaks a stream left open, giving no answer after', async () => {
+  const name = space();
+  await object(name).importNotes(Array.from({ length: 40 }, (_, id) => ({ id: `n${id + 10}`, text: 'x'.repeat(300_000) })));
+  const answers = unframe((await pullResponse(name, null)).body as ReadableStream<Uint8Array>)[Symbol.asyncIterator]();
+  await answers.next();
+  await eraseSpace(env.SPACE, name);
+  await expect(answers.next()).rejects.toThrow('Space erased');
 });
 
 test('each answer after the first leaves only once the writes before it are confirmed, read before asking, and letting go returns the rest', async () => {
