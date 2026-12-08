@@ -121,8 +121,8 @@ async function routed<Broadcast extends Rpc.DurableObjectBranded>(request: Reque
   // @see https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5
   const streams = holdsFrames(cached);
   const response = new Response(streams ? chained(cached, pull, fetchPull, identity.expiresAt) : cached.body, cached);
-  // The first answer's length is not the stream's
-  if (streams) response.headers.delete('Content-Length');
+  // The first answer's length is not the stream's, and the cursor the space names for chaining stays here
+  if (streams) for (const name of ['Content-Length', nextHeader]) response.headers.delete(name);
   response.headers.set('Cache-Control', 'no-store');
   return response;
 }
@@ -176,7 +176,8 @@ function chained(
           const taken = ahead;
           const response = await taken?.response;
           if (cancelled || !(taken && response && holdsFrames(response))) {
-            await response?.body?.cancel();
+            // Cancelling a body that broke fails with how it broke, which ends nothing more
+            await response?.body?.cancel().catch(() => undefined);
             return cancelled ? undefined : controller.close();
           }
           answers += 1;
@@ -186,8 +187,8 @@ function chained(
       },
       async cancel(reason) {
         cancelled = true;
-        await reader.cancel(reason);
-        await (await ahead?.response)?.body?.cancel(reason);
+        await reader.cancel(reason).catch(() => undefined);
+        await (await ahead?.response)?.body?.cancel(reason).catch(() => undefined);
       },
     },
     { highWaterMark: 0 },
