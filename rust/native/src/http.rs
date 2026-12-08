@@ -227,9 +227,26 @@ mod tests {
         served(|_| agent(), "127.0.0.1:0", move |stream| stream.write_all(&response).unwrap())
     }
 
-    /// An address whose connects never complete while the returned listener and connections live: a listener that never accepts,
-    /// its queue of connections cut to one and filled, so the system drops further connection requests.
-    fn unanswered() -> (std::net::SocketAddr, std::net::TcpListener, Vec<std::net::TcpStream>) {
+    /// An address whose connects never complete while the returned guard lives. macOS since 26 answers connection requests to a full
+    /// listener queue with SYN cookies, so a connect there completes or is reset at once; there it is a loopback address no interface
+    /// holds, which drops what is sent to it. Linux drops connection requests to a full accept queue: there it is a listener that
+    /// never accepts, its queue cut to one and filled.
+    /// @see <https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/netinet/tcp_var.h#L932-L939>
+    /// @see <https://github.com/torvalds/linux/blob/v6.8/net/ipv4/tcp_input.c#L7121-L7124>
+    #[cfg(target_os = "macos")]
+    fn unanswered() -> (std::net::SocketAddr, impl Sized) {
+        let address = "127.0.0.2:9".parse().unwrap();
+        // A machine giving the address to an interface would answer it
+        let answer = std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500));
+        assert!(
+            answer.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut),
+            "{address} answers: {answer:?}"
+        );
+        (address, ())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn unanswered() -> (std::net::SocketAddr, impl Sized) {
         use std::os::fd::AsRawFd;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -241,7 +258,7 @@ mod tests {
         for _ in 0..16 {
             match std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
                 Ok(stream) => queued.push(stream),
-                Err(_) => return (address, listener, queued),
+                Err(_) => return (address, (listener, queued)),
             }
         }
         panic!("the listener's queue never filled");
@@ -269,7 +286,7 @@ mod tests {
 
     #[test]
     fn a_pull_whose_first_address_never_answers_connects_to_the_other_family_after_the_fallback_delay() {
-        let (unanswered, _listener, _queued) = unanswered();
+        let (unanswered, _guard) = unanswered();
         let started = std::time::Instant::now();
         let (result, _) = served(
             |live| failing_after(Duration::from_secs(30), Resolved(vec![unanswered, live])),
@@ -277,8 +294,9 @@ mod tests {
             |stream| stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
         );
         assert_eq!(result.unwrap(), (200, "ok".to_owned()));
-        // Waiting the unanswered address out takes its 30 s.
-        assert!(started.elapsed() < crate::HANG, "{:?}", started.elapsed());
+        // The other address is tried once the first has gone unanswered for the fallback delay; waiting it out would take its 30 s.
+        let elapsed = started.elapsed();
+        assert!(elapsed >= FALLBACK_DELAY && elapsed < crate::HANG, "{elapsed:?}");
     }
 
     // A pull's thread panicking would otherwise answer nothing, and the space would wait for that pull for ever
