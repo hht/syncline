@@ -1,1 +1,0 @@
-{"version":3,"file":"requests.d.ts","sourceRoot":"","sources":["../../src/cloudflare/requests.ts"],"names":[],"mappings":"AAiBA,eAAO,MAAM,QAAQ,GAAI,SAAS,OAAO,YAAmD,CAAC;AAE7F;;;GAGG;AACH,wBAAgB,YAAY,CAAC,OAAO,EAAE,OAAO,2CAc5C;AAED,6FAA6F;AAC7F,wBAAgB,OAAO,CAAC,OAAO,EAAE,OAAO,sBAMvC;AAED,4GAA4G;AAC5G,eAAO,MAAM,mBAAmB,GAAI,SAAS,OAAO,uBACsD,CAAC"}
