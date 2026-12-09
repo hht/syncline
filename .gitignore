@@ -1,5 +1,7 @@
 node_modules/
-.check/
+.check/*
+# Passing model checks by input, committed so a fresh clone reuses them (docs/internals/model.md)
+!.check/model-cache.json
 .q/
 # Build artifacts produced by Gradle when the Expo module is compiled by an app
 android/build/
