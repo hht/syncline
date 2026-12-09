@@ -18,7 +18,7 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 
 | Tier | Budget | Checks | Measured |
 |---|---|---|---|
-| Pre-commit (lefthook) | ≤ 2 min | `pnpm check --changed`; commit message gate | 30 s to 2 min |
+| Pre-commit (lefthook) | ≤ 2 min | `pnpm check --changed` on the index in a worktree of its own (`tools/check/staged.ts`); commit message gate | 30 s to 2 min |
 | Each change | ≤ 15 min | Full `pnpm check`: all gates, all tests, coverage thresholds | 1 to 2.5 min |
 | Protocol change | Estimated before running | `pnpm model` (configurations up to ~49 min each, stated in each `.cfg` header), `pnpm model:trace` | Total not measured |
 | Release | Estimated before running | A read-only review by area of what changed since the last release, `pnpm e2e`, Cloudflare probes, three-platform end-to-end check | `pnpm e2e` about 10 s once the web wasm is built; the rest manual |

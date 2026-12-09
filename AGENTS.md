@@ -59,7 +59,7 @@ Code standards no gate checks:
 
 ## Commands
 
-The single check entrypoint is `pnpm check` (the local git hook runs it on changed files; CI runs it in full, after auditing production dependencies for high and critical advisories); work is complete only when it is fully green.
+The single check entrypoint is `pnpm check` (the local git hook runs it on the files a commit changes, in a worktree of the index; CI runs it in full, after auditing production dependencies for high and critical advisories); work is complete only when it is fully green.
 
 - `pnpm check`: full logs in `.check/<gate>.log`, uncovered lines in `.check/test.log`; `--changed` checks only files changed relative to `HEAD`.
 - `pnpm q <command>`: prints a concise summary with full logs in `.q/`.
