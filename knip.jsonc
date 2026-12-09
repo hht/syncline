@@ -3,6 +3,8 @@
   // Building wasm before tests uses mise to locate its installed LLVM, and pnpm e2e drives the browser with the globally installed Argent
   // CLI; neither is an npm package of this repository.
   "ignoreBinaries": ["mise", "argent"],
+  // A release commits declarations generated from src/ (tools/release.ts), whose imports name the source files they declare.
+  "ignore": ["types/**"],
   // The repository root, and the web end-to-end app, whose entries knip reads from its Expo configuration.
   "workspaces": {
     ".": {

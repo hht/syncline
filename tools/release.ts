@@ -5,12 +5,13 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import ts from 'typescript';
 import { buildWasm } from '../rust/wasm/build.mjs';
 import { digestsFile } from '../src/prebuilt.mjs';
 
 /**
  * Publishes a release (`pnpm release <version>`): from a clean `dev` that passes `pnpm check`, builds the device binaries, commits the version
- * with their digests and tags it, resets `dev` to the unreleased version, pushes `dev` and the tag, attaches the gzipped binaries to a GitHub Release on the tag, and only then
+ * with their digests and the TypeScript declarations and tags it, resets `dev` to the unreleased version, pushes `dev` and the tag, attaches the gzipped binaries to a GitHub Release on the tag, and only then
  * merges the tag into `main` through a pull request, which takes only pull requests, so `main` always installs a release whose binaries
  * exist. Installs download the binaries with src/prebuilt.mjs. The binaries build from the tagged tree except its package.json version
  * and their own digests, which no binary build reads.
@@ -119,11 +120,53 @@ export function stamp(tree: string, version: string, digests: Record<string, str
   return ['package.json', digestsFile];
 }
 
+/** Where a release commits its declarations, which package.json `exports` name under the `types` condition. */
+const declarations = 'types';
+
+/**
+ * Writes into `out` the declarations of every TypeScript file package.json `exports` names in `tree`, mirroring `src/`, so an
+ * integrator's `tsc` reads them under the `types` condition instead of compiling the source with its own options. Throws on any error.
+ * @see https://www.typescriptlang.org/docs/handbook/modules/reference.html#packagejson-exports
+ */
+export function declare(tree: string, out: string) {
+  const collect = (target: unknown): string[] =>
+    typeof target === 'string' ? (/(?<!\.d)\.ts$/.test(target) ? [join(tree, target)] : []) : Object.values(target ?? {}).flatMap(collect);
+  const entries = collect(JSON.parse(readFileSync(join(tree, 'package.json'), 'utf8')).exports);
+  const source = join(tree, 'src');
+  const fail = (...errors: ts.Diagnostic[]) => {
+    throw new Error(ts.formatDiagnostics(errors, { ...ts.sys, getCanonicalFileName: (name) => name, getNewLine: () => '\n' }));
+  };
+  // Each entry compiles in the project `pnpm check` compiles it in, the cloud entry against Workers types; a module both reach is declared
+  // by the later project.
+  for (const project of ['tsconfig.json', 'tsconfig.workers.json']) {
+    const config = ts.getParsedCommandLineOfConfigFile(join(tree, project), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: fail });
+    if (!config) throw new Error(`${project} does not parse`);
+    // Ambient declarations (Workers runtime types, asset modules) are part of the project, not reached through imports.
+    const roots = config.fileNames.filter((file) => entries.includes(file) || file.endsWith('.d.ts'));
+    const options = {
+      ...config.options,
+      noEmit: false,
+      declaration: true,
+      declarationMap: true,
+      emitDeclarationOnly: true,
+      rootDir: source,
+      outDir: out,
+    };
+    const program = ts.createProgram(roots, options);
+    const errors = [...ts.getPreEmitDiagnostics(program)];
+    // Only the package's own files: the ambient declarations reach test files.
+    for (const file of program.getSourceFiles())
+      if (file.fileName.startsWith(`${source}/`) && !file.isDeclarationFile) errors.push(...program.emit(file).diagnostics);
+    if (errors.length > 0) fail(...errors);
+  }
+}
+
 /** The message of a commit stamping `version`, its body naming package.json as the commit message gate requires of protected files. */
 export const versionMessage = (summary: string, version: string) => `${summary}\n\n- package.json: set the version to ${version}`;
 
+/** Commits `version` with its digests and the declarations in the working tree: a release's, or none once the reset removed them. */
 function setVersion(version: string, digests: Record<string, string>, summary: string) {
-  run('git', ['commit', '-m', versionMessage(summary, version), '--', ...stamp(root, version, digests)]);
+  run('git', ['commit', '-m', versionMessage(summary, version), '--', ...stamp(root, version, digests), declarations]);
 }
 
 const gh = (...args: string[]) => execFileSync('gh', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -191,10 +234,14 @@ function release(version: string) {
   run('pnpm', ['check']);
   const packed = mkdtempSync(join(tmpdir(), 'syncline-release-'));
   const { assets, digests } = pack(packed, build());
+  declare(root, join(root, declarations));
+  run('git', ['add', declarations]);
   setVersion(version, digests, `chore: release ${tag}`);
   run('git', ['tag', tag]);
   // dev goes back to a version never released, so installing it or one of its commits fails asking for a release tag instead of pairing
-  // its JavaScript with this release's binaries.
+  // its JavaScript with this release's binaries. Without declarations, its own type checks read the source, as the `types` condition
+  // falls through to the next one when its file is missing.
+  run('git', ['rm', '-r', '-q', declarations]);
   setVersion(unreleased, {}, `chore: reset the version after releasing ${tag}`);
   run('git', ['push', '--atomic', 'origin', 'dev', `refs/tags/${tag}`]);
   try {
