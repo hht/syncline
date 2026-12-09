@@ -23,6 +23,8 @@ Only logic whose correctness reading cannot settle gets a specification (Core pr
 | Protocol change | Estimated before running | `pnpm model` (configurations up to ~49 min each, stated in each `.cfg` header), `pnpm model:trace` | Total not measured |
 | Release | Estimated before running | A read-only review by area of what changed since the last release, `pnpm e2e`, Cloudflare probes, three-platform end-to-end check | `pnpm e2e` about 10 s once the web wasm is built; the rest manual |
 
+Vitest run by an AI agent picks its agent reporter, which shows a passing test's console output only with `--reporter=verbose`.
+
 ## Evidence by layer
 
 | Layer | Question | What Syncline has | Gap |
