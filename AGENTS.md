@@ -47,7 +47,7 @@ tools/          Gates (check/), model runner (dev/), and web end-to-end runner (
 Code, tests, and models are the source of truth. Documentation records only user-approved decisions and rationale not visible from reading the code; implementation details and trial-and-error history belong in code, tests, and commit messages. Ask the user before changing a user-approved decision (presented as in Reporting), and update the architecture decisions once settled. Write integrator documentation ([README](README.md), `docs/guides/`, and `docs/reference/`) for usage: it may include numbers (numbers in `limits.md` are verified against code by tests), without history.
 
 Code standards no gate checks:
-- Write identifiers, file names, and branch names in simple English. Write all comments, strings, error messages, test names, and documentation in English, except the Chinese translations of integrator documentation (`README.zh-CN.md`, `docs/guides/zh-CN/`, `docs/reference/zh-CN/`), which change in the same commit as their English source.
+- Write identifiers, file names, and branch names in simple English. Change the Chinese translations of integrator documentation (`README.zh-CN.md`, `docs/guides/zh-CN/`, `docs/reference/zh-CN/`) in the same commit as their English source.
 - Make names clear at the call site first and concise second; name by role, one word per concept ([Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)).
 - Use `/** */` on exports: open with one sentence stating what it does, followed by contracts callers must know; inline `//` comments state only why, written as fact.
 - Test real behavior with expected values from independent sources; test through public interfaces, preferring real implementations first, fakes second, and mocks only where neither can be wired in.
@@ -59,7 +59,7 @@ Code standards no gate checks:
 
 ## Commands
 
-The single check entrypoint is `pnpm check` (the local git hook runs it on changed files; CI runs it in full, after auditing production dependencies for high and critical advisories); work is complete only when it is fully green.
+The single check entrypoint is `pnpm check` (the local git hook runs it on the files a commit changes, in a worktree of the index; CI runs it in full, after auditing production dependencies for high and critical advisories); work is complete only when it is fully green.
 
 - `pnpm check`: full logs in `.check/<gate>.log`, uncovered lines in `.check/test.log`; `--changed` checks only files changed relative to `HEAD`.
 - `pnpm q <command>`: prints a concise summary with full logs in `.q/`.
@@ -72,7 +72,7 @@ The single check entrypoint is `pnpm check` (the local git hook runs it on chang
 
 - Commit to `dev`; `main` takes only pull requests, opened by `pnpm release <version>`, which tags, pushes, publishes a GitHub Release, and merges the tag into `main` (outward-facing: run it only when the user asks).
 - Release in batches: propose a release once every change agreed for the batch is committed, read-only subagents have reviewed by area what changed since the last release, and the batch is useful to integrators. While the version is 0.x, a breaking change bumps the minor version and everything else the patch version.
-- Before committing, review the diff line by line for what can be deleted, and have a fresh read-only subagent (not a fork) review it for regressions and discrepancies with documentation and models; only data loss, permanent stalls, security issues, and model discrepancies block the commit.
+- Before committing, review the diff line by line for what can be deleted, and have a fresh read-only subagent (not a fork), briefed with [Review](docs/internals/review.md), review it for regressions and discrepancies with documentation and models; only data loss, permanent stalls, security issues, and model discrepancies block the commit.
 - Each commit makes one self-contained change with its tests in the same commit; keep refactoring separate from features and fixes.
 - Follow Conventional Commits, with types restricted to `feat` `fix` `change` `refactor` `test` `docs` `deps` `chore`, no scope or `!`, in English: — gate `commit-message`
 

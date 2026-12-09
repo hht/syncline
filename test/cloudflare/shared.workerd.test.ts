@@ -7,7 +7,7 @@ import { type Chunk, type Cookie, chunkLimit, type Poke, socketLimit, subprotoco
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { cabinet, connect, entryHeaders, fannedOut, pullAll, token, url } from '../worker/test-shared.ts';
 import { inbox } from '../worker/test-socket.ts';
-import { alarmAfter } from '../worker/test-space.ts';
+import { alarmAfter, answerOf } from '../worker/test-space.ts';
 
 // Shared spaces on Workers: entry resolves subscriptions from tokens, cached entrypoint serves HTTP pulls with cache headers,
 // and broadcast shards fan out subscription-filtered notices following server writes.
@@ -167,7 +167,7 @@ test('performs fresh full pull with clear op when client subscription narrows to
       headers: { Authorization: `Bearer ${token('public')}` },
     },
   );
-  const chunk = (await response.json()) as Poke;
+  const chunk = (await answerOf(response)) as Poke;
   expect(chunk.patch[0]).toEqual({ op: 'clear' });
   expect(chunk.patch.some((op) => op.op === 'put' && op.row.id === 's1')).toBe(false);
 });
@@ -187,7 +187,7 @@ test('answers a pull whose cookie is off history with a reset cached 5 seconds, 
   const cookie = { version: 1_000_000, nonce: 1 };
   for (const floor of [{}, { atLeast: 1_000_000 }]) {
     const response = await cabinet().fetch(new Request(pullURL(url, { cookie, ...floor }), { headers }));
-    expect([await response.json(), response.headers.get('Cache-Control')]).toEqual([
+    expect([await answerOf(response), response.headers.get('Cache-Control')]).toEqual([
       expect.objectContaining({ reset: true }),
       'public, max-age=5',
     ]);
@@ -197,7 +197,7 @@ test('answers a pull whose cookie is off history with a reset cached 5 seconds, 
 test('the space serves only GET pulls forwarded by the entry Worker: other methods get 405, and a pull without subscription throws', async () => {
   const target = pullURL(url, { cookie: null });
   const served = await cabinet().fetch(new Request(target, { headers: await entryHeaders('public') }));
-  expect(served.headers.get('Content-Type')).toBe('application/json');
+  expect(served.headers.get('Content-Type')).toBe('application/octet-stream');
   expect((await cabinet().fetch(new Request(target, { method: 'POST', headers: await entryHeaders('public') }))).status).toBe(405);
   await expect(cabinet().fetch(new Request(target))).rejects.toThrow('Pull request was not forwarded through the entry Worker');
 });
@@ -206,7 +206,7 @@ test('bypasses cache when incarnation does not match space incarnation and cache
   await cabinet().publish('a2');
   const headers = await entryHeaders('public');
   const ask = (incarnation: number) => cabinet().fetch(new Request(pullURL(url, { cookie: null, incarnation }), { headers }));
-  const { incarnation = 0 } = (await (await ask(0)).json()) as Chunk;
+  const { incarnation = 0 } = (await answerOf(await ask(0))) as Chunk;
   expect((await ask(incarnation === 0 ? 1 : incarnation - 1)).headers.get('Cache-Control')).toBe('no-store');
   expect((await ask(incarnation)).headers.get('Cache-Control')).toBe('public, max-age=5');
 });

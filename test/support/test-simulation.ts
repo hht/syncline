@@ -227,7 +227,9 @@ export class Simulation {
       // Prior verification round finishes first (invalidated connections abort cleanly).
       await this.#resume();
       const checksum = String(next() ?? '');
-      await device.private.receive(JSON.parse(this.#cloud.server.pull({ ...device.private.pullRequest(), checksum })));
+      await device.private.receive(
+        JSON.parse(this.#cloud.server.pulls({ ...device.private.pullRequest(), checksum }, Number.MAX_SAFE_INTEGER).next().value as string),
+      );
       let done = false;
       const verified = device.private.verify().finally(() => {
         done = true;

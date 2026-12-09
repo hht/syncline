@@ -10,6 +10,7 @@ import { parsePullRequest } from '../../src/protocol/pull-url.ts';
 import { Seams } from './test-bounds.ts';
 import { subscribed } from './test-cabinet.ts';
 import type { Cloud, CloudEnd, Network } from './test-network.ts';
+import type { Pull } from './test-requests.ts';
 import { picker } from './test-skeleton.ts';
 import { cloudStorage } from './test-storage.ts';
 
@@ -108,9 +109,9 @@ export class SharedCloud {
   /** Mock Worker entrypoint: routes connections to broadcast shard and HTTP pulls through edge cache. */
   readonly endpoint: Cloud = {
     accept: (socket, target, expiresAt) =>
-      this.#broadcast.accept(socket, parsePullRequest(target).cookie, expiresAt, this.#subscribedOf(target)),
+      this.#broadcast.accept(socket, parsePullRequest(target).cookie, expiresAt, subscriptionOf(this.#subscriptionOf(target))),
     receive: (socket) => this.#broadcast.receive(socket),
-    pull: (target) => this.#pull(target),
+    pull: (target, _body, pull) => this.#pull(target, pull),
   };
 
   constructor(network: Network, random: () => number, subscriptions: string[]) {
@@ -149,9 +150,9 @@ export class SharedCloud {
     return this.#space.round(0).incarnation;
   }
 
-  /** Resolves subscription assigned to device index derived from URL path. */
-  #subscribedOf(target: URL) {
-    return subscriptionOf(this.subscriptions[Number(target.pathname.split('/').at(-1))] as string);
+  /** The name of the subscription the token of device `target` currently holds. */
+  #subscriptionOf(target: URL) {
+    return this.subscriptions[Number(target.pathname.split('/').at(-1))] as string;
   }
 
   /** Updates token subscription: switches subscription; half of changes strictly widen subscribed buckets. */
@@ -211,8 +212,10 @@ export class SharedCloud {
    * HTTP pull via mock edge cache (models Cache-Control with subscription in cache key):
    * serves cached copy if present; responses computed before floor or from prior incarnations bypass cache.
    */
-  #pull(target: URL) {
-    const subscription = this.#subscribedOf(target);
+  #pull(target: URL, pull: Pick<Pull, 'subscription'>) {
+    // A response goes on under the subscription its first answer was computed with, as the entry Worker keeps its token's
+    pull.subscription ??= this.#subscriptionOf(target);
+    const subscription = subscriptionOf(pull.subscription);
     const key = `${subscription.sub} ${target.search}`;
     const cached = this.#cache.get(key);
     if (cached && (cached.lasting || !this.#calm) && this.#random() < 0.5) return cached.text;

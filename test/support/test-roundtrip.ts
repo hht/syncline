@@ -71,7 +71,9 @@ function wire(space: Space) {
 async function pullWhileBehind(server: Server<RecordingSocket>, device: Device) {
   for (let pulls = 0; device.private.behind(); pulls += 1) {
     if (pulls === 100) throw new Error('HTTP pulls did not catch the device up');
-    await device.private.receive(JSON.parse(server.pull(JSON.parse(JSON.stringify(device.private.pullRequest())))));
+    await device.private.receive(
+      JSON.parse(server.pulls(JSON.parse(JSON.stringify(device.private.pullRequest())), Number.MAX_SAFE_INTEGER).next().value as string),
+    );
   }
 }
 

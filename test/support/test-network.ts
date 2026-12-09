@@ -43,7 +43,7 @@ export class Network {
       pick,
       (request) =>
         answer(request, this.cloudVersion, this.#server(), () =>
-          this.#call(() => this.#server().pull(new URL(request.url), request.body), undefined),
+          this.#call(() => this.#server().pull(new URL(request.url), request.body, request), undefined),
         ),
       this,
     );

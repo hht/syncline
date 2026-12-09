@@ -163,5 +163,5 @@ These are for logs and metrics:
 | `write.resubmitted` | A held write ran after `resubmit` |
 | `schema.changed` | Tables or columns entered or left sync when the object started |
 | `cookie.reset` | A device's position is not in the shared space's history, so it downloads everything again |
-| `chunk.pulled` | A device downloaded a chunk of rows |
+| `chunk.pulled` | The cloud sent a device a chunk of rows. It sends chunks ahead of the device reading them, so a download that stops early counts some the device never read |
 | `connection.closed` | The cloud closed a connection, with its code and reason |

@@ -60,7 +60,10 @@
 (* request send and response generation. If the resumed plan does not      *)
 (* match subscription N, the reader starts a new plan from the device's   *)
 (* landed cookie and subscription; if outside the current incarnation, it  *)
-(* returns a full pull (reset).                                            *)
+(* returns a full pull (reset). A response may stream on: after an        *)
+(* intermediate chunk, the entry Worker chains the answer to the pull the  *)
+(* device sends next, under the subscription the response started with,    *)
+(* which the device reads only when it is the pull it would send.          *)
 (*                                                                         *)
 (* Device: chunks are staged first; if the returned subscription or        *)
 (* incarnation mismatches staged chunks, staged chunks are discarded. The  *)
@@ -489,6 +492,13 @@ Receive(chunk) ==
                /\ dWant' = want
                /\ UNCHANGED <<dTables, dCookie, dSub, dHeard, dStale>>
 
+\* A response streams on after an intermediate chunk: the entry Worker chains the cached answer to the pull the device sends next (chunk.next,
+\* which the device reads only when it is the pull it would send) under the subscription the token gave when the response started, one of
+\* pSubs; or it ends (its budget, or a chained fetch failing), and the device sends that pull itself
+Streamed(chunk) ==
+    \/ ~chunk.final /\ dInflight' = chunk.next /\ UNCHANGED pSubs
+    \/ dInflight' = None /\ pSubs' = {}
+
 \* Pull response arrives: subscription N is any subscription assigned by the token while the request was in flight (computed by cloud on receipt, evaluating group membership at that time); cache returns result evaluated at some past position p, or fresh if p is head (p is at or ahead of all versions in request:
 \* a response cannot be computed before its request is sent, reflecting real time ordering); requests whose floor does not match the cloud's current incarnation are evaluated live without entering edge cache, so cache
 \* contains only entries from that incarnation; responses mismatching current dNext (cursor mismatch) are dropped
@@ -496,9 +506,8 @@ PullDone(p, N) ==
     /\ dInflight # None
     /\ p \in Points /\ p >= Since(dInflight)
     /\ dInflight.floor = 0 \/ EraOf(dInflight.floor) = EraOf(p) \/ p = Now
-    /\ IF dInflight = dNext THEN \E chunk \in FreshAt(dInflight, p, N) : Receive(chunk)
-       ELSE UNCHANGED <<dTables, dCookie, dSub, dHeard, dStale, dStage, dNext, dWant, chunks>>
-    /\ dInflight' = None /\ pSubs' = {}
+    /\ IF dInflight = dNext THEN \E chunk \in FreshAt(dInflight, p, N) : Receive(chunk) /\ Streamed(chunk)
+       ELSE UNCHANGED <<dTables, dCookie, dSub, dHeard, dStale, dStage, dNext, dWant, chunks>> /\ dInflight' = None /\ pSubs' = {}
     /\ UNCHANGED conn /\ UNCHANGED server /\ UNCHANGED <<faults, latePushes>>
 
 PullFresh == PullDone(Now, sub)

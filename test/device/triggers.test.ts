@@ -236,3 +236,19 @@ test.for(['ABORT', 'ROLLBACK'])(
     expect([workbooks(storage), device.private.pending(), device.private.pullRequest().refetch]).toEqual([[], [], true]);
   },
 );
+
+test('a full download arriving in one part with many rows drops the triggers the app created, its rows firing none (limits.md)', async () => {
+  const space = new Space(cloudStorage(createWorkbook), tables);
+  space.mutate((tx) => {
+    for (let id = 0; id < 600; id += 1) tx.insert(workbook, { id: `w${id}`, note: 'n' });
+  });
+  const storage = deviceStorage(createWorkbook);
+  const device = new Device(storage, tables);
+  storage.sql.exec('CREATE TABLE app_log (id TEXT)');
+  storage.sql.exec('CREATE TRIGGER logged AFTER INSERT ON workbook BEGIN INSERT INTO app_log VALUES (NEW.id); END');
+  const answer = pulled(space, device);
+  await device.private.receive(answer);
+  const triggers = storage.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'trigger'").toArray();
+  const logged = storage.sql.exec('SELECT count(*) AS n FROM app_log').toArray()[0]?.n;
+  expect(['cookie' in answer, triggers, logged, workbooks(storage).length]).toEqual([true, [], 0, 600]);
+});

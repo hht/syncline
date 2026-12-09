@@ -6,4 +6,6 @@ commit-msg:
 pre-commit:
   commands:
     check:
-      run: pnpm check --changed
+      run: node tools/check/staged.ts
+      # About ten times the longest run measured (about 2 minutes, building Rust): a hung test fails the commit rather than holding it
+      timeout: 20m

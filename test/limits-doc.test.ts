@@ -3,7 +3,7 @@ import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { defaultShards, maxShards, reconnectRate } from '../src/cloud/broadcast.ts';
 import { Buckets, bucketBytes } from '../src/cloud/buckets.ts';
-import { commitFloor, nameBytes, notifyTimeout, readRows, sharedWriteRows } from '../src/cloud/limits.ts';
+import { commitFloor, nameBytes, notifyTimeout, readRows, sharedWriteRows, streamAnswers } from '../src/cloud/limits.ts';
 import { defaultConnections } from '../src/cloud/server.ts';
 import { defaultRows } from '../src/cloud/shared.ts';
 import { Space } from '../src/cloud/space.ts';
@@ -136,6 +136,7 @@ const stated = [
   `That is about ${Math.round(subscriptionBytes / bucketEntry / 10) * 10} buckets when rules have one UUID parameter.`,
   `(\`#${defaultShards - 1}\` with the default ${count(defaultShards)} shards), fits in ${count(nameBytes)} bytes (UTF-8)`,
   `spread over ${count(defaultShards)} broadcast shards by default (\`shards\`), and at most ${count(maxShards)} shards.`,
+  `and one download request fetches up to ${count(streamAnswers)} chunks.`,
   // A round queued behind the one in flight waits for both to time out
   `each write waits up to ${seconds(notifyTimeout)} for it, and a write arriving meanwhile up to ${seconds(2 * notifyTimeout)}.`,
   // Cloudflare allows 10,000 subrequests per invocation by default, and a publish calls every shard.
@@ -189,13 +190,14 @@ const outside = [
   'Text must be valid UTF-16.',
   '`-0` is stored as `0`.',
   'inserting 10,000 rows into one bucket of a shared space took about 2 seconds of CPU. Moving each of them to another bucket took about 5 seconds.',
-  'needs about 1.1 times the final database size',
-  'needs about 2 times.',
+  'needs about 1.1 times the final database size in free disk space, plus about 64 MiB.',
+  'needs about 2 times, plus about 64 MiB.',
+  'folds it into the file each time it passes about 64 MiB.',
   'One space holds at most 10 GB.',
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',
   'any point in the last 30 days',
-  'is refused with 401 at its next piece',
+  'is refused with 401 at its next request',
   // A measurement on Cloudflare, and Cloudflare's CPU limit.
   "a bucket rule's index on 800,000 short rows took about 0.7 seconds of CPU, growing slightly faster than the rows: the default 30 seconds runs out before 30,000,000 such rows",
   'raise `limits.cpu_ms` in wrangler, up to 5 minutes.',
@@ -263,9 +265,20 @@ test('checksum verification waits a full day after completing a round', () => {
   expect(limits).toContain('a full day after the previous round completed');
 });
 
-test.each(['limits.md', 'edge-cases.md', 'errors.md'])('the Chinese translation of %s states the same numbers as the English', (path) => {
-  const sorted = (text: string) => (text.match(numbers) ?? []).sort();
-  expect(sorted(reference(`zh-CN/${path}`))).toEqual(sorted(reference(path)));
+test.each(['limits.md', 'edge-cases.md', 'errors.md', 'api.md'])(
+  'the Chinese translation of %s states the same numbers as the English',
+  (path) => {
+    const sorted = (text: string) => (text.match(numbers) ?? []).sort();
+    expect(sorted(reference(`zh-CN/${path}`))).toEqual(sorted(reference(path)));
+  },
+);
+
+test('the API reference states how many chunks one pull request carries as the cloud sends them', () => {
+  for (const phrase of [
+    `then carries up to ${count(streamAnswers)} chunks`,
+    `one pull request downloads up to ${count(streamAnswers)} chunks`,
+  ])
+    expect(reference('api.md')).toContain(phrase);
 });
 
 test('Rust device-side limits match cloud limits', () => {

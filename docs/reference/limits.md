@@ -110,10 +110,10 @@ The cloud holds a pushed write it cannot run, for example one breaking a rule ab
 
 ### First download
 
-- A first download needs about 1.1 times the final database size in free disk space.
-- Downloading everything again over existing data needs about 2 times.
+- A first download needs about 1.1 times the final database size in free disk space, plus about 64 MiB.
+- Downloading everything again over existing data needs about 2 times, plus about 64 MiB.
 - An interrupted download resumes from where it stopped.
-- When a full download that arrives in several parts finishes, triggers the app created on synced tables are dropped, and the rows it brings in do not fire them. What your triggers keep in step no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
+- A download that replaces the synced tables, or one of them (a full download, or a table downloaded again), can drop the triggers the app created on them: it does when it arrives in several parts or brings many rows, and the rows it brings in do not fire them. What your triggers keep in step then no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
 
 ### After a cloud deploy
 
@@ -140,7 +140,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - A device's subscription takes at most 8,192 bytes encoded as JSON, sorted bucket names included, and at most 256 bytes per bucket. That is about 150 buckets when rules have one UUID parameter.
 - The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
 - Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000 shards. Every server write sends one billed request to each shard and waits for all of them: while a shard does not answer, each write waits up to 10 seconds for it, and a write arriving meanwhile up to 20 seconds. The write itself is committed before it waits.
-- Unlike a private space, a shared space does not limit connections: every device `verify` accepts can connect, and every download the cache misses reaches the one shared space object. Limit the requests of each user on the route to `forwardShared`, for example with [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
+- Unlike a private space, a shared space does not limit connections: every device `verify` accepts can connect, and every download the cache misses reaches the one shared space object, and one download request fetches up to 32 chunks. Limit the requests of each user on the route to `forwardShared`, for example with [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
 - Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key, in any order, adds none.
 - The space also counts the rows of each bucket: a write that changes how many rows a bucket holds bills one more row write for that bucket, or two when it empties the bucket.
@@ -165,9 +165,10 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Many pending writes.** The device undoes and redoes every pending write each time a change arrives in the private space and each time the database opens; reads and writes wait meanwhile. With thousands of one-row writes pending, each time takes tenths of a second. One `write` of many rows is redone faster than many writes of one row each.
 - **Billed rows.** An uploaded write is billed 2 row writes besides the rows it changes, index rows included. A column an uploaded update gives the value it already holds is not written, nor are its index rows. One `write` of 100 rows costs 102. Consecutive writes uploaded together are usually billed as one write that changes each row once; a write that deletes rows is always billed on its own: 100 writes of one row each cost 102, and 100 writes to the same row cost 3. Uploaded one at a time, 100 writes of one row each cost 300. Writes made while an earlier upload waits for the cloud upload together, a large backlog in several uploads billed this way each; [`uploadDelay`](api.md#opensynclineoptions) groups more.
 - **Foreign keys on your own tables.** SQLite does not enforce them. A synced row your table points at can be deleted.
-- **Changing tokens.** Call `reconnect()` when a user's permissions change. In shared spaces, live updates follow the old access until the device's next download, at the latest a minute after the old token expires; downloads check the token every time.
+- **Changing tokens.** Call `reconnect()` when a user's permissions change. In shared spaces, live updates follow the old access until the device's next download, at the latest a minute after the old token expires; downloads check the token at the start of each request, which then goes on under the access it started with, at most until that token expires.
 - **Web.** Only one browser tab per site [can open the database](errors.md#the-web-app-works-in-one-tab-only). A site keeps at most 5 databases: opening another fails until `delete()` removes one.
 - **Download progress** is an estimate.
+- **Disk.** On iOS and Android, the device keeps a write-ahead log next to the database file, and folds it into the file each time it passes about 64 MiB.
 
 ## Requirements
 

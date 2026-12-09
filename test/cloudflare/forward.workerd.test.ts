@@ -7,7 +7,7 @@ import { pullURL } from '../../src/protocol/pull-url.ts';
 import { protocolVersion, versionMismatch } from '../../src/protocol/version.ts';
 import { schemaPrefix } from '../../src/tables/declaration.ts';
 import { eachHostile } from '../support/test-hostile.ts';
-import { pull, pullResponse, recording, space, url } from '../worker/test-space.ts';
+import { answerOf, pull, pullResponse, recording, space, url } from '../worker/test-space.ts';
 
 // Entry Worker forward: verifies protocol version, validates token, and forwards authenticated requests stripped of tokens.
 
@@ -138,7 +138,7 @@ test('handles POST HTTP pull requests: 400 on malformed or missing bodies, 405 o
     { clients, earliest: Object.fromEntries(clients.map((client) => [client, 1])) },
   );
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ lmids: {} });
+  expect(await answerOf(response)).toMatchObject({ lmids: {} });
 });
 
 test('returns 413 without pulling when POST body exceeds pullBytes in UTF-8 bytes and serves requests at exact limit', async () => {

@@ -16,7 +16,7 @@ use crate::{files, http, socket};
 use lifecycle::{Waiting, failed};
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,8 +63,9 @@ pub struct Host {
     closed: bool,
     timers: HashMap<u32, Instant>,
     sockets: HashMap<u32, socket::Socket>,
-    /// In-flight requests: responses to requests no longer here (aborted, or closed) are discarded.
-    requests: HashSet<u32>,
+    /// In-flight requests, and successful responses kept open, each with what asks its thread to read the next answer: responses to
+    /// requests no longer here (aborted, or closed) are discarded, and dropping one ends its thread.
+    requests: HashMap<u32, Sender<()>>,
     network: socket::Network,
     agent: ureq::Agent,
 }
@@ -90,7 +91,7 @@ impl Host {
             closed: false,
             timers: HashMap::new(),
             sockets: HashMap::new(),
-            requests: HashSet::new(),
+            requests: HashMap::new(),
             network: socket::Network::new(),
             agent: http::agent(),
         }
@@ -171,8 +172,10 @@ impl Host {
         let live = match &input {
             Input::Opened { socket } | Input::Message { socket, .. } => self.sockets.contains_key(socket),
             Input::Closed { socket, .. } => self.sockets.remove(socket).is_some(),
-            Input::Failed { id, .. } => self.sockets.remove(id).is_some() || self.requests.remove(id),
-            Input::Response { request, .. } => self.requests.remove(request),
+            Input::Failed { id, .. } => self.sockets.remove(id).is_some() || self.requests.remove(id).is_some(),
+            // Only a successful status may leave the response open, until the client reads its end or aborts it
+            Input::Response { request, status: 200, .. } => self.requests.contains_key(request),
+            Input::Response { request, .. } | Input::Ended { request } => self.requests.remove(request).is_some(),
             _ => unreachable!("network thread only delivers socket and request events"),
         };
         if let (true, Some(client)) = (live, &mut self.client) {
@@ -235,6 +238,7 @@ impl Host {
                     headers,
                     body,
                 }),
+                Instruction::Read { request } => self.read(request),
                 Instruction::Abort { request } => {
                     self.requests.remove(&request);
                 }
@@ -256,9 +260,17 @@ impl Host {
         self.deliver(delivered);
     }
 
+    /// Asks a response kept open for its next answer: its thread waits for this after each answer, and one already gone has failed.
+    fn read(&self, request: u32) {
+        if let Some(reads) = self.requests.get(&request) {
+            let _ = reads.send(());
+        }
+    }
+
     fn fetch(&mut self, request: http::Request) {
-        self.requests.insert(request.id);
-        http::fetch(&self.agent, request, self.events.clone());
+        let (reads, read) = std::sync::mpsc::channel();
+        self.requests.insert(request.id, reads);
+        http::fetch(&self.agent, request, read, self.events.clone());
     }
 
     fn deliver(&self, instructions: Vec<Instruction>) {

@@ -58,14 +58,14 @@ test('a connected device receives a server write live', async () => {
 });
 
 test('a token the entry cannot verify is refused with 401', async () => {
-  const response = await exports.default.fetch('https://example.test/shared?v=5', { headers: { Authorization: 'Bearer forged' } });
+  const response = await exports.default.fetch('https://example.test/shared?v=6', { headers: { Authorization: 'Bearer forged' } });
   expect(response.status).toBe(401);
 });
 
 test('bucket parameters take strings for text columns and numbers for integer columns', async () => {
   const route = { entry: exports.SharedEntry, broadcast: env.SHARED_BROADCAST, space: 'shared', definition: shared };
   const pullWith = (bucket: [string, ...(string | number)[]]) =>
-    forwardShared(new Request('https://example.test/shared?v=5', { headers: { Authorization: 'Bearer t' } }), route, async () => ({
+    forwardShared(new Request('https://example.test/shared?v=6', { headers: { Authorization: 'Bearer t' } }), route, async () => ({
       buckets: [bucket],
       expiresAt: Date.now() + 60_000,
     }));
@@ -76,8 +76,8 @@ test('bucket parameters take strings for text columns and numbers for integer co
 
 test('the entry must be passed as ctx.exports.SharedEntry itself: fetch with a props option drops them', async () => {
   const props = { space: 'shared', subscription: ['["public"]'], sub: 'example' };
-  expect((await exports.SharedEntry({ props }).fetch('https://example.test/shared?v=5')).status).toBe(200);
-  const outcome = await exports.SharedEntry.fetch('https://example.test/shared?v=5', { props } as RequestInit).then(
+  expect((await exports.SharedEntry({ props }).fetch('https://example.test/shared?v=6')).status).toBe(200);
+  const outcome = await exports.SharedEntry.fetch('https://example.test/shared?v=6', { props } as RequestInit).then(
     (response) => String(response.status),
     (error: unknown) => String(error),
   );

@@ -87,7 +87,7 @@ Each user has one private space: the `space` your cloud's `verify` returns for t
 
 #### Tokens
 
-Syncline calls `token` before each connection and, while connected, before each chunk it downloads. Cache the token if getting one is slow.
+Syncline calls `token` before each connection and, while connected, before each download request. Cache the token if getting one is slow.
 
 - **Return a fresh token near expiration.** A device reconnects and calls `token` again between 1 and 4 minutes before its token expires. A token returned with 4 minutes or less left is [not renewed early](edge-cases.md#a-token-close-to-expiry-is-not-renewed-early).
 - **A failure is retried.** If `token` throws, resolves to anything but text (such as `undefined` or `null`) or to text holding a lone surrogate, or takes more than 30 seconds, `downloadError` is set and the device retries with backoff.
@@ -558,9 +558,9 @@ Answers sync requests for a shared space in your Worker's `fetch`.
 
 ### Security
 
-- Access ends when the token expires: HTTP pulls call `verify` every time, but an open connection keeps the space or subscription its token granted until `expiresAt`, so keep token lifetimes short where revoking access must take effect quickly.
+- Access ends when the token expires: each HTTP pull request calls `verify` and then carries up to 32 chunks (a shared space's under the subscription its token granted), making none after `expiresAt`, and an open connection keeps the space or subscription its token granted until `expiresAt`, so keep token lifetimes short where revoking access must take effect quickly.
 - Shared space pull URLs carry bucket parameters and primary keys (in the cursor, and base64-encoded, not encrypted, in the landed subscription), so they appear wherever URLs are logged: use opaque IDs rather than emails or names as bucket parameters and as primary keys of shared tables.
-- Syncline bounds the work of each pull but not how often a valid token pulls, and every pull the cache does not answer reads billed rows: add a rate limiting rule on the sync route if tokens can fall into hostile hands.
+- Syncline bounds the work of each pull but not how often a valid token pulls; one pull request downloads up to 32 chunks, and every chunk the cache does not answer reads billed rows: add a rate limiting rule on the sync route if tokens can fall into hostile hands.
 
 ### Types
 
@@ -594,4 +594,4 @@ The function resolves to the token's claims plus `expiresAt`, its `exp` in epoch
 - **With `jwks`, create it once, outside `fetch`,** so requests share its cached key set. The key set is fetched again after 10 minutes, and at most every 30 seconds for a token signed with a key it does not hold.
 - **A token without `kid` is refused** when several keys of the key set match it.
 - **The type parameter types the claims you expect.** They are not checked at run time.
-- **It cannot revoke a token before it expires.** To refuse a user early, such as before [`eraseSpace`](#erasespacenamespace-name), check a list of refused users in `verify` after it.
+- **It cannot revoke a token before it expires.** To refuse a user early, such as before [`eraseSpace`](#erasespacenamespace-name), check a list of refused users in `verify` after it. This refuses new requests and connections, not those already open ([Security](#security)).

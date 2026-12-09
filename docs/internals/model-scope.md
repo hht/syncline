@@ -22,6 +22,7 @@ Safety configurations with 2 devices running full exhaustive searches use symmet
 - It does not assert P2, P3, or P10, and asserts P8k only in seeds that restore no device backup.
 - P5 compares the two tables devices write from the start. The table that enters and leaves sync is compared only when a run ends while cloud and device both sync it.
 - It never drives user-requested resyncs, local row corruption with range pulls, a table returning to sync, server writes that delete rows, or duplicate message delivery (`TracePrivate.cfg` sets `MaxRefetches`, `MaxCorrupts`, and `MaxDups` to 0). The models and tests of specific cases hold these paths.
+- Its streamed responses are its own, going on with the pull the device would send next, ending at random, or breaking when a later answer fails; the space's answers past the first are held to its own by tests of specific cases (`pull-stream.test.ts`, `streamed-pulls.test.ts`), and the object's wait for pending writes before each later answer (`durable-object.ts`) runs only in workerd tests (`private-stream.workerd.test.ts`).
 
 ## What the shared space simulation does not cover
 
@@ -34,4 +35,5 @@ Safety configurations with 2 devices running full exhaustive searches use symmet
   - A table leaving sync, and the drop entry it leaves for a tail to skip (`shared-evolution.test.ts`).
   - A shard query that fails, two shard queries at once, and a catch-up skipped because a round was pushed during its query (`broadcast.test.ts`, `broadcast-rebuild.test.ts`).
   - A response the device refuses (`shared-mirror.test.ts`).
+- Its streamed responses are its own, answering each pull an open response goes on with from the simulated cache under the subscription the response started with, checking the protocol version again where the entry Worker does not; the entry Worker's `chained` runs only in workerd tests (`shared-chain.workerd.test.ts`).
 - Few notices are applied directly: the simulated space caps a round at 300 characters, so most rounds reach devices as hints. The checks a device makes before applying a notice (base, incarnation, staged chunks, a pull in flight) rest on `shared-mirror.test.ts` and the model.

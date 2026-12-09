@@ -5,6 +5,7 @@ import { protocolVersion } from '../../src/protocol/version.ts';
 import { type ConnectionOptions, Device, type Mirror } from '../support/test-device.ts';
 import { flush } from '../support/test-drive.ts';
 import { captureReported } from '../support/test-errors.ts';
+import { framedResponse } from '../support/test-requests.ts';
 import { write } from '../support/test-schema.ts';
 import { deviceStorage } from '../support/test-storage.ts';
 import { Connection } from '../support/test-sync.ts';
@@ -46,7 +47,7 @@ test('mismatched cookie from HTTP pull records download error and retries with b
   const connection = await pulled(
     async (url) => {
       fetched.push(url);
-      return new Response(unrelated);
+      return framedResponse(unrelated);
     },
     (run, delay) => {
       if (delay !== receiveTimeout) timers.push(run);

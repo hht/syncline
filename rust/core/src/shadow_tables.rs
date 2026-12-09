@@ -21,7 +21,7 @@ use crate::keys::{in_range, key_text, key_values};
 use crate::protocol::{KeyRange, Op};
 use crate::sql::{quote, where_key};
 use crate::stage::Stage;
-use crate::staged_write::{SyncedTable, clear_columns, delete_rows, insert_rows};
+use crate::staged_write::{SyncedTable, clear_columns, delete_rows};
 use rusqlite::{Connection, params_from_iter};
 use std::collections::{HashMap, HashSet};
 
@@ -58,9 +58,10 @@ pub fn same_shape(db: &Connection, table: &str) -> rusqlite::Result<bool> {
 }
 
 /// Writes a sequence of changes into the shadow table for table (keeping only the latest op per row):
-/// put inserts or overwrites in a single statement; del deletes in a single statement.
-/// When column values fail local constraints, falls back to row-by-row writes; failing rows are deleted
-/// from the shadow table (a primary key only exists in one location) and returned to caller.
+/// del deletes in a single statement; put inserts or overwrites row by row through one prepared statement, as a full download writes
+/// every row here and a single statement reading rows out of JSON parses each row again for every column.
+/// Rows whose values fail local constraints are deleted from the shadow table (a primary key only exists in one location) and
+/// returned to caller.
 fn write_shadow(db: &Connection, table: &SyncedTable, ops: Vec<Op>) -> Result<Vec<Op>, Error> {
     let shadow = shadow_of(&table.name);
     let latest = latest_per_row(ops);
@@ -71,27 +72,23 @@ fn write_shadow(db: &Connection, table: &SyncedTable, ops: Vec<Op>) -> Result<Ve
     if !deleted.is_empty() {
         db.execute(&delete_rows(table, &shadow, "value", "json_each(?)"), [rows_json(&deleted)])?;
     }
-    let puts: Vec<Op> = latest.into_iter().filter(|op| matches!(op, Op::Put { .. })).collect();
-    if puts.is_empty() {
-        return Ok(Vec::new());
-    }
-    let insert = insert_rows(table, &shadow, "value", "json_each(?) WHERE true");
-    let rows: Vec<&Row> = puts
-        .iter()
-        // Never `None`: `puts` holds only puts.
-        .filter_map(|op| if let Op::Put { row, .. } = op { Some(row) } else { None })
-        .collect();
-    match db.execute(&insert, [rows_json(&rows)]) {
-        Ok(_) => Ok(Vec::new()),
-        Err(error) => {
+    let mut insert = db.prepare_cached(&table.put_into(&shadow))?;
+    let mut kept = Vec::new();
+    for op in latest {
+        let Op::Put { key, row, .. } = &op else { continue };
+        if let Err(error) = insert.execute(params_from_iter(table.values(row))) {
             let error = Error::from(error);
-            if error.is_constraint(db) {
-                insert_each(db, table, &shadow, &insert, puts)
-            } else {
-                Err(error)
+            if !error.is_constraint(db) {
+                return Err(error);
             }
+            db.execute(
+                &format!("DELETE FROM {} WHERE {}", quote(&shadow), where_key(&table.key)),
+                params_from_iter(key_values(&table.key, key)),
+            )?;
+            kept.push(op);
         }
     }
+    Ok(kept)
 }
 
 /// Keeps only latest put or del per row (primary key), in order of first appearance
@@ -114,33 +111,12 @@ fn latest_per_row(ops: Vec<Op>) -> Vec<Op> {
     latest
 }
 
-/// Row-by-row fallback when batch insert fails: deletes rows failing local column constraints from shadow table (a primary key only exists in one location) and returns them to caller
-fn insert_each(db: &Connection, table: &SyncedTable, shadow: &str, insert: &str, puts: Vec<Op>) -> Result<Vec<Op>, Error> {
-    let mut kept = Vec::new();
-    for op in puts {
-        // Never skips: `write_shadow` passes only puts.
-        let Op::Put { key, row, .. } = &op else { continue };
-        if let Err(error) = db.execute(insert, [rows_json(&[row])]) {
-            let error = Error::from(error);
-            if !error.is_constraint(db) {
-                return Err(error);
-            }
-            db.execute(
-                &format!("DELETE FROM {} WHERE {}", quote(shadow), where_key(&table.key)),
-                params_from_iter(key_values(&table.key, key)),
-            )?;
-            kept.push(op);
-        }
-    }
-    Ok(kept)
-}
-
 fn rows_json(rows: &[&Row]) -> String {
     format!("[{}]", rows.iter().map(|row| row.json()).collect::<Vec<_>>().join(","))
 }
 
 /// Stages changes from a chunk (final chunk is also staged before landing): rows arriving after full clear
-/// or whole-table drop write directly into shadow tables in contiguous single-statement batches;
+/// or whole-table drop write directly into shadow tables, a contiguous run at a time;
 /// rows failing local constraints and all remaining ops enter stage in arrival order.
 /// When previously staged rows write to shadow table, staged copies are forgotten: a primary key only exists in one location.
 ///

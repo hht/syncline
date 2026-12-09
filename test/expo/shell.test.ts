@@ -1,91 +1,11 @@
 import { expect, test } from 'vitest';
 import { type Fetch, type Input, receiveTimeout, Shell } from '../../src/expo/shell.ts';
+import { frame, framesType } from '../../src/protocol/frames.ts';
 import { flush } from '../support/test-drive.ts';
+import { shell, streamed, timers } from './test-shell.ts';
 
 // Verifies HTTP request execution on behalf of core: resets inactivity timer on each chunk and aborts stalled or cancelled requests.
 // Events of a request or socket the core let go of do not reach it.
-
-/** Manual timer mock where armed contains active uncancelled callbacks. */
-function timers() {
-  const armed = new Set<() => void>();
-  const schedule = (run: () => void, delay: number) => {
-    expect(delay).toBe(receiveTimeout);
-    armed.add(run);
-    return () => armed.delete(run);
-  };
-  const fire = () => {
-    const [run] = armed;
-    armed.delete(run as () => void);
-    run?.();
-  };
-  return { armed, schedule, fire };
-}
-
-/** Mock streaming response where chunks are pushed incrementally and terminated by close. */
-function streamed() {
-  const { promise: started, resolve } = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
-  const body = new ReadableStream<Uint8Array>({ start: resolve });
-  return {
-    response: new Response(body),
-    push: async (text: string | Uint8Array) => {
-      (await started).enqueue(typeof text === 'string' ? new TextEncoder().encode(text) : text);
-      await flush();
-    },
-    close: async () => {
-      (await started).close();
-      await flush();
-    },
-  };
-}
-
-/**
- * Test shell with mock core: emits fetch request 1 on 'go', aborts on 'stop', and records subsequent inputs in received.
- * signal captures the abort signal passed to fetch.
- */
-function shell(fetch: Fetch, schedule: (run: () => void, delay: number) => () => void) {
-  const received: Input[] = [];
-  let signal: AbortSignal | undefined;
-  const core = {
-    control(text: string) {
-      const input = JSON.parse(text) as Input;
-      if (input.type === 'go') return JSON.stringify([{ type: 'fetch', request: 1, url: 'https://sync.test/space', headers: {} }]);
-      if (input.type === 'stop') return JSON.stringify([{ type: 'abort', request: 1 }]);
-      received.push(input);
-      return '[]';
-    },
-  };
-  const outer = new Shell(
-    core,
-    {
-      fetch: (url, init) => {
-        signal = init.signal;
-        return fetch(url, init);
-      },
-      schedule,
-    },
-    () => undefined,
-  );
-  outer.send({ type: 'go' });
-  return { received, send: (input: Input) => outer.send(input), signal: () => signal };
-}
-
-test('streaming response resets inactivity timer on each received chunk and completes without lingering timers', async () => {
-  const { armed, schedule } = timers();
-  const { response, push, close } = streamed();
-  const { received } = shell(async () => response, schedule);
-  // Each chunk replaces the armed timer with a fresh one.
-  let before = [...armed];
-  await push('{"patch":');
-  expect(armed.size).toBe(1);
-  expect([...armed]).not.toEqual(before);
-  before = [...armed];
-  await push('[]}');
-  expect(armed.size).toBe(1);
-  expect([...armed]).not.toEqual(before);
-  await close();
-  expect(received).toEqual([{ type: 'response', request: 1, status: 200, body: '{"patch":[]}' }]);
-  expect(armed.size).toBe(0);
-});
 
 test('aborts request on timeout if response headers stall or stream pauses mid-transfer, reporting failure to core', async () => {
   const silent = timers();
@@ -98,10 +18,24 @@ test('aborts request on timeout if response headers stall or stream pauses mid-t
   const stalled = timers();
   const { response, push } = streamed();
   const half = shell(async () => response, stalled.schedule);
-  await push('{"patch":');
+  await push((await frame('{"patch":[]}')).slice(0, 10));
   stalled.fire();
   await flush();
   expect(half.received).toEqual([{ type: 'failed', id: 1, error: expect.stringContaining('Pull timed out') }]);
+});
+
+test('a response that is not frames decodes a multibyte character split across the pieces it arrives in', async () => {
+  const bytes = new TextEncoder().encode('{"error":"🎉"}');
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 11));
+      controller.enqueue(bytes.slice(11));
+      controller.close();
+    },
+  });
+  const { received } = shell(async () => new Response(body, { status: 500 }), timers().schedule);
+  await flush();
+  expect(received).toEqual([expect.objectContaining({ type: 'response', status: 500, body: '{"error":"🎉"}' })]);
 });
 
 test('a fetch ignoring the abort that answers after the timeout leaves no timer armed and reports nothing more', async () => {
@@ -110,7 +44,7 @@ test('a fetch ignoring the abort that answers after the timeout leaves no timer 
   const { received } = shell(() => late.promise, schedule);
   fire();
   await flush();
-  late.resolve(new Response('{"patch":[]}'));
+  late.resolve(new Response(await frame('{"patch":[]}'), { headers: { 'Content-Type': framesType } }));
   await flush();
   expect([received, armed.size]).toEqual([[{ type: 'failed', id: 1, error: expect.stringContaining('Pull timed out') }], 0]);
 });
@@ -122,27 +56,17 @@ test('a request rejected with a value that is not an Error reports that value as
   expect(received).toEqual([{ type: 'failed', id: 1, error: 'offline' }]);
 });
 
-test('stream decoder decodes multibyte UTF-8 characters split across chunk boundaries', async () => {
-  const { schedule } = timers();
-  const { response, push, close } = streamed();
-  const { received } = shell(async () => response, schedule);
-  const bytes = new TextEncoder().encode('{"note":"🎉"}');
-  await push(bytes.slice(0, 10));
-  await push(bytes.slice(10));
-  await close();
-  expect(received).toEqual([expect.objectContaining({ body: '{"note":"🎉"}' })]);
-});
-
 test('aborts fetch when core cancels request mid-stream on disconnect and drops remaining response', async () => {
   const { schedule } = timers();
   const { response, push, close } = streamed();
   const { received, send, signal } = shell(async () => response, schedule);
-  await push('{"patch":');
+  const bytes = await frame('{"patch":[]}');
+  await push(bytes.slice(0, 10));
   send({ type: 'stop' });
   await flush();
   expect(signal()?.aborted).toBe(true);
   // This fetch ignores the abort, as a response already buffered would: it completes all the same.
-  await push('[]}');
+  await push(bytes.slice(10));
   await close();
   expect(received).toEqual([]);
 });
@@ -283,7 +207,7 @@ test('a timer that fired or was cancelled, a socket the cloud closed, and an ans
       },
       fetch: async (_, init) => {
         signal = init.signal;
-        return new Response('ok');
+        return new Response('ok', { status: 503 });
       },
       schedule: (run, delay) => {
         const timer = delay === 10 ? (runs.has(3) ? 4 : 3) : 0;

@@ -25,7 +25,7 @@ export type SynclineEvent =
   | { type: 'push.failed'; reason: string }
   /** Device cookie is off current history in a shared space, returned reset: client clears mirror and pulls from scratch. */
   | { type: 'cookie.reset'; version: number }
-  /** A chunk went to a device, over HTTP or as its connection catch-up: rows is changed row count, chars is JSON character count, last indicates final chunk. */
+  /** A chunk was made for a device, over HTTP (ahead of the device reading it) or as its connection catch-up: rows is changed row count, chars is JSON character count, last indicates final chunk. */
   | { type: 'chunk.pulled'; space: 'private' | 'shared'; rows: number; chars: number; last: boolean }
   /** Cloud closed a connection: pullNeeded (missing or off-history cookie), expired (auth expired), etc. */
   | { type: 'connection.closed'; code: number; reason: string }

@@ -27,7 +27,8 @@
     "probes/cloudflare/index-rebuild.ts",
     "probes/cloudflare/aborted-writes.ts",
     "probes/cloudflare/index-writes.ts",
-    "probes/cloudflare/patches.ts"
+    "probes/cloudflare/patches.ts",
+    "probes/cloudflare/stream.ts"
   ],
   "exclude": [
     "vitest.workerd.config.ts",

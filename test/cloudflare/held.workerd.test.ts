@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { expiresHeader, spaceHeader } from '../../src/cloudflare/forward.ts';
 import { SynclineSpace } from '../../src/cloudflare/index.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
-import { object, online, put, space, url } from '../worker/test-space.ts';
+import { answerOf, object, online, put, space, url } from '../worker/test-space.ts';
 import { note, type TestSpace } from '../worker/test-worker.ts';
 
 // Space options wired through the Durable Object: read-only tables, validation, and retired columns decide which pushed writes are held,
@@ -70,7 +70,7 @@ test('a space given only its schema, with no options, opens and serves pulls', a
     const plain = new SynclineSpace(state, env, { note });
     const headers = { [expiresHeader]: String(Number.MAX_SAFE_INTEGER), [spaceHeader]: name };
     const response = await plain.fetch(new Request(pullURL(url), { method: 'POST', body: '{"cookie":null}', headers }));
-    return response.json();
+    return answerOf(response);
   });
   expect(pulled).toMatchObject({ base: null, cookie: { version: expect.any(Number) }, patch: [{ op: 'clear' }] });
 });

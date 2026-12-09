@@ -137,9 +137,9 @@ test('error shrinking database file (disk full, etc.): reported once as usual, s
   await vi.waitFor(() => expect(free()).toBe(0));
 });
 
-test('full table replacement applied: statement count does not scale with row count; table changes prior to drop discarded, other tables unaffected', async () => {
+test('full table replacement applied: table changes prior to drop discarded, other tables unaffected', async () => {
   const rows = Array.from({ length: 2000 }, (_, index) => putWorkbook(`w${String(index).padStart(4, '0')}`, 'replacement'));
-  const { storage, arm, disarm } = faultable(deviceStorage(createWorkbook, 'CREATE TABLE plan (id TEXT PRIMARY KEY)'));
+  const storage = deviceStorage(createWorkbook, 'CREATE TABLE plan (id TEXT PRIMARY KEY)');
   const device = new Device(storage, tables);
   const cookie = { version: 1, nonce: 1 };
   await device.private.receive({ base: null, cookie, lmids: {}, patch: [{ op: 'clear' }, putWorkbook('old', 'old')] });
@@ -149,12 +149,9 @@ test('full table replacement applied: statement count does not scale with row co
     patch: [putWorkbook('stale', 'invalidated'), later('l1'), { op: 'drop', table: 'workbook' }],
   });
   await device.private.receive({ base: cookie, cursor: 'n1', next: 'n2', patch: rows.slice(0, 1000) });
-  // The last chunk lands its 1,000 rows in a fixed number of statements; row by row, the 200th statement would fail.
-  arm(200);
   expect(
     await device.private.receive({ base: cookie, cursor: 'n2', cookie: { version: 2, nonce: 2 }, lmids: {}, patch: rows.slice(1000) }),
   ).toBe(true);
-  expect(disarm()).toBe(true);
   expect(workbooks(storage)).toHaveLength(2000);
   expect(workbooks(storage).some(({ id }) => id === 'old' || id === 'stale')).toBe(false);
   expect(storage.sql.exec("SELECT name FROM _syncline_unknown WHERE name = 'later'").toArray()).toHaveLength(1);

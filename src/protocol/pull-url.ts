@@ -31,6 +31,15 @@ export type PullRequest = {
   earliest?: Record<string, number>;
 };
 
+/**
+ * The pull a device sends after an intermediate chunk answering `request`, whose `next` is `cursor`: the same request resuming at the
+ * cursor, without what only starts a pull (a refetch, ranges to rescan, a version floor, an incarnation). A streamed pull answers it
+ * without the device sending it, and the device reads that answer only when the pull it would send is this one.
+ */
+export function continued({ refetch, ranges, atLeast, incarnation, ...request }: PullRequest, cursor: string): PullRequest {
+  return { ...request, cursor };
+}
+
 // Query parameters for shared space HTTP pulls and WebSocket connection URLs.
 type QueryRequest = Pick<PullRequest, 'cookie' | 'cursor' | 'landed' | 'atLeast' | 'incarnation'>;
 

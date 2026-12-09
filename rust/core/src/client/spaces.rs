@@ -55,6 +55,7 @@ impl Client {
             Input::Response { request, status, body } => {
                 self.each(jobs, now, |connection, ctx| connection.response(ctx, request, status, &body));
             }
+            Input::Ended { request } => self.each(jobs, now, |connection, ctx| connection.ended(ctx, request)),
             Input::Fired { timer } => self.fired(timer, jobs, now),
             _ => unreachable!("other input variants not handled here"),
         }

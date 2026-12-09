@@ -105,10 +105,15 @@ pub enum Input {
         id: u32,
         error: String,
     },
+    /// A response's status and body, or, when successful, one answer it holds: the first, or the next one asked for by `read`.
     Response {
         request: u32,
         status: u16,
         body: String,
+    },
+    /// A successful response asked by `read` for its next answer ended between answers.
+    Ended {
+        request: u32,
     },
     Fired {
         timer: u32,

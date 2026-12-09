@@ -66,7 +66,7 @@ A device reconnects for a new token between 1 and 4 minutes before its token exp
 
 A token with less time left is used until it expires. The cloud then closes the connection with code 4001, which shows in `downloadError`, and the device reconnects with a new token. A shared space closes the connection within a minute of the expiry; a private space closes it at its next change or upload.
 
-A download that outlasts its token is refused with 401 at its next piece, which also shows in `downloadError`; the device gets a new token and resumes where it stopped.
+A download that outlasts its token is refused with 401 at its next request (each request carries several pieces), which also shows in `downloadError`; the device gets a new token and resumes where it stopped.
 
 Nothing is lost. To keep the code out of `downloadError`, have `token` return tokens with more than 4 minutes left.
 

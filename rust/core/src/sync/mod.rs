@@ -23,7 +23,7 @@ use backoff::Random;
 use instructions::Out;
 
 /// Protocol version (same number as cloud): device includes `v=version` on pull and connection URLs.
-pub const PROTOCOL_VERSION: i64 = 5;
+pub const PROTOCOL_VERSION: i64 = 6;
 /// Cloud closes connection with this: protocol version mismatch, reason is cloud version.
 pub const VERSION_MISMATCH: u16 = 4002;
 /// HTTP pull returns this: protocol version mismatch, body is cloud version.

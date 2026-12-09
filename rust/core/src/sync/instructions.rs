@@ -70,7 +70,7 @@ pub enum Instruction {
     Disconnect {
         socket: u32,
     },
-    /// Executes HTTP request and buffers response: answered via `response` or `failed`
+    /// Executes HTTP request: answered via `response` (a successful response with its first answer, kept open for `read`) or `failed`
     Fetch {
         request: u32,
         url: String,
@@ -80,7 +80,11 @@ pub enum Instruction {
         #[serde(skip_serializing_if = "Option::is_none")]
         body: Option<String>,
     },
-    /// Cancels in-flight HTTP request: subsequent responses are ignored
+    /// Reads the next answer of a successful response: answered via `response`, `ended`, or `failed`
+    Read {
+        request: u32,
+    },
+    /// Cancels in-flight HTTP request, or closes a response kept open: subsequent responses are ignored
     Abort {
         request: u32,
     },

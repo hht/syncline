@@ -1,5 +1,5 @@
 //! How a device catches up via HTTP pull (shared across private and shared spaces, pre-connection and while connected):
-//! Pulls one chunk at a time into the local database, with only one pull in flight at any given moment (so responses chain onto cookies; notifications arriving while in-flight only record the target version).
+//! Pulls one chunk at a time into the local database, reading the next from the open response when the cloud went on with the pull the device sends next, with only one pull in flight at any given moment (so responses chain onto cookies; notifications arriving while in-flight only record the target version).
 //! Errors before connecting hand control back to connection (disconnects, reconnects with backoff); falling behind while connected does not close the connection, but in a shared space waits randomly first (preventing thundering herd when many devices receive hints simultaneously),
 //! retrying on error with backoff, where each error fails any waiting manual sync. If the final chunk landed without advancing (target unreachable), waits with backoff instead of spinning.
 //! When cloud returns its schema (schemaConflict): if judged compatible, retries once with cloud's fingerprint; fails if it still mismatches.
@@ -12,7 +12,7 @@ use crate::sync::connection::attempt::request_token;
 use crate::sync::error::Failure;
 use crate::sync::instructions::Instruction;
 use crate::sync::mirror::{Mirror, Target};
-use crate::sync::{Context, Job, SCHEMA_CONFLICT, SCHEMA_HEADER, VERSION_CONFLICT, wire};
+use crate::sync::{Context, SCHEMA_CONFLICT, SCHEMA_HEADER, VERSION_CONFLICT};
 use std::collections::HashMap;
 
 /// What to do after pull finishes.
@@ -46,10 +46,12 @@ enum Step {
         request: u32,
         /// Local cookie when request was sent.
         sent: Option<Cookie>,
-        token: String,
+        /// Token to send this pull with again once the cloud schema is judged compatible; none once it was judged, or for an answer
+        /// read from a response that already gave one.
+        resend: Option<String>,
         target: Target,
-        /// Cloud schema has already been judged once.
-        judged: bool,
+        /// Read from a response that already gave an answer, rather than sent.
+        read: bool,
     },
     Applying,
 }
@@ -61,12 +63,13 @@ pub(super) struct Pull {
     first: bool,
     /// Number of consecutive failures while connected.
     retries: i32,
-    /// Token recently obtained for connection; fetched per chunk if none.
+    /// Token recently obtained for connection; fetched per request if none (a chunk read from the open response needs none).
     token: Option<String>,
     /// Local cookie prior to this chunk.
     before: Option<Cookie>,
     then: After,
     step: Step,
+    stream: Option<Stream>,
 }
 
 impl Pull {
@@ -77,6 +80,9 @@ impl Pull {
 }
 
 mod advance;
+mod stream;
+
+use stream::Stream;
 
 impl Connection {
     /// Pull in flight: notifications arriving now are not applied immediately, only recording target version.
@@ -95,6 +101,7 @@ impl Connection {
             before: None,
             then,
             step: Step::Idle,
+            stream: None,
         };
         let connected = pull.connected();
         self.pull = Some(pull);
@@ -110,7 +117,8 @@ impl Connection {
 
     /// Current connection invalidated: cancels in-flight pull, timers, and requests, ignoring returning results.
     pub(super) fn cancel_pull(&mut self, out: &mut crate::sync::instructions::Out) {
-        let Some(pull) = self.pull.take() else { return };
+        let Some(mut pull) = self.pull.take() else { return };
+        pull.close(out);
         match pull.step {
             Step::Waiting { timer } => out.cancel(Some(timer)),
             Step::Token { timeout, .. } => out.cancel(Some(timeout)),
@@ -135,8 +143,30 @@ impl Connection {
             Ok(before) => before,
             Err(error) => return self.thrown(ctx, error),
         };
+        // The pull to send next is already answered by the open response when it is the one the cloud went on with
+        if let Some(stream) = pull.stream.take() {
+            let target = match mirror.target(ctx.device, &self.url, ctx.now) {
+                Ok(target) => target,
+                Err(error) => {
+                    ctx.out.push(Instruction::Abort { request: stream.request });
+                    return self.thrown(ctx, error);
+                }
+            };
+            if target == stream.continued {
+                ctx.out.push(Instruction::Read { request: stream.request });
+                pull.step = Step::Fetching {
+                    request: stream.request,
+                    sent: pull.before,
+                    resend: None,
+                    target,
+                    read: true,
+                };
+                return;
+            }
+            ctx.out.push(Instruction::Abort { request: stream.request });
+        }
         if let Some(token) = pull.token.clone() {
-            self.fetch(ctx, token, false);
+            self.fetch(ctx, token);
         } else {
             let (request, timeout) = request_token(ctx.out, &self.channel);
             pull.step = Step::Token { request, timeout };
@@ -157,13 +187,13 @@ impl Connection {
         }
         ctx.out.cancel(Some(*timeout));
         match token {
-            Ok(token) => self.fetch(ctx, token, false),
+            Ok(token) => self.fetch(ctx, token),
             Err(error) => self.stepped(ctx, Err(error)),
         }
     }
 
-    /// Sends request for one chunk: private space includes schema fingerprint (`judged` indicates cloud schema was judged once and its fingerprint adopted).
-    fn fetch(&mut self, ctx: &mut Context, token: String, judged: bool) {
+    /// Sends a pull request, whose response may go on with the chunks of the pulls after it: private space includes schema fingerprint.
+    fn fetch(&mut self, ctx: &mut Context, token: String) {
         let sent = match self.mirror().cookie(ctx.device) {
             Ok(sent) => sent,
             Err(error) => return self.thrown(ctx, error),
@@ -172,9 +202,10 @@ impl Connection {
             Ok(target) => target,
             Err(error) => return self.thrown(ctx, error),
         };
-        self.send(ctx, sent, token, target, judged);
+        self.send(ctx, sent, token, target, false);
     }
 
+    /// Sends the pull to `target` with `token` (`judged` once the cloud schema was judged and its fingerprint adopted).
     fn send(&mut self, ctx: &mut Context, sent: Option<Cookie>, token: String, target: Target, judged: bool) {
         let request = ctx.out.id();
         let mut headers = HashMap::from([("Authorization", format!("Bearer {token}"))]);
@@ -196,9 +227,9 @@ impl Connection {
             pull.step = Step::Fetching {
                 request,
                 sent,
-                token,
+                resend: (!judged).then_some(token),
                 target,
-                judged,
+                read: false,
             };
         }
     }
@@ -206,20 +237,19 @@ impl Connection {
     /// Response received (unrecognized requests ignored): unsuccessful status is an error (protocol version and schema conflicts have distinct errors); on success, parses and enqueues to receive.
     pub fn response(&mut self, ctx: &mut Context, request: u32, status: u16, body: &str) {
         let Some(pull) = &mut self.pull else { return };
-        let (sent, token, target, judged) = match std::mem::replace(&mut pull.step, Step::Idle) {
+        let (sent, resend, target) = match std::mem::replace(&mut pull.step, Step::Idle) {
             Step::Fetching {
                 request: asked,
                 sent,
-                token,
+                resend,
                 target,
-                judged,
-            } if asked == request => (sent, token, target, judged),
+                ..
+            } if asked == request => (sent, resend, target),
             step => {
                 pull.step = step;
                 return;
             }
         };
-        let attempt = pull.attempt;
         if status == VERSION_CONFLICT {
             return self.stepped(ctx, Err(Failure::version(body.trim().parse().unwrap_or(0))));
         }
@@ -230,30 +260,22 @@ impl Connection {
             return match handshake.judge(body) {
                 Err(error) => self.stepped(ctx, Err(Failure::new(error))),
                 Ok(Some(found)) => self.stepped(ctx, Err(Failure::schema(found))),
-                Ok(None) if judged => self.stepped(
-                    ctx,
-                    Err(Failure::new(
-                        "cloud schema was judged compatible, but schema fingerprint still mismatched",
-                    )),
-                ),
-                Ok(None) => self.send(ctx, sent, token, target, true),
+                Ok(None) => match resend {
+                    Some(token) => self.send(ctx, sent, token, target, true),
+                    None => self.stepped(
+                        ctx,
+                        Err(Failure::new(
+                            "cloud schema was judged compatible, but schema fingerprint still mismatched",
+                        )),
+                    ),
+                },
             };
         }
-        if !(200..300).contains(&status) {
+        // Only a 200 holds answers, the one status a host keeps a response open for
+        if status != 200 {
             return self.stepped(ctx, Err(Failure::new(format!("pull failed (HTTP {status})"))));
         }
-        match wire::pulled(body) {
-            Ok(pulled) => {
-                ctx.jobs.push(Job::Receive {
-                    channel: self.channel.clone(),
-                    attempt,
-                    pulled,
-                    sent,
-                });
-                pull.step = Step::Applying;
-            }
-            Err(error) => self.thrown(ctx, Failure::new(error)),
-        }
+        self.answered(ctx, request, sent, &target, body);
     }
 
     /// Request failed (network error, timeout waiting for data).

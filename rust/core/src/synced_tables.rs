@@ -15,7 +15,6 @@ use crate::sql::{column_names, json_path, quote, where_key};
 use crate::staged_write::{SyncedTable, clear_columns};
 use crate::tables::{Storage, Table};
 use crate::unknown_rows::UnknownRows;
-use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 use std::collections::{HashMap, HashSet};
 
@@ -212,23 +211,7 @@ fn table_columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<(String, 
 /// Writes a row of cloud values into its synced table, undeclared columns placed into `_extra`; returns why it does not fit the local
 /// columns (reported as JS reports SQLite errors: "Error code N: ..."), writing nothing, or None once written.
 fn unfit(db: &Connection, synced: &SyncedTable, row: &Row) -> Result<Option<String>, Error> {
-    let extra = Row(row
-        .0
-        .iter()
-        .filter(|(column, _)| !synced.columns.contains(column))
-        .cloned()
-        .collect());
-    let mut values: Vec<Value> = synced
-        .columns
-        .iter()
-        .map(|column| row.get(column).cloned().unwrap_or(Value::Null))
-        .collect();
-    values.push(if extra.0.is_empty() {
-        Value::Null
-    } else {
-        Value::Text(extra.json())
-    });
-    match db.prepare_cached(&synced.put)?.execute(params_from_iter(values)) {
+    match db.prepare_cached(&synced.put)?.execute(params_from_iter(synced.values(row))) {
         Ok(_) => Ok(None),
         // A violation that ended the transaction fails the landing (`Error::is_constraint`).
         Err(rusqlite::Error::SqliteFailure(code, message))
