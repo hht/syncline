@@ -17,18 +17,20 @@ import { unusedPublic } from './rust-dead-code.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 const changed = process.argv.includes('--changed');
-const files = changed ? changedFiles(root) : undefined;
+// A release commits declarations generated from src/ (tools/release.ts), which the checks of src/ cover.
+const checked = (file: string) => !file.startsWith('types/');
+const files = changed ? changedFiles(root).filter(checked) : undefined;
 
 /** Files in the workspace (including untracked); git still lists deleted but unstaged files, so filter them out. */
 const workspaceFiles = (...patterns: string[]) =>
   execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', ...patterns], { cwd: root, encoding: 'utf8' })
     .split('\n')
-    .filter((file) => file && existsSync(join(root, file)));
+    .filter((file) => file && checked(file) && existsSync(join(root, file)));
 
 const trackedFiles = () =>
   execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
     .split('\n')
-    .filter((file) => file && existsSync(join(root, file)));
+    .filter((file) => file && checked(file) && existsSync(join(root, file)));
 
 const read = (path: string) => ({ path, text: readFileSync(join(root, path), 'utf8') });
 const trackedSet = new Set(trackedFiles());
@@ -88,7 +90,8 @@ const gates: Gate[] = [
         {
           path: '.',
           minTokens: 30,
-          ignore: '**/*.rs,tools/**,.claude/**,AGENTS.md,README.zh-CN.md,docs/reference/zh-CN/**,docs/reference/api.md,docs/guides/**',
+          ignore:
+            '**/*.rs,tools/**,types/**,.claude/**,AGENTS.md,README.zh-CN.md,docs/reference/zh-CN/**,docs/reference/api.md,docs/guides/**',
         },
         { path: 'rust', minTokens: 40 },
       ],

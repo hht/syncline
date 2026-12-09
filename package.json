@@ -39,6 +39,7 @@
   },
   "files": [
     "src",
+    "types",
     "ios",
     "android/build.gradle",
     "android/src",
@@ -50,14 +51,32 @@
   ],
   "exports": {
     "./expo": {
-      "browser": "./src/expo/web.ts",
-      "default": "./src/expo/native.ts"
+      "browser": {
+        "types": "./types/expo/web.d.ts",
+        "default": "./src/expo/web.ts"
+      },
+      "default": {
+        "types": "./types/expo/native.d.ts",
+        "default": "./src/expo/native.ts"
+      }
     },
     "./metro": "./metro.cjs",
-    "./react": "./src/react/index.ts",
-    "./cloudflare": "./src/cloudflare/index.ts",
-    "./cloudflare/jwt": "./src/features/jwt.ts",
-    "./expo/background": "./src/features/background.ts"
+    "./react": {
+      "types": "./types/react/index.d.ts",
+      "default": "./src/react/index.ts"
+    },
+    "./cloudflare": {
+      "types": "./types/cloudflare/index.d.ts",
+      "default": "./src/cloudflare/index.ts"
+    },
+    "./cloudflare/jwt": {
+      "types": "./types/features/jwt.d.ts",
+      "default": "./src/features/jwt.ts"
+    },
+    "./expo/background": {
+      "types": "./types/features/background.d.ts",
+      "default": "./src/features/background.ts"
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.14",

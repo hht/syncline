@@ -1,14 +1,15 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { digestsFile, download, releaseOf } from '../src/prebuilt.mjs';
 import { checkCommitMessage } from './check/commit-message.ts';
-import { androidAbis, iosTargets, pack, stamp, versionMessage, webFiles } from './release.ts';
+import { androidAbis, declare, iosTargets, pack, stamp, versionMessage, webFiles } from './release.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -108,4 +109,83 @@ test('the build wrappers download the assets a release publishes', () => {
   expect(android.match(/reactNativeArchitectures"\) \?: "([^"]+)"/)?.[1]?.split(',')).toEqual(androidAbis);
   expect(android).toMatch(/"libsyncline_native-\$\{it\}\.so"/);
   expect(read('metro.cjs')).toContain(`[${webFiles.map((file) => `'${file}'`).join(', ')}]`);
+});
+
+/**
+ * Installs this package as a release carries it, beside every package this repository installs, into a new project, and returns the
+ * project's directory.
+ */
+function installed() {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  // The compiler names files by their real paths.
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'syncline-integrator-')));
+  const modules = join(project, 'node_modules');
+  mkdirSync(join(modules, 'syncline'), { recursive: true });
+  for (const name of readdirSync(join(root, 'node_modules'))) symlinkSync(join(root, 'node_modules', name), join(modules, name));
+  for (const path of ['package.json', 'src']) cpSync(join(root, path), join(modules, 'syncline', path), { recursive: true });
+  declare(root, join(modules, 'syncline/types'));
+  return { root, project, [Symbol.dispose]: () => rmSync(project, { recursive: true }) };
+}
+
+/** Options stricter than this repository's, without allowImportingTsExtensions, which the declarations must type-check under. */
+const strictest: ts.CompilerOptions = {
+  strict: true,
+  noImplicitReturns: true,
+  noUnusedLocals: true,
+  noUnusedParameters: true,
+  noImplicitOverride: true,
+  noFallthroughCasesInSwitch: true,
+  noPropertyAccessFromIndexSignature: true,
+  noUncheckedIndexedAccess: true,
+  exactOptionalPropertyTypes: true,
+  verbatimModuleSyntax: true,
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.Preserve,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  noEmit: true,
+};
+
+/** Type-checks `files` in the project, returning the errors in them and in Syncline, and the Syncline files the compiler read. */
+function typecheck(project: string, files: string[], options: ts.CompilerOptions) {
+  const program = ts.createProgram(files, { ...strictest, ...options });
+  const ours = (file: string) => !file.includes('/node_modules/') || file.includes('/node_modules/syncline/');
+  const errors = ts
+    .getPreEmitDiagnostics(program)
+    .filter((error) => error.file === undefined || ours(error.file.fileName))
+    .map((error) => `${error.file?.fileName.replace(`${project}/`, '')}: ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`);
+  const read = program
+    .getSourceFiles()
+    .map((file) => file.fileName)
+    .filter((file) => file.includes('/node_modules/syncline/'))
+    .map((file) => file.slice(file.indexOf('/node_modules/syncline/') + '/node_modules/syncline/'.length).replace(/\/.*/, ''));
+  return { errors, read: [...new Set(read)] };
+}
+
+test('a release declares every entry, so an integrator compiling under stricter options than its own reads no source', () => {
+  using installation = installed();
+  const { root, project } = installation;
+  const app = join(project, 'app.ts');
+  writeFileSync(
+    app,
+    [
+      "export * as expo from 'syncline/expo';",
+      "export * as react from 'syncline/react';",
+      "export * as background from 'syncline/expo/background';",
+    ].join('\n'),
+  );
+  // Only the type packages an app has, not the ones this repository's tools install.
+  const device = { jsx: ts.JsxEmit.ReactJSX, lib: ['lib.esnext.d.ts', 'lib.dom.d.ts'], types: ['react'] };
+  expect(typecheck(project, [app], { ...device, customConditions: ['react-native'] })).toEqual({ errors: [], read: ['types'] });
+  expect(typecheck(project, [app], { ...device, customConditions: ['browser'] })).toEqual({ errors: [], read: ['types'] });
+  const worker = join(project, 'worker.ts');
+  writeFileSync(
+    worker,
+    ["export * as cloudflare from 'syncline/cloudflare';", "export * as jwt from 'syncline/cloudflare/jwt';"].join('\n'),
+  );
+  // The lowest lib the README asks for, with the Workers runtime types wrangler generates, without the test Worker's bindings, which import
+  // the repository's source.
+  const generated = readFileSync(join(root, 'test/worker/worker-configuration.d.ts'), 'utf8');
+  const runtime = join(project, 'runtime.d.ts');
+  writeFileSync(runtime, generated.slice(generated.indexOf('// Begin runtime types')));
+  expect(typecheck(project, [runtime, worker], { lib: ['lib.es2024.d.ts'], types: [] })).toEqual({ errors: [], read: ['types'] });
 });
