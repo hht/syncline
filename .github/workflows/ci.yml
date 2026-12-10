@@ -62,3 +62,5 @@ jobs:
         with:
           name: check-logs
           path: .check/*.log
+          # .check is a hidden directory, which the action skips by default
+          include-hidden-files: true
