@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { snapshot } from './staged.ts';
 
 /** A git working tree with `a.ts` and `b.ts` committed, with `run` running git in it. */
@@ -20,19 +20,23 @@ function twoFiles() {
 
 /** The snapshot of `dir`'s index as git's environment `env` names it: its files, and what `git diff HEAD` lists there. */
 function taken(dir: string, env: Record<string, string> = {}) {
-  const saved = { ...process.env };
-  Object.assign(process.env, env);
+  // Stubbed rather than replacing process.env: since Node 26.11 a child spawned without `env` inherits the process's real environment,
+  // not the object process.env holds. Only the snapshot sees `env`: its own commands run without git's environment, as the hook runs them
+  // @see https://github.com/nodejs/node/commit/a0e7141ffca44f6652d21240d01479e969b6c490
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  let made: ReturnType<typeof snapshot>;
   try {
-    const { dir: copy, remove } = snapshot(dir);
-    onTestFinished(() => {
-      remove();
-    });
-    const read = (name: string) => (existsSync(join(copy, name)) ? readFileSync(join(copy, name), 'utf8') : undefined);
-    const changed = execFileSync('git', ['diff', '--name-only', 'HEAD'], { cwd: copy, encoding: 'utf8' }).split('\n').filter(Boolean);
-    return { a: read('a.ts'), b: read('b.ts'), untracked: read('new.ts'), changed };
+    made = snapshot(dir);
   } finally {
-    process.env = saved;
+    vi.unstubAllEnvs();
   }
+  const { dir: copy, remove } = made;
+  onTestFinished(() => {
+    remove();
+  });
+  const read = (name: string) => (existsSync(join(copy, name)) ? readFileSync(join(copy, name), 'utf8') : undefined);
+  const changed = execFileSync('git', ['diff', '--name-only', 'HEAD'], { cwd: copy, encoding: 'utf8' }).split('\n').filter(Boolean);
+  return { a: read('a.ts'), b: read('b.ts'), untracked: read('new.ts'), changed };
 }
 
 test('a snapshot holds the index: staged changes, without unstaged changes or untracked files, leaving the repository as it was', () => {
