@@ -75,6 +75,17 @@ function Workbooks() {
   return data ? `rows:${data.map(({ id }) => id).join(',')}` : 'loading';
 }
 
+/** Lists the workbook whose id `id` names, through a query capturing it. */
+function One({ id }: { id: string }) {
+  const { data } = useQuery((db) => db.select().from(workbook).where(eq(workbook.id, id)));
+  return data ? `rows:${data.map((row) => row.id).join(',')}` : 'loading';
+}
+
+/** Shows whether the provided database is connected. */
+function Status() {
+  return useSyncStatus().connected ? 'online' : 'offline';
+}
+
 test('useQuery renders local rows and re-renders after a write to its table; unmounting drops its cached queries and stops invalidating', async () => {
   const sync = open('app');
   const client = new QueryClient();
@@ -96,10 +107,6 @@ test('useQuery renders local rows and re-renders after a write to its table; unm
 test('useQuery runs again when a value its query captures changes, without any write', async () => {
   const sync = open('app');
   await sync.write((tx) => tx.insert(workbook).values([{ id: 'w1' }, { id: 'w2' }]));
-  function One({ id }: { id: string }) {
-    const { data } = useQuery((db) => db.select().from(workbook).where(eq(workbook.id, id)));
-    return data ? `rows:${data.map((row) => row.id).join(',')}` : 'loading';
-  }
   const rendered = render(new QueryClient(), sync, createElement(One, { id: 'w1' }));
   await vi.waitFor(() => expect(rendered.text()).toBe('rows:w1'));
   rendered.show(sync, createElement(One, { id: 'w2' }));
@@ -140,9 +147,6 @@ test('without a database the subtree still renders, and a hook reading it throws
 
 test('useSyncStatus renders the current status and re-renders when it changes', async () => {
   const sync = open('app');
-  function Status() {
-    return useSyncStatus().connected ? 'online' : 'offline';
-  }
   const rendered = render(new QueryClient(), sync, createElement(Status));
   await vi.waitFor(() => expect(rendered.text()).toBe('offline'));
   sync.report({ connected: true });

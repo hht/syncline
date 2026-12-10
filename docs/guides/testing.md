@@ -2,7 +2,7 @@
 
 English | [简体中文](zh-CN/testing.md)
 
-Run your Worker's tests in the Workers runtime with Cloudflare's Vitest integration. This guide follows the [example tests](../../examples/cloudflare), which use `@cloudflare/vitest-plugin` 1.6.0 and Vitest 4.
+Run your Worker's tests in the Workers runtime with Cloudflare's Vitest integration. This guide follows the [example tests](../../examples/cloudflare), which use `@cloudflare/vitest-plugin` 1.10.3 and Vitest 4.
 
 See [Cloudflare's guide](https://developers.cloudflare.com/workers/testing/vitest-integration/) for installing it.
 

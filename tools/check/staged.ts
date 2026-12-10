@@ -56,7 +56,7 @@ if (import.meta.main) {
     status =
       // Unless CI is set and LEFTHOOK is not, lefthook's install script installs the snapshot's hooks into the repository's, which its
       // worktrees share
-      // @see https://github.com/evilmartians/lefthook/blob/v2.1.14/packaging/registries/npm/lefthook/postinstall.js#L6
+      // @see https://github.com/evilmartians/lefthook/blob/v2.3.1/packaging/registries/npm/lefthook/postinstall.js#L6
       run('pnpm', ['install', '--frozen-lockfile', '--offline', '--silent'], { CI: '1', LEFTHOOK: '0' }) ||
       run(process.execPath, ['tools/check/check.ts', '--changed']);
     // Each gate's log, where pnpm check leaves it

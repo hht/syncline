@@ -8,8 +8,8 @@ steps:
   # The reloaded page starts a new Worker, with no outcome yet.
   - await: { text: { in: { id: outcome }, equals: loaded } }
   - tap: { id: read }
-  - await: { text: { in: { id: outcome }, equals: 'first: a; second: b' }, timeout: 30000 }
+  - await: { text: { in: { id: outcome }, equals: "first: a; second: b" }, timeout: 30000 }
   - tap: { id: open-six }
-  - await: { text: { in: { id: outcome }, matches: '^ok; ok; ok; ok; ok; web keeps at most 5 local databases per site' }, timeout: 30000 }
+  - await: { text: { in: { id: outcome }, matches: "^ok; ok; ok; ok; ok; web keeps at most 5 local databases per site" }, timeout: 30000 }
   - tap: { id: replace }
   - await: { text: { in: { id: outcome }, equals: replaced }, timeout: 30000 }
