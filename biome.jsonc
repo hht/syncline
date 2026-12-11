@@ -5,6 +5,9 @@
   "files": { "includes": ["**", "!types"] },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 140 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
+  // Code blocks in the docs are verbatim excerpts of examples/, indentation included (tools/check/docs.ts), which the Markdown formatter
+  // re-indents; it also pads every table to align its columns.
+  "markdown": { "formatter": { "enabled": false } },
   "linter": {
     "rules": {
       "preset": "recommended",

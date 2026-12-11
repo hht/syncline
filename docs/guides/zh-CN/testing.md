@@ -4,7 +4,7 @@
 
 [English](../testing.md) | 简体中文
 
-用 Cloudflare 的 Vitest 集成，在 Workers 运行时里跑 Worker 的测试。本指南沿用[示例测试](../../../examples/cloudflare)，它们使用 `@cloudflare/vitest-plugin` 1.6.0 和 Vitest 4。
+用 Cloudflare 的 Vitest 集成，在 Workers 运行时里跑 Worker 的测试。本指南沿用[示例测试](../../../examples/cloudflare)，它们使用 `@cloudflare/vitest-plugin` 1.10.3 和 Vitest 4。
 
 安装方法见 [Cloudflare 的指南](https://developers.cloudflare.com/workers/testing/vitest-integration/)。
 

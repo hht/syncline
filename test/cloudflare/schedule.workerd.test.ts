@@ -6,7 +6,7 @@ import { Schedule } from '../../src/cloudflare/schedule.ts';
 import { eachHostile, refusal } from '../support/test-hostile.ts';
 import { fannedOut } from '../worker/test-shared.ts';
 import { alarmAfter, object, online, space, stamp } from '../worker/test-space.ts';
-import type { TestSpace } from '../worker/test-worker.ts';
+import type { TestCabinet, TestSpace } from '../worker/test-worker.ts';
 
 test('executes scheduled callback when due, multiplexes with exports, skips cancelled tasks, and rejects syncline: prefix and lone surrogates', async () => {
   const { name, phone } = await online(1);
@@ -94,6 +94,20 @@ test('unscheduling a task and scheduling it again for the same time in one turn 
   });
   expect(await object(name).alarmAt()).toBe(at);
 });
+
+// A run for a time that sets that same time is never followed by another (workerd #7915): both kinds of space hand the run's time to the
+// schedule. runDurableObjectAlarm passes no time, so the alarm is called as the runtime calls it, with a time after the earliest entry's.
+test.for([
+  ['a private space', () => object(space())],
+  ['a shared space', () => env.CABINET.getByName(`run-time-${space()}`)],
+] as const)('the alarm of %s arms no earlier than a millisecond after the time it ran for', ([, stub]) =>
+  runInDurableObject(stub() as DurableObjectStub<TestSpace | TestCabinet>, async (instance, { storage }) => {
+    instance.remind('timer', Date.now() + 60_000);
+    const scheduledTime = Date.now() + 120_000;
+    await instance.alarm({ scheduledTime, isRetry: false, retryCount: 0 });
+    expect(await storage.getAlarm()).toBe(scheduledTime + 1);
+  }),
+);
 
 test('an actor reset during a chore keeps it scheduled: once the lease expires, the alarm runs it to completion', async () => {
   const { name, phone } = await online(1);

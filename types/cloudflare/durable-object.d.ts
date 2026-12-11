@@ -113,7 +113,7 @@ export declare class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
      * Executes due background upkeep chores, pluggable tasks, and integrator callbacks when an alarm fires.
      * @see https://developers.cloudflare.com/durable-objects/api/alarms/
      */
-    alarm(): Promise<void>;
+    alarm(info?: AlarmInvocationInfo): Promise<void>;
     /**
      * Point-in-time recovery: stages a restore to a bookmark within the last 30 days and aborts the object in the same call, so the
      * restart applies it and closes every connection, which keeps in-flight mutations out of the restored history. Staging and the abort

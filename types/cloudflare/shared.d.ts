@@ -43,7 +43,7 @@ export declare class SynclineSharedSpace<Env = unknown> extends ScheduledObject<
      */
     protected readonly mutate: <R>(write: ServerWrite<R>) => Promise<void>;
     /** Executes due background upkeep chores, fanout redelivery, periodic wakeups, and integrator callbacks. */
-    alarm(): Promise<void>;
+    alarm(info?: AlarmInvocationInfo): Promise<void>;
 }
 /** Broadcast shard Durable Object: bridges hibernatable WebSockets to {@link Broadcast} in memory. */
 export declare class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {

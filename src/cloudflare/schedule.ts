@@ -3,7 +3,8 @@ import { report } from '../listeners.ts';
 
 /**
  * Multiplexes chores and integrator callbacks onto a single Durable Object alarm:
- * rows in _syncline_schedule track execution times and failure counts; the alarm is always set for the earliest due time.
+ * rows in _syncline_schedule track execution times and failure counts; the alarm is always set for the earliest due time, or a millisecond
+ * after the latest alarm run's time if that is later.
  * Chores execute one step per alarm: incomplete chores reschedule immediately, while errors trigger exponential backoff until success.
  * Integrator callbacks run via scheduled, with errors logged without blocking other tasks.
  * @see https://developers.cloudflare.com/durable-objects/api/alarms/
@@ -19,6 +20,8 @@ type Storage = Pick<DurableObjectStorage, 'getAlarm' | 'setAlarm' | 'deleteAlarm
 
 export class Schedule {
   readonly #storage: Storage;
+  /** Time of the latest alarm run, if the runtime gave it: kept after the run, since the runtime ends it only after the handler returns. */
+  #ran: number | undefined;
 
   constructor(storage: Storage) {
     this.#storage = storage;
@@ -99,13 +102,15 @@ export class Schedule {
    * Leases due entries (moving them to the end of the lease, marked leased) rather than deleting them: if the actor resets mid-run,
    * the entry survives and the alarm re-armed on restart runs it again after the lease. The lease is committed before any task runs,
    * since a reset rolls back writes not yet committed, including those of a task that never yields. Scheduling during the run replaces
-   * the lease; an entry is deleted on completion only if it still holds its lease. Then arms the alarm for the next earliest due time.
+   * the lease; an entry is deleted on completion only if it still holds its lease. Then arms the alarm (see arm).
    * An entry whose earlier run never finished may be what reset the object: it runs alone, so the tasks due with it are not cut off
    * again; after resetLimit such runs in a row it waits a day instead and is reported, so a task that never fits resets the object
    * once a day rather than every lease.
+   * `time` is the time of the alarm being run, as the runtime gives it (see arm).
    * @see https://developers.cloudflare.com/durable-objects/api/storage-api/#sync
    */
-  async run(chores: (name: string) => Chore | undefined, scheduled: (name: string) => void | Promise<void>) {
+  async run(chores: (name: string) => Chore | undefined, scheduled: (name: string) => void | Promise<void>, time?: number) {
+    this.#ran = time;
     const now = Date.now();
     const due = this.#storage.sql
       .exec('SELECT name, failures, resets FROM _syncline_schedule WHERE at <= ? ORDER BY resets, name', now)
@@ -148,6 +153,7 @@ export class Schedule {
         }
       }),
     );
+    // Every way out of a run arms: a request arming after the runtime took up the run, before it started, may have set the run's own time.
     await this.arm();
   }
 
@@ -174,12 +180,19 @@ export class Schedule {
     }
   }
 
-  /** Arms the alarm for the earliest entry in _syncline_schedule, or deletes the alarm if none remain. */
+  /**
+   * Arms the alarm for the earliest entry in _syncline_schedule, or deletes the alarm if none remain. Arms no earlier than a millisecond
+   * after the latest run's time: Cloudflare sets a past time to now, and the run for a time that sets that same time, until the runtime
+   * ends it after the handler returns, is never followed by another, leaving the alarm stored but never run. That time is past, so the
+   * floor delays an entry by a millisecond at most and is the same for every call, never moving the alarm later write after write.
+   * @see https://github.com/cloudflare/workerd/issues/7915
+   */
   async arm() {
     const current = await this.#storage.getAlarm();
     // Read after the wait: a later call in the same turn changes the schedule, and its own arm compares against the alarm as it was before this one writes.
     const [row] = this.#storage.sql.exec('SELECT min(at) AS at FROM _syncline_schedule').toArray();
-    const at = row?.at === null || row?.at === undefined ? undefined : Number(row.at);
+    const earliest = row?.at === null || row?.at === undefined ? undefined : Number(row.at);
+    const at = earliest === undefined || this.#ran === undefined ? earliest : Math.max(earliest, this.#ran + 1);
     if (at === undefined) {
       if (current !== null) await this.#storage.deleteAlarm();
     } else if (current !== at) await this.#storage.setAlarm(at);

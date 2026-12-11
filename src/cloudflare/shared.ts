@@ -214,11 +214,12 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
   };
 
   /** Executes due background upkeep chores, fanout redelivery, periodic wakeups, and integrator callbacks. */
-  override async alarm() {
+  override async alarm(info?: AlarmInvocationInfo) {
     await this.timetable.run(
       (name) =>
         this.#upkeep.chore(name) ?? (name === deliverName ? { run: () => this.#redeliver(), retry, failed: () => undefined } : undefined),
       (name) => this.scheduled(name),
+      info?.scheduledTime,
     );
   }
 
@@ -288,11 +289,14 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
   }
 
   /**
-   * Batches alarm wakeups for expiring connections to the next whole minute, capped at 24 hours into the future.
+   * Batches alarm wakeups for expiring connections to the next whole minute after now, capped at 24 hours into the future. Never now or
+   * before: Cloudflare sets a past time to now, and the run for a time that sets that same time is never followed by another, leaving the
+   * alarm stored but never run.
    * @see https://developers.cloudflare.com/durable-objects/platform/pricing/
+   * @see https://github.com/cloudflare/workerd/issues/7915
    */
   async #wakeBy(at: number) {
-    const minute = Math.ceil(Math.min(at, Date.now() + 86_400_000) / 60_000) * 60_000;
+    const minute = Math.ceil(Math.min(Math.max(at, Date.now() + 1), Date.now() + 86_400_000) / 60_000) * 60_000;
     if (this.#alarm === undefined) {
       const stored = await this.ctx.storage.getAlarm();
       // Connections accepted at once all read here: only the first to return records the stored alarm, the others keep what was set since.

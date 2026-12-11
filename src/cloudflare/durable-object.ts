@@ -214,11 +214,12 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
    * Executes due background upkeep chores, pluggable tasks, and integrator callbacks when an alarm fires.
    * @see https://developers.cloudflare.com/durable-objects/api/alarms/
    */
-  override async alarm() {
+  override async alarm(info?: AlarmInvocationInfo) {
     const started = Date.now();
     await this.timetable.run(
       (name) => this.#upkeep.chore(name) ?? this.#chores.chore(name, started),
       (name) => this.scheduled(name),
+      info?.scheduledTime,
     );
   }
 
