@@ -193,3 +193,83 @@ test('an upkeep step that keeps failing is tried again after a minute, then afte
   expect(waits).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
   expect(events).toHaveLength(8);
 });
+
+/**
+ * The alarm as workerd keeps it for a SQLite-backed object: from when the runtime takes up the run for a time until an alarm is set or
+ * deleted, getAlarm reads none; a time before now is set to now; setting the time stored writes nothing and schedules nothing; and the
+ * runtime drops the time it ran, so a run for a time that sets that same time is never followed by another (workerd #7915). `pending` is
+ * the time the runtime runs next, null for none.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/io/actor-sqlite.c%2B%2B#L728-L848
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/io/actor-sqlite.c%2B%2B#L669-L701 for the end of a run
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/io/actor-sqlite.c%2B%2B#L1010-L1112 for taking it up
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/util/sqlite-metadata.c%2B%2B#L23-L33
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/api/actor-state.c%2B%2B#L501
+ * @see https://github.com/cloudflare/workerd/issues/7915
+ */
+function platformSchedule() {
+  const sql = scheduleTable();
+  const alarm = { stored: null as number | null, pending: null as number | null, running: false };
+  const schedule = new Schedule({
+    sql: sql as unknown as Pick<SqlStorage, 'exec'>,
+    getAlarm: async () => (alarm.running ? null : alarm.stored),
+    setAlarm: async (at) => {
+      const time = Math.max(Number(at), Date.now());
+      alarm.running = false;
+      if (time !== alarm.stored) alarm.stored = alarm.pending = time;
+    },
+    deleteAlarm: async () => {
+      alarm.running = false;
+      alarm.stored = alarm.pending = null;
+    },
+    sync: async () => undefined,
+  });
+  /** The runtime takes up the pending run, returning its time. */
+  const take = () => {
+    const time = alarm.pending as number;
+    alarm.pending = null;
+    alarm.running = true;
+    return time;
+  };
+  /** The runtime ends the run, after the handler returns: an alarm still unset since it took up the run is deleted. */
+  const end = () => {
+    if (alarm.running) alarm.stored = null;
+    alarm.running = false;
+  };
+  return { schedule, sql, alarm, take, end };
+}
+
+// Each way work is left due at the time of the run in flight, all within the millisecond that run was set for.
+test.for([
+  'a chore left unfinished',
+  'a write arming while the alarm runs',
+  'a write arming after the runtime took up the run, before it starts',
+  'a write arming after the run returns, before the runtime ends it',
+  'a task due beside one whose run never finished',
+] as const)('%s in the millisecond the alarm was set for arms a time the platform runs', async (path) => {
+  const { schedule, sql, alarm, take, end } = platformSchedule();
+  const write = async () => {
+    schedule.by('write', Date.now());
+    await schedule.arm();
+  };
+  if (path === 'a task due beside one whose run never finished')
+    sql.exec("INSERT INTO _syncline_schedule (name, at, resets) VALUES ('cut', ?, 1), ('beside', ?, 0)", Date.now(), Date.now());
+  else schedule.by(chore, Date.now());
+  await schedule.arm();
+  const time = take();
+  if (path === 'a write arming after the runtime took up the run, before it starts') await write();
+  const step = async () => {
+    if (path === 'a write arming after the run returns, before the runtime ends it') return false;
+    if (path !== 'a write arming while the alarm runs') return true;
+    await write();
+    return false;
+  };
+  await schedule.run(
+    () => ({ run: step, retry: { base: 1000, max: 8000 }, failed: () => undefined }),
+    () => undefined,
+    time,
+  );
+  if (path === 'a write arming after the run returns, before the runtime ends it') await write();
+  end();
+  expect(sql.exec('SELECT min(at) AS at FROM _syncline_schedule').toArray()[0]?.at).toBeLessThanOrEqual(time);
+  expect(alarm.pending).toBe(time + 1);
+});

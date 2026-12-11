@@ -127,6 +127,16 @@ test('a connection expiring before the alarm moves it earlier, and one expiring 
   expect(await alarm()).toBe(minute(soon));
 });
 
+// A past minute is set to now, which may be the time of the alarm in flight: a run for a time that sets that same time is never followed
+// by another (workerd #7915).
+test('a connection whose token expired on its way to the shard wakes it at a minute still to come, not at the minute it expired', async () => {
+  const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
+  const before = Date.now();
+  await connect(shard, Math.floor(before / 60_000) * 60_000 - 60_000);
+  const alarm = await runInDurableObject(shard, (_, state) => state.storage.getAlarm());
+  expect([alarm !== null && alarm > before, Number(alarm) % 60_000]).toEqual([true, 0]);
+});
+
 // Cloudflare bills each setAlarm as a row written, and connections arriving at once often expire in the same minute.
 test('connections expiring in the minute the alarm is already set for write the alarm once', async () => {
   const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
