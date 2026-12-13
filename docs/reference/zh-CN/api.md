@@ -359,10 +359,13 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 #### 云端表
 
-- 云端定义要声明同步表的每一列，存储类型、默认值和主键都要相同。否则对象启动时抛错。
+- 云端定义要声明同步表的每一列，存储类型、默认值和主键都要相同，主键列不能用 `$onUpdate`。否则对象启动时抛错。
+- 云端定义自己声明的外键不生效，不管声明了什么：删除它引用的行，它的行会留下。执行级联的是同步表的外键。
 - 主键列的顺序就是 `primaryKey()` 列出它们的顺序，所以要按 schema 中的顺序列出。
 - 设备永远收不到只在云端的列。只改变只在云端的列的服务端写入，仍会把这一行重新发给设备，所以把经常变化的值放在只有云端才有的表里。
 - 只在云端的列使用 `text()`、`integer()`、`real()` 或 `blob()` 类型。[其他声明在已有的表上会失败](edge-cases.md#类型不常见的只在云端的列在已有的表上会失败)。
+- Syncline 建只在云端的列时不带 `NOT NULL`，所以这种列上的 `.notNull()` 不会拒绝 null。
+- 在云端，表上声明的索引（同步表也一样）Syncline 一个都不建，只建外键列上的索引和桶规则需要的索引。
 
 #### 只读表
 
@@ -454,7 +457,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 返回一个导出器，把 `id` 指向的私有空间复制到 D1 数据库 `db`。`tables` 把每张导出的同步表映射到它的 D1 表：`{ note: 'exported_note' }`。把它传给 `exporters`。
 
-- **D1 表由你自己创建。** 每张表有一个 `space` 列，加上所有同名的同步列，主键是 `space` 加上同步表的主键。同步列不能叫 `space`。`syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` 按 `tables` 保存每个空间的位置。修改 `tables` 后，每个空间从头导出。
+- **D1 表由你自己创建。** 每张表有一个 `space` 列，加上所有同名的同步列，主键是 `space` 加上同步表的主键，主键列不带 `COLLATE`。同步列不能叫 `space`。`syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` 按 `tables` 保存每个空间的位置。修改 `tables` 后，每个空间从头导出。
 - **D1 表缺少某个同步列时，导出失败**，并不断重试，直到你加上这一列。离开同步的列被置为 null。
 - **一个空间只用一个 `d1Exporter` 导出到一个 D1 数据库**，并用 `getByName` 访问空间。见[导出到 D1](../../guides/zh-CN/exports.md#导出到-d1)。
 

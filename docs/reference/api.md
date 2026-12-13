@@ -357,10 +357,13 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 
 #### Cloud tables
 
-- A cloud-side definition declares every column of the synced table with the same storage type and default, and the same primary key. Otherwise the object throws when it starts.
+- A cloud-side definition declares every column of the synced table with the same storage type and default, and the same primary key, with no `$onUpdate` on a key column. Otherwise the object throws when it starts.
+- The foreign keys a cloud-side definition declares are not enforced, whatever they declare: deleting the row one references leaves its rows. Those of the synced table cascade.
 - Key columns take the order `primaryKey()` lists them in, so list them as the schema does.
 - Devices never receive cloud-only columns. A server write that changes only cloud-only columns still sends the row to devices again, so keep values that change often in a table only the cloud has.
 - Give cloud-only columns the types `text()`, `integer()`, `real()`, or `blob()`. [Other declarations fail on existing tables](edge-cases.md#a-cloud-only-column-of-an-unusual-type-fails-on-existing-tables).
+- Syncline creates cloud-only columns without `NOT NULL`, so `.notNull()` on one does not refuse a null.
+- In the cloud, Syncline creates none of the indexes tables declare, synced tables included, only indexes on foreign key columns and those bucket rules need.
 
 #### Read-only tables
 
@@ -452,7 +455,7 @@ Deletes everything the private space `name` stores in the cloud: its rows (inclu
 
 Returns an exporter copying the private space `id` names into the D1 database `db`. `tables` maps each exported synced table to its D1 table: `{ note: 'exported_note' }`. Pass it in `exporters`.
 
-- **Create the D1 tables yourself.** Each has a `space` column and every synced column under its name, keyed by `space` and the synced primary key. A synced column cannot be named `space`. `syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` holds each space's position for its `tables`. Changing `tables` exports each space from scratch.
+- **Create the D1 tables yourself.** Each has a `space` column and every synced column under its name, keyed by `space` and the synced primary key, with no `COLLATE` on the key columns. A synced column cannot be named `space`. `syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT NULL, tables TEXT, position TEXT) WITHOUT ROWID` holds each space's position for its `tables`. Changing `tables` exports each space from scratch.
 - **A synced column the D1 table lacks fails the export**, which retries until you add the column. A column that leaves sync is set to null.
 - **Export a space into a D1 database with one `d1Exporter`**, and reach spaces with `getByName`. See [Export to D1](../guides/exports.md#export-to-d1).
 

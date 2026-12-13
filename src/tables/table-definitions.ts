@@ -2,7 +2,7 @@ import { is, SQL } from 'drizzle-orm';
 import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { foldCase, literal, quote, quoteAll, tableColumns } from '../sqlite/sql.ts';
 import type { Storage } from '../sqlite/storage.ts';
-import { checkDeclared, checkParents, checkPrimaryKey } from './declared.ts';
+import { checkCreatable, checkDeclared, checkParents, checkPrimaryKey } from './declared.ts';
 import { keyColumns } from './keys.ts';
 import { affinityOf, storageTypeOf } from './validation.ts';
 
@@ -141,6 +141,36 @@ function checkKey(table: SQLiteTable, info: Record<string, unknown>[]) {
     );
 }
 
+// Throws if a key column of an existing synced table compares other than byte for byte: devices compare keys byte for byte, as Syncline
+// creates their tables without a collation, so a cloud key comparing otherwise would hold as one row what devices hold as several. The key
+// index keeps rows apart, and the column's own collation decides every other comparison: finding a row, a pull's key range and order. A
+// sole INTEGER key is the rowid, with no index and nothing to collate.
+// @see https://sqlite.org/datatype3.html#collation
+// @see https://sqlite.org/pragma.html#pragma_index_xinfo
+function checkKeyCollation(query: (sql: string) => Record<string, unknown>[], table: SQLiteTable) {
+  const { name, columns } = getTableConfig(table);
+  const [index] = query(`PRAGMA index_list(${quote(name)})`).filter(({ origin }) => origin === 'pk');
+  for (const { name: column, coll, key } of index ? query(`PRAGMA index_xinfo(${quote(String(index.name))})`) : [])
+    if (key === 1 && String(coll).toUpperCase() !== 'BINARY')
+      throw new Error(
+        `Key column ${name}.${String(column)} of a synced table compares by ${String(coll)}: devices compare keys byte for byte, so declare it in a new table without COLLATE`,
+      );
+  const key = keyColumns(table);
+  for (const column of columns.filter((column) => key.includes(column.name) && storageTypeOf(name, column) === 'text'))
+    if (Number(query(collated(name, column.name))[0]?.n) > 0)
+      throw new Error(
+        `Key column ${name}.${column.name} of a synced table is declared with a COLLATE other than BINARY: devices compare keys byte for byte, so declare it in a new table without COLLATE`,
+      );
+}
+
+// Counts, reading no row of `table`, whether `column` compares 'a' equal to 'A' or to 'a ', as the built-in collations other than BINARY
+// (NOCASE, RTRIM) do: a compound SELECT's column takes the collation of its first SELECT's, here the table column's, which no PRAGMA
+// reports (tests hold it on workerd's and the device's SQLite). Text keys only: numbers compare alike under every collation.
+// @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/select.c (sqlite3SubqueryColumnTypes; substExpr keeps the collation in a
+// condition pushed into each SELECT)
+const collated = (table: string, column: string) =>
+  `SELECT count(*) AS n FROM (SELECT ${quote(column)} AS k FROM ${quote(table)} WHERE 0 UNION ALL SELECT 'a') WHERE k IN ('A', 'a ')`;
+
 // Verifies that existing column types match declared types, comparing by storage affinity for synced columns.
 function checkTypes(table: SQLiteTable, info: Record<string, unknown>[], synced: Synced) {
   const stored = new Map(info.map((column) => [String(column.name), String(column.type).toLowerCase()]));
@@ -200,6 +230,7 @@ function defineTable(
   }
   checkCase(query, table, info);
   checkKey(table, info);
+  if (declared) checkKeyCollation(query, table);
   checkTypes(table, info, synced);
   addColumns(query, table, declared, existing, synced);
   return false;
@@ -237,7 +268,10 @@ export function defineTables(
   checkReserved(tables);
   checkDeclared(syncedTables);
   checkParents(syncedTables);
-  for (const table of tables) checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
+  for (const table of tables) {
+    checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
+    checkCreatable(table);
+  }
   const synced: Synced = new Map(
     syncedTables.map((table) => [getTableConfig(table).name, new Set(getTableConfig(table).columns.map(({ name }) => name))]),
   );

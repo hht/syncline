@@ -8,11 +8,13 @@
 
 use crate::error::Error;
 use crate::sql::{quote, quote_all};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::Deserialize;
 use std::fmt;
 
+mod existing;
 pub mod indexes;
+use existing::{Stored, stored_columns};
 use indexes::{missing_indexes, refuse_repeated_indexes, replaced_indexes};
 
 /// How a column is stored in the database.
@@ -155,25 +157,6 @@ fn column_definition(column: &Column, sql_type: &str) -> String {
     format!("{} {sql_type}{default}", quote(&column.name))
 }
 
-/// Column in database: name, SQL type name, 1-based index in primary key (0 if not in primary key).
-struct Stored {
-    name: String,
-    sql_type: String,
-    key: i64,
-}
-
-fn stored_columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<Stored>> {
-    db.prepare(&format!("PRAGMA table_info({})", quote(table)))?
-        .query_map([], |row| {
-            Ok(Stored {
-                name: row.get("name")?,
-                sql_type: row.get("type")?,
-                key: row.get("pk")?,
-            })
-        })?
-        .collect()
-}
-
 /// Defines a table; checks existing tables for unmodified primary key and column types, then adds missing columns.
 fn define_table(db: &Connection, table: &Table, synced: bool) -> Result<(), Error> {
     let stored = stored_columns(db, &table.name)?;
@@ -197,77 +180,11 @@ fn define_table(db: &Connection, table: &Table, synced: bool) -> Result<(), Erro
         ))?;
         return Ok(());
     }
-    check_case(db, &table.name)?;
-    check_column_case(table, &stored)?;
-    check_key(table, &stored)?;
-    check_types(table, &stored)?;
+    existing::check(db, table, &stored)?;
+    if synced {
+        existing::check_key_collation(db, table)?;
+    }
     add_columns(db, table, &stored)
-}
-
-/// Refuses `name` if its table is stored under another case: SQLite table names ignore case, while Syncline compares them as given.
-///
-/// # Errors
-/// `Error::Failed` if stored under another case; `Error::Sql` on read failure.
-fn check_case(db: &Connection, name: &str) -> Result<(), Error> {
-    let sql = "SELECT name FROM pragma_table_list WHERE schema = 'main' AND name = ? COLLATE NOCASE";
-    match db.query_row(sql, [name], |row| row.get::<_, String>(0)).optional()? {
-        Some(stored) if stored != name => Err(Error::Failed(format!(
-            "{name} is stored as {stored}: table names ignore case, so declare the stored name or choose another"
-        ))),
-        _ => Ok(()),
-    }
-}
-
-/// Refuses a declared column stored under another case: SQLite column names ignore case, while Syncline compares them as given, so the
-/// column would be added again and refused as a duplicate.
-fn check_column_case(table: &Table, stored: &[Stored]) -> Result<(), Error> {
-    for column in &table.columns {
-        if let Some(existing) = stored
-            .iter()
-            .find(|existing| existing.name.eq_ignore_ascii_case(&column.name) && existing.name != column.name)
-        {
-            return Err(Error::Failed(format!(
-                "{}.{} is stored as {}: column names ignore case, so declare the stored name or choose another",
-                table.name, column.name, existing.name
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Existing table primary key must match declaration: SQLite cannot alter table primary keys; writing or scanning with mismatched primary keys leads to errors or omitted rows.
-fn check_key(table: &Table, stored: &[Stored]) -> Result<(), Error> {
-    let mut key: Vec<&Stored> = stored.iter().filter(|column| column.key > 0).collect();
-    key.sort_by_key(|column| column.key);
-    let key: Vec<&str> = key.iter().map(|column| column.name.as_str()).collect();
-    if key == table.key {
-        return Ok(());
-    }
-    Err(Error::Failed(format!(
-        "primary key of {} changed (database has {}, declared has {}): primary keys cannot change: when the columns are the same, list them in primaryKey() in the stored order, otherwise use a new table",
-        table.name,
-        key.join(", "),
-        table.key.join(", ")
-    )))
-}
-
-/// Existing column types must match declaration (compared by storage class; database text(20) and declared text store identically): SQLite cannot alter column types, STRICT tables reject new types.
-fn check_types(table: &Table, stored: &[Stored]) -> Result<(), Error> {
-    for column in &table.columns {
-        let Some(existing) = stored.iter().find(|existing| existing.name == column.name) else {
-            continue;
-        };
-        if Storage::of(&existing.sql_type) != Some(column.storage) {
-            return Err(Error::Failed(format!(
-                "type of {}.{} changed (database has {}, declared has {}): column types cannot change; use a new table",
-                table.name,
-                column.name,
-                existing.sql_type.to_lowercase(),
-                column.storage
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Adds missing columns to existing table. Non-null columns must provide a non-null fixed default: tables omit NOT NULL in DDL, so SQLite does not enforce it (nor allow adding such columns),
@@ -450,6 +367,53 @@ mod tests {
             "primary key of pair changed (database has left, right, declared has left): primary keys cannot change: when the columns are the same, list them in primaryKey() in the stored order, otherwise use a new table"
         );
         define(&db, &declared(json!([pair()])), &[]).unwrap();
+    }
+
+    // The cloud compares keys byte for byte, as Syncline creates its tables: a device key comparing otherwise would hold as one row what
+    // the cloud holds as several. @see <https://sqlite.org/datatype3.html#collation>
+    #[test]
+    fn existing_synced_key_comparing_other_than_byte_for_byte_fails_on_define_and_a_local_only_one_does_not() {
+        for (schema, table, column, collation) in [
+            (
+                "CREATE TABLE workbook (id TEXT COLLATE NOCASE PRIMARY KEY, title TEXT, done INTEGER)",
+                workbook(),
+                "workbook.id",
+                "NOCASE",
+            ),
+            (
+                "CREATE TABLE workbook (id TEXT, title TEXT, done INTEGER, PRIMARY KEY (id COLLATE RTRIM)) WITHOUT ROWID",
+                workbook(),
+                "workbook.id",
+                "RTRIM",
+            ),
+            (
+                r#"CREATE TABLE pair ("left" TEXT, "right" TEXT COLLATE NOCASE, PRIMARY KEY ("left", "right"))"#,
+                pair(),
+                "pair.right",
+                "NOCASE",
+            ),
+        ] {
+            let db = opened(schema);
+            assert_eq!(
+                incompatible(&db, json!([table])),
+                format!(
+                    "key column {column} of a synced table compares by {collation}: the cloud compares keys byte for byte, so declare it in a new table without COLLATE"
+                )
+            );
+            define(&db, &[], &declared(json!([table]))).unwrap();
+        }
+        // The key index can compare byte for byte while the column, which every other comparison follows, does not.
+        for collation in ["NOCASE", "RTRIM"] {
+            let db = opened(&format!(
+                "CREATE TABLE workbook (id TEXT COLLATE {collation}, title TEXT, done INTEGER, PRIMARY KEY (id COLLATE BINARY)) WITHOUT ROWID"
+            ));
+            assert_eq!(
+                incompatible(&db, json!([workbook()])),
+                "key column workbook.id of a synced table is declared with a COLLATE other than BINARY: the cloud compares keys byte for byte, so declare it in a new table without COLLATE"
+            );
+        }
+        let db = opened("CREATE TABLE workbook (id TEXT COLLATE BINARY PRIMARY KEY, title TEXT COLLATE NOCASE, done INTEGER)");
+        define(&db, &declared(json!([workbook()])), &[]).unwrap();
     }
 
     #[test]

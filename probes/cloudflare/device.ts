@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
+import { framesType, unframe } from '../../src/protocol/frames.ts';
 import { bearer, type Chunk, type Op, type Poke, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
-import { untilJson, wranglerBin } from './deploy.ts';
+import { wranglerBin } from './deploy.ts';
 
 /**
  * Simulates a client device for probes: performs full HTTP pulls, connects via WebSocket,
@@ -9,19 +10,34 @@ import { untilJson, wranglerBin } from './deploy.ts';
  * Out of scope: what is probed or how the Worker is deployed.
  */
 
-/** Performs a full HTTP pull, chaining chunks to the final chunk with combined patches, using POST with request body for private spaces. */
+/** Requests a pull answer, as a body of frames: a freshly deployed Worker answers otherwise until its route is live. */
+async function answer(url: string, token: string, cursor: string | undefined) {
+  for (let tries = 1; ; tries += 1) {
+    const response = await fetch(pullURL(url), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cookie: null, ...(cursor !== undefined && { cursor }) }),
+    });
+    if (response.headers.get('Content-Type') === framesType && response.body !== null) return response.body;
+    const text = await response.text();
+    if (tries === 30) throw new Error(`Expected a pull answer: ${response.status} ${text.slice(0, 200)}`);
+    await sleep(2000);
+  }
+}
+
+/** Performs a full HTTP pull, chaining chunks to the final poke with combined patches, using POST with request body for private spaces. */
 export async function pull(url: string, token: string): Promise<Poke> {
   const patch: Op[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const result = (await untilJson(pullURL(url), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cookie: null, ...(cursor !== undefined && { cursor }) }),
-    })) as Poke | Chunk;
-    patch.push(...result.patch);
-    if ('cookie' in result) return { ...result, patch };
-    cursor = result.next;
+    const before = cursor;
+    for await (const text of unframe(await answer(url, token, cursor))) {
+      const result = JSON.parse(text) as Poke | Chunk;
+      patch.push(...result.patch);
+      if ('cookie' in result) return { ...result, patch };
+      cursor = result.next;
+    }
+    if (cursor === before) throw new Error('Pull answer ended without moving on');
   }
 }
 

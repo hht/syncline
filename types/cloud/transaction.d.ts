@@ -29,7 +29,8 @@ export type ServerWrite<R> = (tx: Transaction) => R extends PromiseLike<unknown>
 /**
  * Reports touched table names and primary keys to changed on insert and update (for the cloud to record modified rows).
  *
- * Reported keys use the values returned from RETURNING, as stored, ensuring touched rows are recorded identically to pushed device mutations.
+ * Reported keys are the given keys mapped to their stored values, or read back by RETURNING when a key is an SQL expression, ensuring touched
+ * rows are recorded identically to pushed device mutations.
  * Deletions are batched in pending until the next read/write or until flush is called, then passed to deleting as an array per table
  * (for cascading deletes and commit recording).
  * When deleting handles the batch, it returns true; otherwise rows are deleted individually here.

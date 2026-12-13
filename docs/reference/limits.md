@@ -10,6 +10,7 @@ Read [Schema](#schema) and [Writes](#writes) before you design your tables. Each
 
 - Columns can store integers, reals, and text.
 - BLOB, bigint, and numeric columns are not supported.
+- A custom type declares a type only, such as `text`, in cloud tables too. Syncline creates each column with its type alone, so a type that also declares a `COLLATE`, `CHECK`, `DEFAULT`, or another constraint is not supported. To compare ignoring case, write `COLLATE NOCASE` in your queries.
 - A column cannot change its storage type later.
 - A non-null column added to an existing table needs a constant default.
 - These rules apply to local-only tables too.
@@ -31,12 +32,15 @@ Breaking a rule throws when the app opens the database, except a table or column
 
 - Every table needs a primary key, local-only tables included.
 - Give every row of a synced table a primary key no other device will produce, such as a UUID. SQLite fills in a missing integer key only in local-only tables, and `autoIncrement` is allowed only there.
+- A key column of a synced table, or of a cloud table replacing one, cannot take `$onUpdate`, which would change the key on each update. A custom type's `toDriver` must give the same value each time for the same input; otherwise devices may never receive a row a server write gives.
 - A foreign key can point only at the primary key of a synced table in the same space.
+- Deleting a row of a synced table deletes the rows of synced tables referencing it. So does changing its primary key, which deletes the row and inserts another; rows the same `write` points at the new key stay. A foreign key of a synced table declaring an `onDelete` or `onUpdate` other than `'cascade'` throws when the app opens the database, and in the cloud the object throws when it starts. A foreign key of a local-only or cloud-only table does nothing: deleting the row it references leaves its rows. Neither does one a cloud table replacing a synced table declares, whatever its action: the synced table's foreign keys cascade.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
 - The primary key of a synced row takes at most 512 bytes encoded as JSON (UTF-8).
 - A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.
+- Devices and the cloud compare the keys of synced tables byte for byte. In an existing synced table, such as one you created yourself, a `COLLATE` other than `BINARY` on a key column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts. A cascading delete matches foreign key columns byte for byte too, and a bucket its columns, whatever their `COLLATE`; on a column whose `COLLATE` is not `BINARY`, either reads the whole table.
 
-An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table, or `$onUpdate` on its key column, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A foreign key to another column fails opening the space: `downloadError` is set, and for the private space `waitForReady()` and `sync()` reject too. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
@@ -48,7 +52,8 @@ A primary key that is too long fails the write with `ValidationError`.
 
 ### Indexes and defaults
 
-- Unique, partial, and expression indexes are not supported.
+- Partial and expression indexes are not supported.
+- `unique()`, `.unique()`, unique indexes, `check()`, and generated columns are not supported, as Syncline creates tables without them. A uniqueness of exactly the primary key's columns is allowed, as the key keeps them unique; Syncline creates no index for it, so declare an `index()` to look rows up by its column order. In the cloud, a table declaring one of the others, cloud-only tables included, makes the object throw when it starts.
 - Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
 - Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 

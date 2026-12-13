@@ -4,7 +4,8 @@ import { foldCase } from '../sqlite/sql.ts';
 import { keyColumns } from './keys.ts';
 import { affinityOf, checkDefault, storageTypeOf } from './validation.ts';
 
-// Which table declarations Syncline accepts: names, primary keys, storage types, and foreign keys, checked before any table is created.
+// Which table declarations Syncline accepts: names, primary keys, storage types, foreign keys, and nothing Syncline would not create or
+// sync would not carry out, checked before any table is created.
 // What it must not know: which values a row may hold.
 
 /**
@@ -69,10 +70,82 @@ function checkCounted(table: string, column: SQLiteColumn) {
 }
 
 /**
+ * Throws for what a table declares that Syncline does not create, so that it would silently not hold: a column type holding more than a
+ * type name (a collation or a constraint), a generated column, a check, and a unique column, constraint, or index. Synced and local-only
+ * columns are created with their storage type alone, cloud-only columns with their type, and no table with these constraints; a cloud
+ * table gets no declared index.
+ * @see https://sqlite.org/lang_createtable.html#column_definitions
+ */
+export function checkCreatable(table: SQLiteTable) {
+  const { name, columns, checks, uniqueConstraints, indexes } = getTableConfig(table);
+  for (const column of columns) {
+    const type = column.getSQLType();
+    // A type name is words, then up to two numbers in parentheses, none of the words opening a constraint or a collation; SQLite stores
+    // anything else otherwise than written (quotes, comments, and outer spaces dropped), or reads it as more than a type. It also drops a
+    // trailing `always` from a type of 16 characters or more, read as the start of GENERATED ALWAYS.
+    // @see https://sqlite.org/syntax/type-name.html
+    // @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/build.c (sqlite3AddColumn)
+    if (
+      /always$/i.test(type) ||
+      !/^(?:[A-Za-z_]\w*(?: +[A-Za-z_]\w*)*(?: *\( *[+-]?\d+(?:\.\d+)? *(?:, *[+-]?\d+(?:\.\d+)? *)?\))?)?$/.test(type) ||
+      /\b(?:CONSTRAINT|PRIMARY|NOT|NULL|UNIQUE|CHECK|DEFAULT|COLLATE|REFERENCES|GENERATED|AS)\b/i.test(type)
+    )
+      throw new Error(
+        `Column ${name}.${column.name} is ${type}: Syncline creates the column with its type alone, so declare a type only, and compare with COLLATE in queries`,
+      );
+    if (column.generated) throw new Error(`Column ${name}.${column.name} is generated: Syncline creates it as a plain column`);
+  }
+  const [check] = checks;
+  if (check) throw new Error(`Table ${name} declares check ${check.name}: Syncline creates tables without checks`);
+  const key = keyColumns(table);
+  // The key's own columns declared unique again, in any order, are unique as the key.
+  const [unique] = [
+    ...columns.filter((column) => column.isUnique).map((column) => [column.name]),
+    ...uniqueConstraints.map((constraint) => constraint.columns.map((column) => column.name)),
+    ...indexes
+      .filter(({ config }) => config.unique)
+      .map(({ config }) => config.columns.map((column) => ('name' in column ? column.name : 'an expression'))),
+  ].filter((names) => !(new Set(names).size === key.length && names.every((column) => key.includes(column))));
+  if (unique)
+    throw new Error(`Table ${name} declares (${unique.join(', ')}) unique: Syncline creates tables with only the primary key unique`);
+}
+
+/**
+ * Throws for a foreign key of a synced table declaring an action other than cascade: a deleted synced row deletes the synced rows
+ * referencing it on both ends, and a key changed on a device is a deleted row and another, whatever the declaration says.
+ */
+function checkActions(table: SQLiteTable) {
+  const { name, foreignKeys } = getTableConfig(table);
+  for (const foreignKey of foreignKeys) {
+    const columns = foreignKey.reference().columns.map((column) => column.name);
+    for (const action of ['onDelete', 'onUpdate'] as const)
+      if (foreignKey[action] !== undefined && foreignKey[action] !== 'cascade')
+        throw new Error(
+          `Foreign key ${name}.${columns.join(', ')} declares ${action} ${foreignKey[action]}: Syncline deletes the synced rows referencing a deleted row or a changed key, so leave ${action} out or declare cascade`,
+        );
+  }
+}
+
+/**
+ * Throws for a key column of a synced table, or of the cloud table replacing one, taking `$onUpdate`: Drizzle sets it on every update and
+ * upsert, so the key a server write records as its own, the one it was given, would not be the key stored, and devices would never
+ * receive the row.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/dialect.ts (buildUpdateSet)
+ */
+export function checkUpdated(table: SQLiteTable) {
+  const { name, columns } = getTableConfig(table);
+  const key = keyColumns(table);
+  for (const column of columns)
+    if (key.includes(column.name) && column.onUpdateFn !== undefined)
+      throw new Error(`Key column ${name}.${column.name} takes $onUpdate: a synced key identifies its row, so it cannot change on update`);
+}
+
+/**
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
- * Tables are synced tables, which must not use autoIncrement nor a default their own rules refuse, unless `localOnly` says they stay on the device.
+ * Tables are synced tables, which must not use autoIncrement, a default their own rules refuse, `$onUpdate` on a key column, nor a foreign
+ * key action but cascade, unless `localOnly` says they stay on the device. No table declares what Syncline would not create.
  * @see https://sqlite.org/json1.html#path_arguments
  * @see https://tc39.es/ecma262/#sec-ordinaryownpropertykeys
  * @see https://sqlite.org/sessionintro.html
@@ -95,6 +168,11 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
         checkDefault(name, column);
       }
     }
+    if (!localOnly) {
+      checkUpdated(table);
+      checkActions(table);
+    }
+    checkCreatable(table);
     checkReferences(table);
   }
 }

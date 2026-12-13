@@ -227,9 +227,11 @@ export class Buckets {
       return [
         {
           bucket,
+          // Byte for byte, as bucket IDs compare, whatever collation a column of a table the integrator created has.
+          // @see https://sqlite.org/datatype3.html#assigning_collating_sequences_from_sql
           where: memberWhere(
             member,
-            member.by.map((column) => `${quote(column)} = ?`),
+            member.by.map((column) => `${quote(column)} COLLATE BINARY = ?`),
           ),
           bindings: params,
           fixed: new Map(member.by.map((column, index) => [column, params[index]])),

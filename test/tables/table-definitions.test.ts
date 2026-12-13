@@ -10,7 +10,6 @@ import {
   type SQLiteTable,
   sqliteTable,
   text,
-  uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
@@ -105,11 +104,9 @@ test('device: adds missing columns to existing tables while preserving existing 
 });
 
 test('device: rejects unsupported index and default configurations at schema initialization', () => {
-  const unique = sqliteTable('a', { id: text().primaryKey(), code: text() }, (table) => [uniqueIndex('a.code').on(table.code)]);
   const partial = sqliteTable('c', { id: text().primaryKey(), code: text() }, (table) => [index('c.code').on(table.code).where(sql`1`)]);
   const expression = sqliteTable('b', { id: text().primaryKey(), at: integer().default(sql`(unixepoch())`) });
   const computed = sqliteTable('d', { id: text().primaryKey(), code: text() }, (table) => [index('d.code').on(sql`lower(${table.code})`)]);
-  expect(() => open().define([unique])).toThrow('UNIQUE');
   expect(() => open().define([partial])).toThrow('WHERE');
   expect(() => open().define([computed])).toThrow(
     'Table d index d.code uses an expression, which is not supported; index column names directly',

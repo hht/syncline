@@ -17,7 +17,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 
 - `space` holds the space's name.
 - Every synced column of the table keeps its name. A synced column cannot be named `space`: it fails the export.
-- The primary key must be `space` followed by the synced primary key, with no other unique index.
+- The primary key must be `space` followed by the synced primary key, with no other unique index and no `COLLATE` on its columns. Under `NOCASE`, keys `a` and `A` would share one D1 row, which a write of either overwrites and a delete of either removes.
 - Leave the other columns nullable: a column leaving sync is set to null, and SQLite cannot drop `NOT NULL` from a column.
 - Declare no foreign keys between exported tables. D1 enforces them, and an export writes tables in name order, so a row may arrive before the row it references.
 - Create a table `WITHOUT ROWID` when its rows stay under about 1,000 bytes: it keeps each row once, by its primary key, so adding a row bills 1 row written rather than 2.

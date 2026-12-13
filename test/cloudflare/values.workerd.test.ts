@@ -10,7 +10,8 @@ import { bindings, bound } from '../support/test-bindings.ts';
 import { item, itemRow, problems, readBack, valueTables } from '../support/test-values.ts';
 import { object, space } from '../worker/test-space.ts';
 
-// Server writes on Durable Object SQL: values read back as written, or the write throws, including text starting with U+FEFF.
+// Server writes on Durable Object SQL: values read back as written, or the write throws, including text starting with U+FEFF and a key
+// holding a NUL.
 // Bound values follow {@link bindings}.
 
 test('server writes on Durable Object SQL: values read back unchanged, or the write throws', async () => {
@@ -35,6 +36,13 @@ test('server writes on Durable Object SQL: values read back unchanged, or the wr
       { numRuns: 100 },
     );
     expect(storage.sql.exec('SELECT ? AS value', '\uFEFFa').toArray()).toEqual([{ value: '\uFEFFa' }]);
+    // A written row is recorded under the key the write gave, so a key must be stored as given, a NUL in it included.
+    db.delete(item).run();
+    const { patch } = cloud.mutate((tx) => tx.insert(item, { id: 'a\0b' }));
+    expect([patch.map((change) => ('key' in change ? change.key : change)), db.select({ id: item.id }).from(item).all()]).toEqual([
+      [{ id: 'a\0b' }],
+      [{ id: 'a\0b' }],
+    ]);
   });
 });
 

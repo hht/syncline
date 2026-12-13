@@ -73,6 +73,24 @@ test('table names ignore case in Durable Object SQLite: another case is refused,
   });
 });
 
+// Durable Object SQLite permits only some PRAGMAs: reading a key's collation must pass them.
+test('a synced key comparing other than byte for byte is refused in Durable Object SQLite, and one comparing byte for byte is not', async () => {
+  const { name } = await online(1);
+  await runInDurableObject(object(name), (_: TestSpace, state) => {
+    state.storage.sql.exec('CREATE TABLE cased (id TEXT COLLATE NOCASE PRIMARY KEY) WITHOUT ROWID');
+    state.storage.sql.exec('CREATE TABLE plain (id TEXT PRIMARY KEY) WITHOUT ROWID');
+    state.storage.sql.exec('CREATE TABLE column (id TEXT COLLATE NOCASE, PRIMARY KEY (id COLLATE BINARY)) WITHOUT ROWID');
+    const storage = state.storage as unknown as Storage;
+    expect(() => defineTables(storage, [sqliteTable('cased', { id: text().primaryKey() })])).toThrow(
+      'Key column cased.id of a synced table compares by NOCASE',
+    );
+    expect(() => defineTables(storage, [sqliteTable('column', { id: text().primaryKey() })])).toThrow(
+      'Key column column.id of a synced table is declared with a COLLATE other than BINARY',
+    );
+    defineTables(storage, [sqliteTable('plain', { id: text().primaryKey() })]);
+  });
+});
+
 type Make = (options?: Partial<ConstructorParameters<typeof Upkeep>[5]>, indexes?: string[]) => Upkeep;
 type Query = (text: string, ...bindings: unknown[]) => Record<string, unknown>[];
 

@@ -19,7 +19,7 @@ CREATE TABLE syncline_export_position (space TEXT PRIMARY KEY, epoch INTEGER NOT
 
 - `space` 存空间的名字。
 - 表的每个同步列保持原名。同步列不能叫 `space`：这会让导出失败。
-- 主键必须是 `space` 加上同步表的主键，且没有其他唯一索引。
+- 主键必须是 `space` 加上同步表的主键，没有其他唯一索引，主键列也不带 `COLLATE`。用 `NOCASE` 时，主键 `a` 和 `A` 会共用 D1 里的一行：写入其中任一个都会覆盖这一行，删除其中任一个都会删掉它。
 - 其他列都要允许 null：离开同步的列会被置为 null，而 SQLite 不能去掉列上的 `NOT NULL`。
 - 导出的表之间不要声明外键。D1 会强制外键，而导出按表名顺序写入，一行可能先于它引用的行到达。
 - 行不超过约 1,000 字节的表用 `WITHOUT ROWID` 建：表按主键只存一份行，新增一行计 1 次写入，而不是 2 次。
