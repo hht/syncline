@@ -28,17 +28,18 @@ export type TableDefinition = {
   foreignKeys: ReturnType<typeof foreignKeysOf>;
 };
 
-// Resolves declared table indexes, requiring column indexes without a condition; {@link checkDeclared} refuses unique ones.
+// Resolves declared table indexes, requiring column indexes without a condition. A unique index is one on the key's columns, the only
+// one {@link checkDeclared} accepts, which the key's own index already is, so none is created.
 function declaredIndexes(table: SQLiteTable): Index[] {
   const { name, indexes } = getTableConfig(table);
-  return indexes.map(({ config }) => {
+  return indexes.flatMap(({ config }) => {
     const columns = config.columns.map((column) => {
       if (is(column, SQL))
         throw new Error(`Table ${name} index ${config.name} uses an expression, which is not supported; index column names directly`);
       return column.name;
     });
     if (config.where) throw new Error(`Table ${name} index ${config.name} has a WHERE clause, which is not supported`);
-    return { name: config.name, columns };
+    return config.unique ? [] : [{ name: config.name, columns }];
   });
 }
 

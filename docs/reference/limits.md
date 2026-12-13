@@ -52,8 +52,8 @@ A primary key that is too long fails the write with `ValidationError`.
 
 ### Indexes and defaults
 
-- Unique, partial, and expression indexes are not supported.
-- `unique()`, `.unique()`, `check()`, and generated columns are not supported, as Syncline creates tables without them. In the cloud, a table declaring one or a unique index, cloud-only tables included, makes the object throw when it starts.
+- Partial and expression indexes are not supported.
+- `unique()`, `.unique()`, unique indexes, `check()`, and generated columns are not supported, as Syncline creates tables without them. A uniqueness of exactly the primary key's columns is allowed, as the key keeps them unique; Syncline creates no index for it, so declare an `index()` to look rows up by its column order. In the cloud, a table declaring one of the others, cloud-only tables included, makes the object throw when it starts.
 - Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
 - Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 

@@ -98,16 +98,16 @@ export function checkCreatable(table: SQLiteTable) {
   const [check] = checks;
   if (check) throw new Error(`Table ${name} declares check ${check.name}: Syncline creates tables without checks`);
   const key = keyColumns(table);
-  const unique = [
-    // A sole key column declared unique again is unique as the key.
-    ...columns.filter((column) => column.isUnique && !(key.length === 1 && key[0] === column.name)).map((column) => column.name),
-    ...uniqueConstraints.map((constraint) => constraint.columns.map((column) => column.name).join(', ')),
+  // The key's own columns declared unique again, in any order, are unique as the key.
+  const [unique] = [
+    ...columns.filter((column) => column.isUnique).map((column) => [column.name]),
+    ...uniqueConstraints.map((constraint) => constraint.columns.map((column) => column.name)),
     ...indexes
       .filter(({ config }) => config.unique)
-      .map(({ config }) => config.columns.map((column) => ('name' in column ? column.name : 'an expression')).join(', ')),
-  ];
-  if (unique.length > 0)
-    throw new Error(`Table ${name} declares (${unique[0]}) unique: Syncline creates tables with only the primary key unique`);
+      .map(({ config }) => config.columns.map((column) => ('name' in column ? column.name : 'an expression'))),
+  ].filter((names) => !(new Set(names).size === key.length && names.every((column) => key.includes(column))));
+  if (unique)
+    throw new Error(`Table ${name} declares (${unique.join(', ')}) unique: Syncline creates tables with only the primary key unique`);
 }
 
 /**

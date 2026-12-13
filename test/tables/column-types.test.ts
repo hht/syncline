@@ -13,6 +13,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
+import { deviceDefinitions } from '../../src/tables/device-definitions.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device } from '../support/test-device.ts';
 import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
@@ -64,7 +65,7 @@ test('rejects a column type declaring more than a type wherever the table is dec
   }
 });
 
-test('rejects a generated column, a check, and a unique column, constraint, or index wherever the table is declared, but a unique key', () => {
+test('rejects a generated column, a check, and a unique column, constraint, or index wherever the table is declared', () => {
   const columns = () => ({ id: text().primaryKey(), a: text(), b: text() });
   refused(
     sqliteTable('memo', { ...columns(), c: text().generatedAlwaysAs(sql`a || b`) }),
@@ -88,16 +89,46 @@ test('rejects a generated column, a check, and a unique column, constraint, or i
     sqliteTable('memo', columns(), (table) => [uniqueIndex('memo_a').on(sql`lower(${table.a})`)]),
     `Table memo declares (an expression) ${uniqueness}`,
   );
+  const indexed = sqliteTable('memo', columns(), (table) => [index('memo_a').on(table.a)]);
+  new Device(deviceStorage(), [indexed]).close();
+  defineTables(cloudStorage(), [indexed]);
+});
+
+// The key's own columns declared unique again, in any order, are unique as the key, whose index keeps them so.
+test("accepts a uniqueness of exactly the key's columns, creating no index for it, and rejects any other on a composite key", () => {
+  const uniqueness = 'unique: Syncline creates tables with only the primary key unique';
+  const paired = () => ({ a: text(), b: text(), c: text() });
+  for (const [table, columns] of [
+    [sqliteTable('memo', paired(), (table) => [primaryKey({ columns: [table.a, table.b] }), unique().on(table.a)]), 'a'],
+    [
+      sqliteTable('memo', paired(), (table) => [primaryKey({ columns: [table.a, table.b] }), unique().on(table.a, table.b, table.c)]),
+      'a, b, c',
+    ],
+    [
+      sqliteTable('memo', paired(), (table) => [primaryKey({ columns: [table.a, table.b] }), uniqueIndex('aa').on(table.a, table.a)]),
+      'a, a',
+    ],
+  ] as const)
+    refused(table, `Table memo declares (${columns}) ${uniqueness}`);
+  const keyedTwice = sqliteTable('memo', { a: text(), b: text() }, (table) => [
+    primaryKey({ columns: [table.a, table.b] }),
+    uniqueIndex('ab').on(table.b, table.a),
+  ]);
   for (const keyed of [
     sqliteTable('memo', { id: text().primaryKey().unique(), a: text() }),
     sqliteTable('memo', { id: text().unique(), a: text() }, (table) => [primaryKey({ columns: [table.id] })]),
+    sqliteTable('memo', { id: text().primaryKey(), a: text() }, (table) => [unique().on(table.id)]),
+    keyedTwice,
   ]) {
     new Device(deviceStorage(), [keyed]).close();
     defineTables(cloudStorage(), [keyed]);
   }
-  const indexed = sqliteTable('memo', columns(), (table) => [index('memo_a').on(table.a)]);
-  new Device(deviceStorage(), [indexed]).close();
-  defineTables(cloudStorage(), [indexed]);
+  const partial = sqliteTable('memo', { id: text().primaryKey() }, (table) => [uniqueIndex('p').on(table.id).where(sql`id > 'a'`)]);
+  expect(() => new Device(deviceStorage(), [partial])).toThrow('Table memo index p has a WHERE clause, which is not supported');
+  // The key's own index keeps them unique already, so a device creates no other.
+  const storage = deviceStorage();
+  storage.define(deviceDefinitions([keyedTwice]));
+  expect(storage.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'ab'").toArray()).toEqual([]);
 });
 
 // A deleted synced row deletes the synced rows referencing it, and a changed key deletes the row it was, on both ends: any other action a
