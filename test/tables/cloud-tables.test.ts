@@ -103,3 +103,25 @@ test('indexes the foreign keys of the schema and of the cloud table, whichever d
     'CREATE INDEX IF NOT EXISTS "child.parent_id" ON "child" ("parent_id")',
   ]);
 });
+
+// A server update or upsert sets every $onUpdate column, so a replacing cloud table's key column taking one would change the key a write
+// records as its own. Its own foreign keys do nothing, as cascades follow the schema, so any action they declare is let be.
+test('rejects a key column taking $onUpdate in a cloud table replacing a synced table, and lets its foreign keys declare any action', () => {
+  const parent = sqliteTable('parent', { id: text().primaryKey() });
+  const note = sqliteTable('note', { id: text().primaryKey(), parent: text().references(() => parent.id) });
+  const updated = sqliteTable('note', {
+    id: text()
+      .primaryKey()
+      .$onUpdate(() => 'next'),
+    parent: text(),
+  });
+  expect(() => cloudTables([parent, note], [updated])).toThrow(
+    'Key column note.id takes $onUpdate: a synced key identifies its row, so it cannot change on update',
+  );
+  const acting = sqliteTable('note', {
+    id: text().primaryKey(),
+    parent: text().references(() => parent.id, { onDelete: 'set null' }),
+    owner: text().references(() => parent.id, { onDelete: 'restrict' }),
+  });
+  defineTables(cloudStorage(), cloudTables([parent, note], [acting]), [parent, note]);
+});

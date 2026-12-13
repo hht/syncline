@@ -1,4 +1,5 @@
 import { getTableConfig, type SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { checkUpdated } from './declared.ts';
 import { keyColumns } from './keys.ts';
 import { defaultOf, tableName } from './table-definitions.ts';
 import { storageTypeOf } from './validation.ts';
@@ -50,14 +51,16 @@ function checkStoredAlike(name: string, table: SQLiteTable, declared: SQLiteTabl
 /**
  * Combines synced tables with cloud tables: a cloud table replaces the synced table of the same name, and the others are cloud-only.
  * Throws unless each replacing cloud table declares every column of the synced table with its storage type and default, and its
- * primary key with the key columns in the same order.
+ * primary key with the key columns in the same order, and no key column taking `$onUpdate`.
  */
 export function cloudTables(tables: SQLiteTable[], cloud: SQLiteTable[]) {
   const synced = new Map(byName(tables));
   const replacing = byName(cloud);
   for (const [name, table] of replacing) {
     const declared = synced.get(name);
-    if (declared) checkStoredAlike(name, table, declared);
+    if (!declared) continue;
+    checkStoredAlike(name, table, declared);
+    checkUpdated(table);
   }
   return [...new Map([...synced, ...replacing]).values()];
 }

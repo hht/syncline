@@ -112,7 +112,8 @@ type Write = { run(): unknown; returning(fields: Record<string, SQL>): { all(): 
 
 /**
  * Runs a write of one row and reports the row under the key the write gave if the statement wrote it, as a synced key compares byte for
- * byte and is stored as given: changes() counts only the rows the statement itself changed, as RETURNING would yield them, and
+ * byte and is stored as given: no key column takes $onUpdate, and a custom type maps a value the same way each call, as the limits
+ * say. changes() counts only the rows the statement itself changed, as RETURNING would yield them, and
  * RETURNING on each row multiplied the CPU time of a large write on Cloudflare past the limit. A key holding an SQL expression is still
  * read by RETURNING, as the expression gives the key only once evaluated.
  * @see probes/cloudflare/returning.ts

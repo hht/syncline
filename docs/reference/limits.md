@@ -32,6 +32,7 @@ Breaking a rule throws when the app opens the database, except a table or column
 
 - Every table needs a primary key, local-only tables included.
 - Give every row of a synced table a primary key no other device will produce, such as a UUID. SQLite fills in a missing integer key only in local-only tables, and `autoIncrement` is allowed only there.
+- A key column of a synced table, or of a cloud table replacing one, cannot take `$onUpdate`, which would change the key on each update. A custom type's `toDriver` must give the same value each time for the same input; otherwise devices may never receive a row a server write gives.
 - A foreign key can point only at the primary key of a synced table in the same space.
 - Deleting a row of a synced table deletes the rows of synced tables referencing it. So does changing its primary key, which deletes the row and inserts another; rows the same `write` points at the new key stay. A foreign key of a synced table declaring an `onDelete` or `onUpdate` other than `'cascade'` throws when the app opens the database, and in the cloud the object throws when it starts. A foreign key of a local-only or cloud-only table does nothing: deleting the row it references leaves its rows.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
@@ -39,7 +40,7 @@ Breaking a rule throws when the app opens the database, except a table or column
 - A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.
 - Devices and the cloud compare the keys of synced tables byte for byte. In an existing synced table, such as one you created yourself, a `COLLATE` other than `BINARY` on a key column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts. A cascading delete matches foreign key columns byte for byte too, and a bucket its columns, whatever their `COLLATE`; on a column whose `COLLATE` is not `BINARY`, either reads the whole table.
 
-An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table, or `$onUpdate` on its key column, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A foreign key to another column fails opening the space: `downloadError` is set, and for the private space `waitForReady()` and `sync()` reject too. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 

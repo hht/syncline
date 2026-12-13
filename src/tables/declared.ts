@@ -4,7 +4,8 @@ import { foldCase } from '../sqlite/sql.ts';
 import { keyColumns } from './keys.ts';
 import { affinityOf, checkDefault, storageTypeOf } from './validation.ts';
 
-// Which table declarations Syncline accepts: names, primary keys, storage types, and foreign keys, checked before any table is created.
+// Which table declarations Syncline accepts: names, primary keys, storage types, foreign keys, and nothing Syncline would not create or
+// sync would not carry out, checked before any table is created.
 // What it must not know: which values a row may hold.
 
 /**
@@ -126,10 +127,25 @@ function checkActions(table: SQLiteTable) {
 }
 
 /**
+ * Throws for a key column of a synced table, or of the cloud table replacing one, taking `$onUpdate`: Drizzle sets it on every update and
+ * upsert, so the key a server write records as its own, the one it was given, would not be the key stored, and devices would never
+ * receive the row.
+ * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/dialect.ts (buildUpdateSet)
+ */
+export function checkUpdated(table: SQLiteTable) {
+  const { name, columns } = getTableConfig(table);
+  const key = keyColumns(table);
+  for (const column of columns)
+    if (key.includes(column.name) && column.onUpdateFn !== undefined)
+      throw new Error(`Key column ${name}.${column.name} takes $onUpdate: a synced key identifies its row, so it cannot change on update`);
+}
+
+/**
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
- * Tables are synced tables, which must not use autoIncrement nor a default their own rules refuse, unless `localOnly` says they stay on the device.
+ * Tables are synced tables, which must not use autoIncrement, a default their own rules refuse, `$onUpdate` on a key column, nor a foreign
+ * key action but cascade, unless `localOnly` says they stay on the device. No table declares what Syncline would not create.
  * @see https://sqlite.org/json1.html#path_arguments
  * @see https://tc39.es/ecma262/#sec-ordinaryownpropertykeys
  * @see https://sqlite.org/sessionintro.html
@@ -152,7 +168,10 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
         checkDefault(name, column);
       }
     }
-    if (!localOnly) checkActions(table);
+    if (!localOnly) {
+      checkUpdated(table);
+      checkActions(table);
+    }
     checkCreatable(table);
     checkReferences(table);
   }

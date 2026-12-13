@@ -129,3 +129,17 @@ test('rejects a synced foreign key declaring an action other than cascade, accep
 });
 
 const memo = sqliteTable('memo', { id: text().primaryKey() });
+
+// A server update or upsert sets every $onUpdate column, so a key column taking one would change the key a write records as its own.
+test('rejects a synced key column taking $onUpdate, on devices and in the cloud, and accepts one in a local-only table', () => {
+  const table = sqliteTable('memo', {
+    id: text()
+      .primaryKey()
+      .$onUpdate(() => 'next'),
+    a: text(),
+  });
+  const message = 'Key column memo.id takes $onUpdate: a synced key identifies its row, so it cannot change on update';
+  expect(() => new Device(deviceStorage(), [table])).toThrow(message);
+  expect(() => defineTables(cloudStorage(), [table])).toThrow(message);
+  new Device(deviceStorage(), [], { localOnly: [table] }).close();
+});
