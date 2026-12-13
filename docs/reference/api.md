@@ -361,6 +361,7 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 - Key columns take the order `primaryKey()` lists them in, so list them as the schema does.
 - Devices never receive cloud-only columns. A server write that changes only cloud-only columns still sends the row to devices again, so keep values that change often in a table only the cloud has.
 - Give cloud-only columns the types `text()`, `integer()`, `real()`, or `blob()`. [Other declarations fail on existing tables](edge-cases.md#a-cloud-only-column-of-an-unusual-type-fails-on-existing-tables).
+- Syncline creates cloud-only columns without `NOT NULL`, so `.notNull()` on one does not refuse a null.
 
 #### Read-only tables
 
