@@ -1,0 +1,89 @@
+import { sql } from 'drizzle-orm';
+import { check, customType, index, primaryKey, type SQLiteTable, sqliteTable, text, unique, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { expect, test } from 'vitest';
+import { defineTables } from '../../src/tables/table-definitions.ts';
+import { Device } from '../support/test-device.ts';
+import { cloudStorage, deviceStorage } from '../support/test-storage.ts';
+
+// Syncline creates synced and local-only columns with their storage type alone, cloud-only columns with their type, and no table with a
+// check or a uniqueness other than the primary key's, so whatever else a declaration holds would silently not hold.
+// @see https://sqlite.org/lang_createtable.html#column_definitions
+
+/** Throws `message` wherever the table is declared: synced or local-only on a device, synced or cloud-only in the cloud. */
+function refused(table: SQLiteTable, message: string) {
+  expect(() => new Device(deviceStorage(), [table])).toThrow(message);
+  expect(() => new Device(deviceStorage(), [], { localOnly: [table] })).toThrow(message);
+  expect(() => defineTables(cloudStorage(), [table])).toThrow(message);
+  expect(() => defineTables(cloudStorage(), [table], [])).toThrow(message);
+}
+
+test('rejects a column type declaring more than a type wherever the table is declared, accepting a type name of several words', () => {
+  const typed = (type: string) => customType<{ data: string }>({ dataType: () => type })();
+  for (const type of [
+    'text collate nocase',
+    'TEXT COLLATE BINARY',
+    'text check (length(note) < 9)',
+    "text default 'x'",
+    'integer not null',
+    'text unique',
+    'text references other (id)',
+    'integer generated always as (1)',
+    'text constraint named check (1)',
+    ' text',
+    'text ',
+    '"text"',
+    'text /* c */',
+    'text -- c',
+    'text, extra integer',
+    'character always',
+  ])
+    refused(
+      sqliteTable('memo', { id: text().primaryKey(), note: typed(type) }),
+      `Column memo.note is ${type}: Syncline creates the column with its type alone`,
+    );
+  // A cloud-only column is created with its type, which the next start compares with the type SQLite stored.
+  for (const type of ['unsigned big int', 'unsigned  big int', 'varchar(20)', 'varchar( 20, -2.5 )', 'double precision', 'nvarchar']) {
+    const table = sqliteTable('memo', { id: text().primaryKey(), note: typed(type) });
+    new Device(deviceStorage(), [table]).close();
+    defineTables(cloudStorage(), [table]);
+    const storage = cloudStorage();
+    defineTables(storage, [table], []);
+    defineTables(storage, [table], []);
+  }
+});
+
+test('rejects a generated column, a check, and a unique column, constraint, or index wherever the table is declared, but a unique key', () => {
+  const columns = () => ({ id: text().primaryKey(), a: text(), b: text() });
+  refused(
+    sqliteTable('memo', { ...columns(), c: text().generatedAlwaysAs(sql`a || b`) }),
+    'Column memo.c is generated: Syncline creates it as a plain column',
+  );
+  refused(
+    sqliteTable('memo', columns(), (table) => [check('short', sql`length(${table.a}) < 9`)]),
+    'Table memo declares check short: Syncline creates tables without checks',
+  );
+  const uniqueness = 'unique: Syncline creates tables with only the primary key unique';
+  refused(sqliteTable('memo', { ...columns(), c: text().unique() }), `Table memo declares (c) ${uniqueness}`);
+  refused(
+    sqliteTable('memo', columns(), (table) => [unique().on(table.a, table.b)]),
+    `Table memo declares (a, b) ${uniqueness}`,
+  );
+  refused(
+    sqliteTable('memo', columns(), (table) => [uniqueIndex('memo_a').on(table.a)]),
+    `Table memo declares (a) ${uniqueness}`,
+  );
+  refused(
+    sqliteTable('memo', columns(), (table) => [uniqueIndex('memo_a').on(sql`lower(${table.a})`)]),
+    `Table memo declares (an expression) ${uniqueness}`,
+  );
+  for (const keyed of [
+    sqliteTable('memo', { id: text().primaryKey().unique(), a: text() }),
+    sqliteTable('memo', { id: text().unique(), a: text() }, (table) => [primaryKey({ columns: [table.id] })]),
+  ]) {
+    new Device(deviceStorage(), [keyed]).close();
+    defineTables(cloudStorage(), [keyed]);
+  }
+  const indexed = sqliteTable('memo', columns(), (table) => [index('memo_a').on(table.a)]);
+  new Device(deviceStorage(), [indexed]).close();
+  defineTables(cloudStorage(), [indexed]);
+});

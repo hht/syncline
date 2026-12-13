@@ -28,7 +28,7 @@ export type TableDefinition = {
   foreignKeys: ReturnType<typeof foreignKeysOf>;
 };
 
-// Resolves declared table indexes, requiring simple non-unique column indexes.
+// Resolves declared table indexes, requiring column indexes without a condition; {@link checkDeclared} refuses unique ones.
 function declaredIndexes(table: SQLiteTable): Index[] {
   const { name, indexes } = getTableConfig(table);
   return indexes.map(({ config }) => {
@@ -37,8 +37,6 @@ function declaredIndexes(table: SQLiteTable): Index[] {
         throw new Error(`Table ${name} index ${config.name} uses an expression, which is not supported; index column names directly`);
       return column.name;
     });
-    // Unique constraints on synced tables are enforced exclusively via primary keys.
-    if (config.unique) throw new Error(`Table ${name} index ${config.name} is UNIQUE: synced tables only allow primary key uniqueness`);
     if (config.where) throw new Error(`Table ${name} index ${config.name} has a WHERE clause, which is not supported`);
     return { name: config.name, columns };
   });

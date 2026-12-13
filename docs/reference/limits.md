@@ -10,6 +10,7 @@ Read [Schema](#schema) and [Writes](#writes) before you design your tables. Each
 
 - Columns can store integers, reals, and text.
 - BLOB, bigint, and numeric columns are not supported.
+- A custom type declares a type only, such as `text`, in cloud tables too. Syncline creates each column with its type alone, so a type that also declares a `COLLATE`, `CHECK`, `DEFAULT`, or another constraint is not supported. To compare ignoring case, write `COLLATE NOCASE` in your queries.
 - A column cannot change its storage type later.
 - A non-null column added to an existing table needs a constant default.
 - These rules apply to local-only tables too.
@@ -50,6 +51,7 @@ A primary key that is too long fails the write with `ValidationError`.
 ### Indexes and defaults
 
 - Unique, partial, and expression indexes are not supported.
+- `unique()`, `.unique()`, `check()`, and generated columns are not supported, as Syncline creates tables without them. In the cloud, a table declaring one or a unique index, cloud-only tables included, makes the object throw when it starts.
 - Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
 - Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 

@@ -69,6 +69,47 @@ function checkCounted(table: string, column: SQLiteColumn) {
 }
 
 /**
+ * Throws for what a table declares that Syncline does not create, so that it would silently not hold: a column type holding more than a
+ * type name (a collation or a constraint), a generated column, a check, and a unique column, constraint, or index. Synced and local-only
+ * columns are created with their storage type alone, cloud-only columns with their type, and no table with these constraints; a cloud
+ * table gets no declared index.
+ * @see https://sqlite.org/lang_createtable.html#column_definitions
+ */
+export function checkCreatable(table: SQLiteTable) {
+  const { name, columns, checks, uniqueConstraints, indexes } = getTableConfig(table);
+  for (const column of columns) {
+    const type = column.getSQLType();
+    // A type name is words, then up to two numbers in parentheses, none of the words opening a constraint or a collation; SQLite stores
+    // anything else otherwise than written (quotes, comments, and outer spaces dropped), or reads it as more than a type. It also drops a
+    // trailing `always` from a type of 16 characters or more, read as the start of GENERATED ALWAYS.
+    // @see https://sqlite.org/syntax/type-name.html
+    // @see https://github.com/sqlite/sqlite/blob/version-3.51.0/src/build.c (sqlite3AddColumn)
+    if (
+      /always$/i.test(type) ||
+      !/^(?:[A-Za-z_]\w*(?: +[A-Za-z_]\w*)*(?: *\( *[+-]?\d+(?:\.\d+)? *(?:, *[+-]?\d+(?:\.\d+)? *)?\))?)?$/.test(type) ||
+      /\b(?:CONSTRAINT|PRIMARY|NOT|NULL|UNIQUE|CHECK|DEFAULT|COLLATE|REFERENCES|GENERATED|AS)\b/i.test(type)
+    )
+      throw new Error(
+        `Column ${name}.${column.name} is ${type}: Syncline creates the column with its type alone, so declare a type only, and compare with COLLATE in queries`,
+      );
+    if (column.generated) throw new Error(`Column ${name}.${column.name} is generated: Syncline creates it as a plain column`);
+  }
+  const [check] = checks;
+  if (check) throw new Error(`Table ${name} declares check ${check.name}: Syncline creates tables without checks`);
+  const key = keyColumns(table);
+  const unique = [
+    // A sole key column declared unique again is unique as the key.
+    ...columns.filter((column) => column.isUnique && !(key.length === 1 && key[0] === column.name)).map((column) => column.name),
+    ...uniqueConstraints.map((constraint) => constraint.columns.map((column) => column.name).join(', ')),
+    ...indexes
+      .filter(({ config }) => config.unique)
+      .map(({ config }) => config.columns.map((column) => ('name' in column ? column.name : 'an expression')).join(', ')),
+  ];
+  if (unique.length > 0)
+    throw new Error(`Table ${name} declares (${unique[0]}) unique: Syncline creates tables with only the primary key unique`);
+}
+
+/**
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
@@ -95,6 +136,7 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
         checkDefault(name, column);
       }
     }
+    checkCreatable(table);
     checkReferences(table);
   }
 }
