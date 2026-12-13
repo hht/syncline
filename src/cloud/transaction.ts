@@ -101,40 +101,30 @@ function locate(table: SQLiteTable, value: Record<string, unknown>) {
   const key = Object.fromEntries(columns.map(([field, column]) => [column.name, column.mapToDriverValue(value[field])]));
   // Primary key values as stored in the database without Drizzle decoding (e.g. booleans as 0 or 1).
   const stored = Object.fromEntries(columns.map(([, column]) => [column.name, sql`${column}`]));
-  return { name, key, stored, where: and(...columns.map(([field, column]) => eq(column, value[field]))) };
-}
-
-/** Primary key of the row a located key addresses, as stored (a key column's collation can make it differ), or undefined. */
-function storedKey(db: Database, table: SQLiteTable, { stored, where }: ReturnType<typeof locate>) {
-  return db.select(stored).from(table).where(where).all()[0];
+  // Whether a key value is an SQL expression, given as one or mapped to one: Drizzle binds a given expression as it is, though mapping it
+  // through its column can turn it into a value, as a boolean column turns any object into 1.
+  const expression = columns.some(([field, column]) => is(value[field], SQL) || is(key[column.name], SQL));
+  return { name, key, stored, expression, where: and(...columns.map(([field, column]) => eq(column, value[field]))) };
 }
 
 /** A write statement of one row, run as it is or with RETURNING. */
 type Write = { run(): unknown; returning(fields: Record<string, SQL>): { all(): Record<string, unknown>[] } };
 
 /**
- * Runs a write of one row and reports the row, under its stored key, if the statement wrote it: changes() counts only the rows the
- * statement itself changed, as RETURNING would yield them, and RETURNING on each row multiplied the CPU time of a large write on
- * Cloudflare past the limit. A key holding an SQL expression is still read by RETURNING, as reading the row by it would evaluate the
- * expression again, to another key when it is not deterministic. A row an app trigger removed meanwhile is reported by `gone`, so the
- * commit records it gone: its stored key as read before the write, or else the key the write gave.
+ * Runs a write of one row and reports the row under the key the write gave if the statement wrote it, as a synced key compares byte for
+ * byte and is stored as given: changes() counts only the rows the statement itself changed, as RETURNING would yield them, and
+ * RETURNING on each row multiplied the CPU time of a large write on Cloudflare past the limit. A key holding an SQL expression is still
+ * read by RETURNING, as the expression gives the key only once evaluated.
  * @see probes/cloudflare/returning.ts
  * @see https://sqlite.org/lang_corefunc.html#changes
  */
-function write(
-  db: Database,
-  changed: (table: string, key: Key) => void,
-  table: SQLiteTable,
-  located: ReturnType<typeof locate>,
-  statement: Write,
-  gone: Key = located.key,
-) {
-  if (Object.values(located.key).some((value) => is(value, SQL))) {
+function write(db: Database, changed: (table: string, key: Key) => void, located: ReturnType<typeof locate>, statement: Write) {
+  if (located.expression) {
     for (const row of statement.returning(located.stored).all()) changed(located.name, row);
     return;
   }
   statement.run();
-  if (Number(db.get<{ n: number }>(sql`SELECT changes() AS n`)?.n) > 0) changed(located.name, storedKey(db, table, located) ?? gone);
+  if (Number(db.get<{ n: number }>(sql`SELECT changes() AS n`)?.n) > 0) changed(located.name, located.key);
 }
 
 /**
@@ -228,7 +218,8 @@ function closable(tx: Transaction) {
 /**
  * Reports touched table names and primary keys to changed on insert and update (for the cloud to record modified rows).
  *
- * Reported keys are read back as stored, ensuring touched rows are recorded identically to pushed device mutations.
+ * Reported keys are the given keys mapped to their stored values, or read back by RETURNING when a key is an SQL expression, ensuring touched
+ * rows are recorded identically to pushed device mutations.
  * Deletions are batched in pending until the next read/write or until flush is called, then passed to deleting as an array per table
  * (for cascading deletes and commit recording).
  * When deleting handles the batch, it returns true; otherwise rows are deleted individually here.
@@ -247,20 +238,19 @@ export function transaction(
     before?: ((table: string, key: Key) => void) | undefined;
   },
 ): { tx: Transaction; flush: () => void; close: () => void } {
-  /** Passes the stored primary key of an existing row to before, and returns it. */
-  const prior = (table: SQLiteTable, located: ReturnType<typeof locate>) => {
+  /** Passes the stored primary key of an existing row to before. */
+  const prior = (table: SQLiteTable, { name, stored, where }: ReturnType<typeof locate>) => {
     if (!before) return;
-    const row = storedKey(db, table, located);
-    if (row) before(located.name, row);
-    return row;
+    const [row] = db.select(stored).from(table).where(where).all();
+    if (row) before(name, row);
   };
   /** Writes a row that may exist (upsert, update): records its prior state, then writes it with the statement `of` makes. */
   const rewrite = (table: SQLiteTable, row: Record<string, unknown>, of: (located: ReturnType<typeof locate>) => Write) => {
     flush();
     wellFormed(table, row);
     const located = locate(table, row);
-    const was = prior(table, located);
-    write(db, changed, table, located, of(located), was);
+    prior(table, located);
+    write(db, changed, located, of(located));
   };
   /** Batched deletions mapping table to queued row key fields. */
   const pending = new Map<SQLiteTable, Record<string, unknown>[]>();
@@ -285,7 +275,7 @@ export function transaction(
       flush();
       wellFormed(table, row);
       const located = locate(table, row);
-      write(db, changed, table, located, db.insert(table).values(row).onConflictDoNothing());
+      write(db, changed, located, db.insert(table).values(row).onConflictDoNothing());
     },
     upsert: (table: SQLiteTable, row: Record<string, unknown>) =>
       rewrite(table, row, () => db.insert(table).values(row).onConflictDoUpdate(conflict(table, row))),

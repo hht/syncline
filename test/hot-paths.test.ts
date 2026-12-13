@@ -30,7 +30,7 @@ test('single-row client mutation costs the expected statements and bytes across 
   const pushed = atCloud.take().length;
   const chunk = space.pull(laptop.private.pullRequest(), unchunked);
 
-  expect({ push: pushed, pull: atCloud.take().length }).toEqual({ push: 11, pull: 8 });
+  expect({ push: pushed, pull: atCloud.take().length }).toEqual({ push: 10, pull: 8 });
   expect({ push: bytes(sent), pull: bytes(chunk) }).toEqual({ push: 148, pull: 199 });
 });
 

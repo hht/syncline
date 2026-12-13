@@ -132,7 +132,6 @@ export class Rows {
   #upsert(query: Query, change: Exclude<Change, { op: 'del' }>, changed: Changed) {
     const { key, columns } = this.#table(change.table, change.row);
     const rest = columns.filter((column) => !key.includes(column));
-    const keyed = key.map((column) => change.row[column]);
     // Whether a write ran: changes() keeps reporting the last INSERT, UPDATE, or DELETE through the reads after it.
     let ran = false;
     if (change.op === 'put') {
@@ -149,6 +148,7 @@ export class Rows {
       // One column needs no read: a condition skips the update. Several are read first, as a condition would set them all once one
       // differs.
       const differs = (column: string) => `${quote(column)} IS NOT ? COLLATE BINARY`;
+      const keyed = key.map((column) => change.row[column]);
       const [only] = rest;
       if (rest.length === 1 && only !== undefined) {
         query(
@@ -175,13 +175,11 @@ export class Rows {
         }
       }
     }
-    // Reports the row under its key as stored, which a key column's collation can make differ from the key given: changes() counts only
-    // the rows the write itself changed, as RETURNING would yield them, and RETURNING on each row multiplied the CPU time of a large
-    // write on Cloudflare past the limit. A row an app trigger removed meanwhile is reported by the key given, so the commit records it gone.
+    // Reports the row under the key given, as a synced key compares byte for byte and is stored as given: changes() counts only the rows
+    // the write itself changed, as RETURNING would yield them, and RETURNING on each row multiplied the CPU time of a large write on
+    // Cloudflare past the limit.
     // @see probes/cloudflare/returning.ts
-    if (!ran || Number(query('SELECT changes() AS n')[0]?.n) === 0) return;
-    const [stored] = query(`SELECT ${quoteAll(key)} FROM ${quote(change.table)} WHERE ${whereKey(key)}`, ...keyed);
-    changed(change.table, keyOf(key, stored ?? change.row));
+    if (ran && Number(query('SELECT changes() AS n')[0]?.n) > 0) changed(change.table, keyOf(key, change.row));
   }
 
   // Synced table a row writes to, or why write rejects the row: table not synced, column not declared, value of another type than its
