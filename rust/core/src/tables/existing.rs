@@ -106,7 +106,8 @@ fn check_types(table: &Table, stored: &[Stored]) -> Result<(), Error> {
 
 /// Refuses a key column of an existing synced table that compares other than byte for byte: the cloud compares keys byte for byte, as
 /// Syncline creates its tables without a collation, so a device key comparing otherwise would hold as one row what the cloud holds as
-/// several. A sole INTEGER key is the rowid, with no index and nothing to collate.
+/// several. The key index keeps rows apart, and the column's own collation decides every other comparison: finding a row, a download's
+/// key range and order. A sole INTEGER key is the rowid, with no index and nothing to collate.
 /// @see <https://sqlite.org/datatype3.html#collation>
 /// @see <https://sqlite.org/pragma.html#pragma_index_xinfo>
 ///
@@ -120,11 +121,33 @@ pub fn check_key_collation(db: &Connection, table: &Table) -> Result<(), Error> 
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .find(|(_, collation)| !collation.eq_ignore_ascii_case("BINARY"));
-    match collated {
-        Some((column, collation)) => Err(Error::Failed(format!(
+    if let Some((column, collation)) = collated {
+        return Err(Error::Failed(format!(
             "key column {}.{column} of a synced table compares by {collation}: the cloud compares keys byte for byte, so declare it in a new table without COLLATE",
             table.name
-        ))),
-        None => Ok(()),
+        )));
     }
+    // Reading no row, whether a text key column compares 'a' equal to 'A' or to 'a ', as the built-in collations other than BINARY (NOCASE,
+    // RTRIM) do: a compound SELECT's column takes the collation of its first SELECT's, here the table column's, which no PRAGMA reports.
+    // Numbers compare alike under every collation.
+    // @see <https://github.com/sqlite/sqlite/blob/version-3.54.1/src/select.c> (sqlite3SubqueryColumnTypes; substExpr keeps the collation
+    // in a condition pushed into each SELECT)
+    let text = table
+        .columns
+        .iter()
+        .filter(|column| table.key.contains(&column.name) && matches!(column.storage, Storage::Text));
+    for column in text {
+        let sql = format!(
+            "SELECT count(*) FROM (SELECT {} AS k FROM {} WHERE 0 UNION ALL SELECT 'a') WHERE k IN ('A', 'a ')",
+            quote(&column.name),
+            quote(&table.name)
+        );
+        if db.query_row(&sql, [], |row| row.get::<_, i64>(0))? > 0 {
+            return Err(Error::Failed(format!(
+                "key column {}.{} of a synced table is declared with a COLLATE other than BINARY: the cloud compares keys byte for byte, so declare it in a new table without COLLATE",
+                table.name, column.name
+            )));
+        }
+    }
+    Ok(())
 }

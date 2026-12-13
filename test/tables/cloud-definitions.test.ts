@@ -104,6 +104,14 @@ test('an existing synced table whose key compares other than byte for byte is re
       defineTables(storage, [table], []);
     }
   }
+  // The key index can compare byte for byte while the column, which every other comparison follows, does not.
+  for (const collation of ['NOCASE', 'RTRIM']) {
+    const storage = cloudStorage();
+    storage.sql.exec(`CREATE TABLE tag (id TEXT COLLATE ${collation}, label TEXT, PRIMARY KEY (id COLLATE BINARY)) WITHOUT ROWID`);
+    expect(() => defineTables(storage, [tag], [tag])).toThrow(
+      'Key column tag.id of a synced table is declared with a COLLATE other than BINARY: devices compare keys byte for byte, so declare it in a new table without COLLATE',
+    );
+  }
   const binary = cloudStorage('CREATE TABLE tag (id TEXT COLLATE BINARY PRIMARY KEY, label TEXT COLLATE NOCASE)');
   defineTables(binary, [tag], [tag]);
   const rowid = sqliteTable('counted', { id: integer().primaryKey() });

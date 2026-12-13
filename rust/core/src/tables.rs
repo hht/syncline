@@ -402,6 +402,16 @@ mod tests {
             );
             define(&db, &[], &declared(json!([table]))).unwrap();
         }
+        // The key index can compare byte for byte while the column, which every other comparison follows, does not.
+        for collation in ["NOCASE", "RTRIM"] {
+            let db = opened(&format!(
+                "CREATE TABLE workbook (id TEXT COLLATE {collation}, title TEXT, done INTEGER, PRIMARY KEY (id COLLATE BINARY)) WITHOUT ROWID"
+            ));
+            assert_eq!(
+                incompatible(&db, json!([workbook()])),
+                "key column workbook.id of a synced table is declared with a COLLATE other than BINARY: the cloud compares keys byte for byte, so declare it in a new table without COLLATE"
+            );
+        }
         let db = opened("CREATE TABLE workbook (id TEXT COLLATE BINARY PRIMARY KEY, title TEXT COLLATE NOCASE, done INTEGER)");
         define(&db, &declared(json!([workbook()])), &[]).unwrap();
     }
