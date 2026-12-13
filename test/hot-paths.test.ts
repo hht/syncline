@@ -1,3 +1,4 @@
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../src/cloud/space.ts';
 import { Device } from './support/test-device.ts';
@@ -29,6 +30,42 @@ test('single-row client mutation costs the expected statements and bytes across 
   const pushed = atCloud.take().length;
   const chunk = space.pull(laptop.private.pullRequest(), unchunked);
 
-  expect({ push: pushed, pull: atCloud.take().length }).toEqual({ push: 9, pull: 8 });
+  expect({ push: pushed, pull: atCloud.take().length }).toEqual({ push: 11, pull: 8 });
   expect({ push: bytes(sent), pull: bytes(chunk) }).toEqual({ push: 148, pull: 199 });
+});
+
+// On Cloudflare, RETURNING on each row of a large write of large rows multiplied its CPU time past the limit.
+test('server writes and pushes write each row with no RETURNING', () => {
+  const sheet = sqliteTable('sheet', { id: text().primaryKey(), note: text(), size: integer() });
+  const cloud = cloudStorage('CREATE TABLE sheet (id TEXT PRIMARY KEY, note TEXT, size INTEGER)');
+  const space = new Space(cloud, [sheet]);
+  const base = space.head();
+  const atCloud = countStatements(cloud);
+  space.mutate((tx) => {
+    tx.insert(sheet, { id: 's1', note: 'a', size: 1 });
+    tx.upsert(sheet, { id: 's2', note: 'b', size: 2 });
+    tx.update(sheet, { id: 's1', note: 'c' });
+  });
+  const written = space.head();
+  expect(space.pull({ cookie: base }, unchunked).patch.map((change) => change.op === 'put' && change.row)).toEqual([
+    { id: 's1', note: 'c', size: 1 },
+    { id: 's2', note: 'b', size: 2 },
+  ]);
+  space.push([
+    {
+      client: 'c1',
+      id: 1,
+      changes: [
+        { op: 'put', table: 'sheet', row: { id: 's3', note: 'd', size: 3 } },
+        { op: 'patch', table: 'sheet', row: { id: 's1', note: 'e' } },
+        { op: 'patch', table: 'sheet', row: { id: 's2', note: 'f', size: 4 } },
+      ],
+    },
+  ]);
+  expect(atCloud.take().filter((statement) => /\breturning\b/i.test(statement))).toEqual([]);
+  expect(space.pull({ cookie: written }, unchunked).patch.map((change) => change.op === 'put' && change.row)).toEqual([
+    { id: 's3', note: 'd', size: 3 },
+    { id: 's1', note: 'e', size: 1 },
+    { id: 's2', note: 'f', size: 4 },
+  ]);
 });

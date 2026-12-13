@@ -132,46 +132,56 @@ export class Rows {
   #upsert(query: Query, change: Exclude<Change, { op: 'del' }>, changed: Changed) {
     const { key, columns } = this.#table(change.table, change.row);
     const rest = columns.filter((column) => !key.includes(column));
-    let written: Record<string, unknown>[] = [];
+    const keyed = key.map((column) => change.row[column]);
+    // Whether a write ran: changes() keeps reporting the last INSERT, UPDATE, or DELETE through the reads after it.
+    let ran = false;
     if (change.op === 'put') {
       const update =
         rest.length > 0 ? `UPDATE SET ${rest.map((column) => `${quote(column)} = excluded.${quote(column)}`).join(', ')}` : 'NOTHING';
-      written = query(
-        `INSERT INTO ${quote(change.table)} (${quoteAll(columns)}) VALUES (${columns.map(() => '?').join(', ')}) ON CONFLICT (${quoteAll(key)}) DO ${update} RETURNING ${quoteAll(key)}`,
+      query(
+        `INSERT INTO ${quote(change.table)} (${quoteAll(columns)}) VALUES (${columns.map(() => '?').join(', ')}) ON CONFLICT (${quoteAll(key)}) DO ${update}`,
         ...columns.map((column) => change.row[column]),
       );
+      ran = true;
     } else if (rest.length > 0) {
       // SQLite rewrites the index entries of every column an UPDATE sets, changed or not, and the cloud bills each one, so it sets
       // only those that differ, compared byte for byte, as a column's own collation could take a change of letter case as no change.
       // One column needs no read: a condition skips the update. Several are read first, as a condition would set them all once one
       // differs.
       const differs = (column: string) => `${quote(column)} IS NOT ? COLLATE BINARY`;
-      const keyed = key.map((column) => change.row[column]);
       const [only] = rest;
-      if (rest.length === 1 && only !== undefined)
-        written = query(
-          `UPDATE ${quote(change.table)} SET ${quote(only)} = ? WHERE ${whereKey(key)} AND ${differs(only)} RETURNING ${quoteAll(key)}`,
+      if (rest.length === 1 && only !== undefined) {
+        query(
+          `UPDATE ${quote(change.table)} SET ${quote(only)} = ? WHERE ${whereKey(key)} AND ${differs(only)}`,
           change.row[only],
           ...keyed,
           change.row[only],
         );
-      else {
+        ran = true;
+      } else {
         const [read] = query(
           `SELECT ${rest.map((column, index) => `${differs(column)} AS "${index}"`).join(', ')} FROM ${quote(change.table)} WHERE ${whereKey(key)}`,
           ...rest.map((column) => change.row[column]),
           ...keyed,
         );
         const differing = rest.filter((_, index) => read?.[index] === 1);
-        if (differing.length > 0)
-          written = query(
-            `UPDATE ${quote(change.table)} SET ${differing.map((column) => `${quote(column)} = ?`).join(', ')} WHERE ${whereKey(key)} RETURNING ${quoteAll(key)}`,
+        if (differing.length > 0) {
+          query(
+            `UPDATE ${quote(change.table)} SET ${differing.map((column) => `${quote(column)} = ?`).join(', ')} WHERE ${whereKey(key)}`,
             ...differing.map((column) => change.row[column]),
             ...keyed,
           );
+          ran = true;
+        }
       }
     }
-    const [stored] = written;
-    if (stored) changed(change.table, keyOf(key, stored));
+    // Reports the row under its key as stored, which a key column's collation can make differ from the key given: changes() counts only
+    // the rows the write itself changed, as RETURNING would yield them, and RETURNING on each row multiplied the CPU time of a large
+    // write on Cloudflare past the limit. A row an app trigger removed meanwhile is reported by the key given, so the commit records it gone.
+    // @see probes/cloudflare/returning.ts
+    if (!ran || Number(query('SELECT changes() AS n')[0]?.n) === 0) return;
+    const [stored] = query(`SELECT ${quoteAll(key)} FROM ${quote(change.table)} WHERE ${whereKey(key)}`, ...keyed);
+    changed(change.table, keyOf(key, stored ?? change.row));
   }
 
   // Synced table a row writes to, or why write rejects the row: table not synced, column not declared, value of another type than its

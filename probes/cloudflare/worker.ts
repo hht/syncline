@@ -1,7 +1,7 @@
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { eraseSpace, forward, restoreSpace, SynclineSpace } from '../../src/cloudflare/index.ts';
 
-// Ephemeral Worker for probing platform limits (deployed by push-size.ts, kill.ts, cascade.ts, and erase.ts, deleted when finished): a private space.
+// Ephemeral Worker for probing platform limits (deployed by push-size.ts, kill.ts, cascade.ts, erase.ts, and returning.ts, deleted when finished): a private space.
 // Tokens are formatted as '<space>.<SECRET>'; SECRET is generated at deployment time to prevent unauthorized access.
 
 type Env = { SPACE: DurableObjectNamespace<ProbeSpace>; SECRET: string };
@@ -22,7 +22,7 @@ const wide = sqliteTable(
   },
   (table) => indexed.map((column) => index(`wide_${column}`).on(table[column as keyof typeof table] as never)),
 );
-/** Target table for push-batch probes: rows of typical size, a primary key and a text body. */
+/** Target table for push-batch and returning probes: a primary key and a text body. */
 const note = sqliteTable('note', { id: text().primaryKey(), body: text() });
 const schema = { t, parent, narrow, wide, note };
 type Child = 'narrow' | 'wide';
@@ -46,6 +46,9 @@ const childRow = (child: Child, id: string) =>
     ? { id, parent_id: 'p' }
     : { id, parent_id: 'p', ...Object.fromEntries(columns.map((column) => [column, `${column}${id}`.padEnd(32, '.')])) };
 
+/** A note row for returning.ts: a large one holds about 1,300 bytes, past the 1,002 a 4 KiB page of a WITHOUT ROWID table keeps in place. */
+const noteRow = (id: string, large: boolean) => ({ id, body: id.padEnd(large ? 1300 : 150, '.') });
+
 export class ProbeSpace extends SynclineSpace<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env, schema, { validation: new Map([[t, spinning]]) });
@@ -63,6 +66,45 @@ export class ProbeSpace extends SynclineSpace<Env> {
       for (let n = from; n < from + count; n += 1) tx.insert(schema[child], childRow(child, String(n)));
     });
   }
+
+  /**
+   * Upserts `large` large notes, then `small` small ones, in one transaction for returning.ts: keyed by random UUIDs, or by index from
+   * `from` when ordered; through a server write, or raw SQL with or without RETURNING on each row.
+   */
+  notes(how: 'mutate' | 'raw' | 'returning', ordered: boolean, from: number, large: number, small: number) {
+    const rows = Array.from({ length: large + small }, (_, n) =>
+      noteRow(ordered ? String(from + n).padStart(36, '0') : crypto.randomUUID(), n < large),
+    );
+    if (how === 'mutate')
+      return this.mutate((tx) => {
+        for (const row of rows) tx.upsert(note, row);
+      });
+    const returning = how === 'returning' ? ' RETURNING id' : '';
+    this.ctx.storage.transactionSync(() => {
+      for (const { id, body } of rows)
+        this.ctx.storage.sql
+          .exec(`INSERT INTO note (id, body) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET body = excluded.body${returning}`, id, body)
+          .toArray();
+    });
+  }
+}
+
+/** Answers a /notes request, the platform's error included, as JSON: the probe retries until it gets JSON, which would write again. */
+async function notes(env: Env, get: (name: string) => string, allowed: boolean) {
+  if (!allowed) return new Response(null, { status: 401 });
+  const how = get('how') as 'mutate' | 'raw' | 'returning';
+  try {
+    await env.SPACE.getByName(get('space')).notes(
+      how,
+      get('ordered') === 'true',
+      Number(get('from')),
+      Number(get('large')),
+      Number(get('small')),
+    );
+  } catch (error) {
+    return Response.json({ error: String(error) }, { status: 500 });
+  }
+  return Response.json({ ok: true });
 }
 
 export default {
@@ -76,6 +118,8 @@ export default {
       await env.SPACE.getByName(get('space')).seed(get('child') as Child, Number(get('from')), Number(get('count')));
       return Response.json({ ok: true, now: Date.now() });
     }
+    // Notes endpoint for returning.ts: /notes?space=&secret=&how=&ordered=&from=&large=&small=
+    if (url.pathname === '/notes') return notes(env, get, allowed);
     // Erase and restore endpoints for erase.ts: /erase?space=&secret=, /restore?space=&secret=&at=, and /stage?space=&secret=&at=, which
     // stages a restore without restarting it.
     if (url.pathname === '/erase' || url.pathname === '/restore' || url.pathname === '/stage') {

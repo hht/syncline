@@ -28,7 +28,8 @@
     "probes/cloudflare/aborted-writes.ts",
     "probes/cloudflare/index-writes.ts",
     "probes/cloudflare/patches.ts",
-    "probes/cloudflare/stream.ts"
+    "probes/cloudflare/stream.ts",
+    "probes/cloudflare/returning.ts"
   ],
   "exclude": [
     "vitest.workerd.config.ts",
