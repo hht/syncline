@@ -1,0 +1,105 @@
+//! Whether an existing table in the device database matches its declaration: its name and column names as stored, its primary key, and
+//! its column types. SQLite cannot alter a primary key or a column type, so a difference fails opening and needs a new table.
+//! What it should not know: how tables are created or altered.
+
+use super::{Storage, Table};
+use crate::error::Error;
+use crate::sql::quote;
+use rusqlite::{Connection, OptionalExtension};
+
+/// Column in database: name, SQL type name, 1-based index in primary key (0 if not in primary key).
+pub struct Stored {
+    pub name: String,
+    pub sql_type: String,
+    pub key: i64,
+}
+
+/// Columns of `table` as stored.
+pub fn stored_columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<Stored>> {
+    db.prepare(&format!("PRAGMA table_info({})", quote(table)))?
+        .query_map([], |row| {
+            Ok(Stored {
+                name: row.get("name")?,
+                sql_type: row.get("type")?,
+                key: row.get("pk")?,
+            })
+        })?
+        .collect()
+}
+
+/// Refuses an existing table that differs from its declaration in a way SQLite cannot alter.
+///
+/// # Errors
+/// `Error::Failed` naming the difference; `Error::Sql` on read failure.
+pub fn check(db: &Connection, table: &Table, stored: &[Stored]) -> Result<(), Error> {
+    check_case(db, &table.name)?;
+    check_column_case(table, stored)?;
+    check_key(table, stored)?;
+    check_types(table, stored)
+}
+
+/// Refuses `name` if its table is stored under another case: SQLite table names ignore case, while Syncline compares them as given.
+///
+/// # Errors
+/// `Error::Failed` if stored under another case; `Error::Sql` on read failure.
+fn check_case(db: &Connection, name: &str) -> Result<(), Error> {
+    let sql = "SELECT name FROM pragma_table_list WHERE schema = 'main' AND name = ? COLLATE NOCASE";
+    match db.query_row(sql, [name], |row| row.get::<_, String>(0)).optional()? {
+        Some(stored) if stored != name => Err(Error::Failed(format!(
+            "{name} is stored as {stored}: table names ignore case, so declare the stored name or choose another"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses a declared column stored under another case: SQLite column names ignore case, while Syncline compares them as given, so the
+/// column would be added again and refused as a duplicate.
+fn check_column_case(table: &Table, stored: &[Stored]) -> Result<(), Error> {
+    for column in &table.columns {
+        if let Some(existing) = stored
+            .iter()
+            .find(|existing| existing.name.eq_ignore_ascii_case(&column.name) && existing.name != column.name)
+        {
+            return Err(Error::Failed(format!(
+                "{}.{} is stored as {}: column names ignore case, so declare the stored name or choose another",
+                table.name, column.name, existing.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Existing table primary key must match declaration: SQLite cannot alter table primary keys; writing or scanning with mismatched primary keys leads to errors or omitted rows.
+fn check_key(table: &Table, stored: &[Stored]) -> Result<(), Error> {
+    let mut key: Vec<&Stored> = stored.iter().filter(|column| column.key > 0).collect();
+    key.sort_by_key(|column| column.key);
+    let key: Vec<&str> = key.iter().map(|column| column.name.as_str()).collect();
+    if key == table.key {
+        return Ok(());
+    }
+    Err(Error::Failed(format!(
+        "primary key of {} changed (database has {}, declared has {}): primary keys cannot change: when the columns are the same, list them in primaryKey() in the stored order, otherwise use a new table",
+        table.name,
+        key.join(", "),
+        table.key.join(", ")
+    )))
+}
+
+/// Existing column types must match declaration (compared by storage class; database text(20) and declared text store identically): SQLite cannot alter column types, STRICT tables reject new types.
+fn check_types(table: &Table, stored: &[Stored]) -> Result<(), Error> {
+    for column in &table.columns {
+        let Some(existing) = stored.iter().find(|existing| existing.name == column.name) else {
+            continue;
+        };
+        if Storage::of(&existing.sql_type) != Some(column.storage) {
+            return Err(Error::Failed(format!(
+                "type of {}.{} changed (database has {}, declared has {}): column types cannot change; use a new table",
+                table.name,
+                column.name,
+                existing.sql_type.to_lowercase(),
+                column.storage
+            )));
+        }
+    }
+    Ok(())
+}
