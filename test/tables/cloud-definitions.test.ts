@@ -84,3 +84,30 @@ test('a cloud-only table named with the prefix of internal tables, in any case, 
   }
   defineTables(cloudStorage(), [sqliteTable('syncline_audit', { id: text().primaryKey() })], []);
 });
+
+// Devices compare keys byte for byte, as Syncline creates their tables: a cloud key comparing otherwise would hold as one row what devices
+// hold as several, so devices could keep rows the cloud no longer has. @see https://sqlite.org/datatype3.html#collation
+test('an existing synced table whose key compares other than byte for byte is refused, in either form of key, and a cloud-only one is not', () => {
+  const tag = sqliteTable('tag', { id: text().primaryKey(), label: text() });
+  const pair = sqliteTable('pair', { a: text(), b: text() }, (table) => [primaryKey({ columns: [table.a, table.b] })]);
+  for (const [schema, table, column, collation] of [
+    ['CREATE TABLE tag (id TEXT COLLATE NOCASE PRIMARY KEY, label TEXT)', tag, 'tag.id', 'NOCASE'],
+    ['CREATE TABLE tag (id TEXT, label TEXT, PRIMARY KEY (id COLLATE RTRIM))', tag, 'tag.id', 'RTRIM'],
+    ['CREATE TABLE pair (a TEXT, b TEXT COLLATE NOCASE, PRIMARY KEY (a, b))', pair, 'pair.b', 'NOCASE'],
+  ] as const) {
+    for (const rowid of [false, true]) {
+      const storage = cloudStorage();
+      storage.sql.exec(rowid ? schema : `${schema} WITHOUT ROWID`);
+      expect(() => defineTables(storage, [table], [table])).toThrow(
+        `Key column ${column} of a synced table compares by ${collation}: devices compare keys byte for byte, so declare it in a new table without COLLATE`,
+      );
+      defineTables(storage, [table], []);
+    }
+  }
+  const binary = cloudStorage('CREATE TABLE tag (id TEXT COLLATE BINARY PRIMARY KEY, label TEXT COLLATE NOCASE)');
+  defineTables(binary, [tag], [tag]);
+  const rowid = sqliteTable('counted', { id: integer().primaryKey() });
+  const counted = cloudStorage();
+  counted.sql.exec('CREATE TABLE counted (id INTEGER PRIMARY KEY)');
+  defineTables(counted, [rowid], [rowid]);
+});

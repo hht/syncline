@@ -181,6 +181,9 @@ fn define_table(db: &Connection, table: &Table, synced: bool) -> Result<(), Erro
         return Ok(());
     }
     existing::check(db, table, &stored)?;
+    if synced {
+        existing::check_key_collation(db, table)?;
+    }
     add_columns(db, table, &stored)
 }
 
@@ -364,6 +367,43 @@ mod tests {
             "primary key of pair changed (database has left, right, declared has left): primary keys cannot change: when the columns are the same, list them in primaryKey() in the stored order, otherwise use a new table"
         );
         define(&db, &declared(json!([pair()])), &[]).unwrap();
+    }
+
+    // The cloud compares keys byte for byte, as Syncline creates its tables: a device key comparing otherwise would hold as one row what
+    // the cloud holds as several. @see <https://sqlite.org/datatype3.html#collation>
+    #[test]
+    fn existing_synced_key_comparing_other_than_byte_for_byte_fails_on_define_and_a_local_only_one_does_not() {
+        for (schema, table, column, collation) in [
+            (
+                "CREATE TABLE workbook (id TEXT COLLATE NOCASE PRIMARY KEY, title TEXT, done INTEGER)",
+                workbook(),
+                "workbook.id",
+                "NOCASE",
+            ),
+            (
+                "CREATE TABLE workbook (id TEXT, title TEXT, done INTEGER, PRIMARY KEY (id COLLATE RTRIM)) WITHOUT ROWID",
+                workbook(),
+                "workbook.id",
+                "RTRIM",
+            ),
+            (
+                r#"CREATE TABLE pair ("left" TEXT, "right" TEXT COLLATE NOCASE, PRIMARY KEY ("left", "right"))"#,
+                pair(),
+                "pair.right",
+                "NOCASE",
+            ),
+        ] {
+            let db = opened(schema);
+            assert_eq!(
+                incompatible(&db, json!([table])),
+                format!(
+                    "key column {column} of a synced table compares by {collation}: the cloud compares keys byte for byte, so declare it in a new table without COLLATE"
+                )
+            );
+            define(&db, &[], &declared(json!([table]))).unwrap();
+        }
+        let db = opened("CREATE TABLE workbook (id TEXT COLLATE BINARY PRIMARY KEY, title TEXT COLLATE NOCASE, done INTEGER)");
+        define(&db, &declared(json!([workbook()])), &[]).unwrap();
     }
 
     #[test]

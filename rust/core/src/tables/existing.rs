@@ -1,5 +1,5 @@
-//! Whether an existing table in the device database matches its declaration: its name and column names as stored, its primary key, and
-//! its column types. SQLite cannot alter a primary key or a column type, so a difference fails opening and needs a new table.
+//! Whether an existing table in the device database matches its declaration: its name and column names as stored, its primary key, the
+//! collation of a synced table's key, and its column types. SQLite cannot alter a primary key or a column type, so a difference fails opening and needs a new table.
 //! What it should not know: how tables are created or altered.
 
 use super::{Storage, Table};
@@ -102,4 +102,29 @@ fn check_types(table: &Table, stored: &[Stored]) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Refuses a key column of an existing synced table that compares other than byte for byte: the cloud compares keys byte for byte, as
+/// Syncline creates its tables without a collation, so a device key comparing otherwise would hold as one row what the cloud holds as
+/// several. A sole INTEGER key is the rowid, with no index and nothing to collate.
+/// @see <https://sqlite.org/datatype3.html#collation>
+/// @see <https://sqlite.org/pragma.html#pragma_index_xinfo>
+///
+/// # Errors
+/// `Error::Failed` if a key column compares otherwise; `Error::Sql` on read failure.
+pub fn check_key_collation(db: &Connection, table: &Table) -> Result<(), Error> {
+    let sql = "SELECT x.name, x.coll FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x WHERE l.origin = 'pk' AND x.key";
+    let collated = db
+        .prepare(sql)?
+        .query_map([&table.name], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .find(|(_, collation)| !collation.eq_ignore_ascii_case("BINARY"));
+    match collated {
+        Some((column, collation)) => Err(Error::Failed(format!(
+            "key column {}.{column} of a synced table compares by {collation}: the cloud compares keys byte for byte, so declare it in a new table without COLLATE",
+            table.name
+        ))),
+        None => Ok(()),
+    }
 }
