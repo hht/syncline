@@ -33,6 +33,7 @@ Breaking a rule throws when the app opens the database, except a table or column
 - Every table needs a primary key, local-only tables included.
 - Give every row of a synced table a primary key no other device will produce, such as a UUID. SQLite fills in a missing integer key only in local-only tables, and `autoIncrement` is allowed only there.
 - A foreign key can point only at the primary key of a synced table in the same space.
+- Deleting a row of a synced table deletes the rows of synced tables referencing it. So does changing its primary key, which deletes the row and inserts another; rows the same `write` points at the new key stay. A foreign key of a synced table declaring an `onDelete` or `onUpdate` other than `'cascade'` throws when the app opens the database, and in the cloud the object throws when it starts. A foreign key of a local-only or cloud-only table does nothing: deleting the row it references leaves its rows.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
 - The primary key of a synced row takes at most 512 bytes encoded as JSON (UTF-8).
 - A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.

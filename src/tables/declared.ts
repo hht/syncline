@@ -110,6 +110,22 @@ export function checkCreatable(table: SQLiteTable) {
 }
 
 /**
+ * Throws for a foreign key of a synced table declaring an action other than cascade: a deleted synced row deletes the synced rows
+ * referencing it on both ends, and a key changed on a device is a deleted row and another, whatever the declaration says.
+ */
+function checkActions(table: SQLiteTable) {
+  const { name, foreignKeys } = getTableConfig(table);
+  for (const foreignKey of foreignKeys) {
+    const columns = foreignKey.reference().columns.map((column) => column.name);
+    for (const action of ['onDelete', 'onUpdate'] as const)
+      if (foreignKey[action] !== undefined && foreignKey[action] !== 'cascade')
+        throw new Error(
+          `Foreign key ${name}.${columns.join(', ')} declares ${action} ${foreignKey[action]}: Syncline deletes the synced rows referencing a deleted row or a changed key, so leave ${action} out or declare cascade`,
+        );
+  }
+}
+
+/**
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
  * affinities, and that foreign key columns are stored as the columns they reference.
@@ -136,6 +152,7 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
         checkDefault(name, column);
       }
     }
+    if (!localOnly) checkActions(table);
     checkCreatable(table);
     checkReferences(table);
   }

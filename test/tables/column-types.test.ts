@@ -1,5 +1,17 @@
 import { sql } from 'drizzle-orm';
-import { check, customType, index, primaryKey, type SQLiteTable, sqliteTable, text, unique, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  type AnySQLiteColumn,
+  check,
+  customType,
+  foreignKey,
+  index,
+  primaryKey,
+  type SQLiteTable,
+  sqliteTable,
+  text,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device } from '../support/test-device.ts';
@@ -87,3 +99,33 @@ test('rejects a generated column, a check, and a unique column, constraint, or i
   new Device(deviceStorage(), [indexed]).close();
   defineTables(cloudStorage(), [indexed]);
 });
+
+// A deleted synced row deletes the synced rows referencing it, and a changed key deletes the row it was, on both ends: any other action a
+// synced table declared would not hold. Local-only and cloud-only tables carry out no action at all.
+test('rejects a synced foreign key declaring an action other than cascade, accepting cascade and none, and any in other tables', () => {
+  const declared = (actions: Record<string, string>) =>
+    sqliteTable('memo', { id: text().primaryKey(), up: text().references((): AnySQLiteColumn => memo.id, actions) });
+  for (const [action, value] of [
+    ['onDelete', 'set null'],
+    ['onDelete', 'restrict'],
+    ['onDelete', 'no action'],
+    ['onUpdate', 'set default'],
+  ] as const) {
+    const table = declared({ [action]: value });
+    const message = `Foreign key memo.up declares ${action} ${value}: Syncline deletes the synced rows referencing a deleted row or a changed key`;
+    expect(() => new Device(deviceStorage(), [table])).toThrow(message);
+    expect(() => defineTables(cloudStorage(), [table])).toThrow(message);
+    new Device(deviceStorage(), [], { localOnly: [table] }).close();
+    defineTables(cloudStorage(), [table], []);
+  }
+  const built = sqliteTable('memo', { id: text().primaryKey(), up: text() }, (table) => [
+    foreignKey({ columns: [table.up], foreignColumns: [table.id] }).onDelete('set null'),
+  ]);
+  expect(() => defineTables(cloudStorage(), [built])).toThrow('Foreign key memo.up declares onDelete set null');
+  for (const table of [declared({}), declared({ onDelete: 'cascade', onUpdate: 'cascade' })]) {
+    new Device(deviceStorage(), [table]).close();
+    defineTables(cloudStorage(), [table]);
+  }
+});
+
+const memo = sqliteTable('memo', { id: text().primaryKey() });
