@@ -40,7 +40,7 @@ Breaking a rule throws when the app opens the database, except a table or column
 - A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.
 - Devices and the cloud compare the keys of synced tables byte for byte. In an existing synced table, such as one you created yourself, a `COLLATE` other than `BINARY` on a key column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts. A cascading delete matches foreign key columns byte for byte too, and a bucket its columns, whatever their `COLLATE`; on a column whose `COLLATE` is not `BINARY`, either reads the whole table.
 
-An insert that leaves out a primary key column of a synced table fails, unless the column has a default. `autoIncrement` on a synced table, or `$onUpdate` on its key column, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+On a device, an insert that leaves out a primary key column of a synced table fails, unless the column has a default. A server write must give every primary key column of the table it writes, defaults included, or it throws. `autoIncrement` on a synced table, or `$onUpdate` on its key column, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A foreign key to another column fails opening the space: `downloadError` is set, and for the private space `waitForReady()` and `sync()` reject too. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
@@ -90,6 +90,7 @@ If a cascading delete is too large, delete the child rows in batches first.
 
 - Write a few thousand rows per server write at most.
 - A write that runs past the CPU time limit resets the object.
+- Write synced tables in the cloud only through server writes. Syncline sends devices and exports the rows its own writes change, as they then are, so a trigger's change to the row Syncline writes goes with it. Anything else a trigger, or SQL of your own, writes to a synced table is not sent, and a trigger changing the primary key of the row Syncline writes makes the row disappear from devices. A later `update` of a row, or an `upsert` giving only its key, sends that row as it then is. A row deleted outside Syncline, or moved out of a shared space bucket, stays on devices until they download it again: a full download, `resync()`, a [data check](#data-checks) in the private space, or its table downloaded again. Exports keep it until they export the space from scratch. Triggers in the cloud may write tables only the cloud has.
 - Shared spaces accept only server writes, up to 10,000 rows each. A row an `upsert` leaves unchanged does not count, yet costs CPU all the same: keep to a few thousand rows per write either way.
 
 For scale: inserting 10,000 rows into one bucket of a shared space took about 2 seconds of CPU. Moving each of them to another bucket took about 5 seconds.
