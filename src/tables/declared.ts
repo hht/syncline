@@ -93,7 +93,10 @@ export function checkCreatable(table: SQLiteTable) {
       throw new Error(
         `Column ${name}.${column.name} is ${type}: Syncline creates the column with its type alone, so declare a type only, and compare with COLLATE in queries`,
       );
-    if (column.generated) throw new Error(`Column ${name}.${column.name} is generated: Syncline creates it as a plain column`);
+    if (column.generated)
+      throw new Error(
+        `Column ${name}.${column.name} is generated: Syncline creates it as a plain column, so compute its value in your writes or queries`,
+      );
   }
   const [check] = checks;
   if (check) throw new Error(`Table ${name} declares check ${check.name}: Syncline creates tables without checks`);

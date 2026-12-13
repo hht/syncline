@@ -69,7 +69,7 @@ test('rejects a generated column, a check, and a unique column, constraint, or i
   const columns = () => ({ id: text().primaryKey(), a: text(), b: text() });
   refused(
     sqliteTable('memo', { ...columns(), c: text().generatedAlwaysAs(sql`a || b`) }),
-    'Column memo.c is generated: Syncline creates it as a plain column',
+    'Column memo.c is generated: Syncline creates it as a plain column, so compute its value in your writes or queries',
   );
   refused(
     sqliteTable('memo', columns(), (table) => [check('short', sql`length(${table.a}) < 9`)]),
