@@ -37,7 +37,15 @@ export const sizedBy = (columns: readonly string[]) => columns.map((column) => `
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/
  */
 export function among(columns: string[], rows: Record<string, unknown>[]) {
-  const condition = `(${quoteAll(columns)}) IN (SELECT ${columns.map((_, index) => `json_extract(value, '$[${index}]')`).join(', ')} FROM json_each(?))`;
+  // Matches byte for byte, as keys compare, whatever collation a column has: a referencing column of a table the app or the integrator
+  // created may have another. One column takes the collation on the left: with it only on the right, which SQLite documents as deciding
+  // too, SQLite 3.53.4, 3.54.1, and Durable Object SQL compare by the column's when an index on it serves the lookup. Several take it on
+  // the right, each pair comparing as `x = y` does: on the left, SQLite uses no index on the columns.
+  // @see https://sqlite.org/datatype3.html#assigning_collating_sequences_from_sql
+  const several = columns.length > 1;
+  const left = several ? `(${quoteAll(columns)})` : `${quoteAll(columns)} COLLATE BINARY`;
+  const right = columns.map((_, index) => `json_extract(value, '$[${index}]')${several ? ' COLLATE BINARY' : ''}`);
+  const condition = `${left} IN (SELECT ${right.join(', ')} FROM json_each(?))`;
   const batches: [string, string][] = [];
   let part: string[] = [];
   let size = 0;

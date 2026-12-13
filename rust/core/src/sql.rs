@@ -65,10 +65,21 @@ pub fn sized_by(columns: &[String]) -> String {
 /// unless a single row is longer and takes a parameter alone.
 #[must_use]
 pub fn among(columns: &[String], rows: &[Row]) -> Vec<(String, String)> {
+    // Matches byte for byte, as keys compare, whatever collation a column has: a referencing column of a table the app created may have
+    // another. One column takes the collation on the left: with it only on the right, which SQLite documents as deciding too, SQLite
+    // 3.53.4, 3.54.1, and Durable Object SQL compare by the column's when an index on it serves the lookup. Several take it on the right,
+    // each pair comparing as `x = y` does: on the left, SQLite uses no index on the columns.
+    // @see <https://sqlite.org/datatype3.html#assigning_collating_sequences_from_sql>
+    let several = columns.len() > 1;
     let extract: Vec<String> = (0..columns.len())
-        .map(|index| format!("json_extract(value, '$[{index}]')"))
+        .map(|index| format!("json_extract(value, '$[{index}]'){}", if several { " COLLATE BINARY" } else { "" }))
         .collect();
-    let condition = format!("({}) IN (SELECT {} FROM json_each(?))", quote_all(columns), extract.join(", "));
+    let left = if several {
+        format!("({})", quote_all(columns))
+    } else {
+        format!("{} COLLATE BINARY", quote_all(columns))
+    };
+    let condition = format!("{left} IN (SELECT {} FROM json_each(?))", extract.join(", "));
     let mut batches = Vec::new();
     let mut part: Vec<String> = Vec::new();
     let mut size = 0;
