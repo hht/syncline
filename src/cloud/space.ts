@@ -314,9 +314,14 @@ export class Space {
     return this.#log.overLimit(this.#storage.sql.databaseSize);
   }
 
-  /** Executes one log truncation step during upkeep chore, returning true if further truncation steps remain. */
-  truncate() {
-    return this.#storage.transactionSync(() => this.#log.truncate(this.#storage.sql.databaseSize));
+  /**
+   * Executes one log truncation step, returning true if further truncation steps remain: down to the cap during upkeep chores, or the
+   * whole history up to head itself when throughHead is true (clearing it).
+   */
+  truncate(throughHead = false) {
+    return this.#storage.transactionSync(() =>
+      this.#log.truncate(this.#storage.sql.databaseSize, throughHead ? 0 : undefined, throughHead),
+    );
   }
 
   /** Returns cumulative billed rows written today (UTC) by client pushes. */

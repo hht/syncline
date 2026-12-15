@@ -104,7 +104,7 @@ async function textWithin(request: Request, limit: number) {
  * Base Durable Object for a private space (core without pluggable features; integrators subclass {@link SynclineSpace}):
  * connects Worker requests and hibernatable WebSockets to {@link Server}; subclasses pass the synced tables.
  * Entered only via {@link forward}: requests carry the verified expiration timestamp and space name from the entry Worker.
- * Integrator methods (`mutate`, `held`, `resubmit`, `schedule`, `unschedule`) are instance properties (not on the prototype):
+ * Integrator methods (`mutate`, `truncate`, `held`, `resubmit`, `schedule`, `unschedule`) are instance properties (not on the prototype):
  * Workers RPC only exposes prototype methods, so these cannot be called over RPC and must be invoked inside authenticated methods.
  * Alarms are managed here: feature chores (such as exports) and integrator timers are registered in the schedule table;
  * subclasses must not override `alarm`—register timers via `schedule` and handle them in `scheduled`.
@@ -203,6 +203,18 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
    */
   protected readonly mutate = <R>(write: ServerWrite<R>) => this.#afterWrite(() => this.#server.mutate(write));
 
+  /**
+   * Truncates the space's history of changes now: down to about 3/4 of the cap, as upkeep does once the history passes it, even below
+   * the cap; or with `toLatest` up to the latest write, such as after a bulk import's last write. It runs in one go, committed with the
+   * call's earlier writes, so a reset, such as past the CPU limit, keeps none of them. Devices whose last sync is older than the history
+   * kept, and full downloads and exports that started before it, then start over in full, keeping pending writes. Bills about one row
+   * written per commit deleted. Throws a TypeError for options other than `{ toLatest?: boolean }` as a plain object.
+   */
+  protected readonly truncate = (options?: { toLatest?: boolean }) => {
+    const toLatest = toLatestOf(options);
+    while (this.#space.truncate(toLatest));
+  };
+
   /** Returns held writes (awaiting repair): unexecutable client pushes with their raw changes, reason, commit version, and timestamp; returns at most `limit` items after version `after`. */
   protected readonly held = (batch?: { limit?: number; after?: number }) => this.#space.held(batch);
 
@@ -292,6 +304,26 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       }
     }
   }
+}
+
+/**
+ * Reads truncate's options, refusing all but no options or `{ toLatest?: boolean }` as a plain object with no other own property: an
+ * unknown, misspelled, inherited, or accessor property would otherwise truncate less than asked. The error shows no value, which may not
+ * convert to text.
+ */
+function toLatestOf(options: unknown) {
+  if (options === undefined) return false;
+  const plain = typeof options === 'object' && options !== null && [Object.prototype, null].includes(Object.getPrototypeOf(options));
+  const property = plain ? Object.getOwnPropertyDescriptor(options, 'toLatest') : undefined;
+  const toLatest = property?.value === undefined ? false : property.value;
+  if (
+    !plain ||
+    Reflect.ownKeys(options).some((key) => key !== 'toLatest') ||
+    (property && !('value' in property)) ||
+    typeof toLatest !== 'boolean'
+  )
+    throw new TypeError('truncate takes no options or { toLatest?: boolean } as a plain object');
+  return toLatest;
 }
 
 /** Throws unless name is a non-empty string: getByName reaches any such name, as the integrator's own calls to the space do. */

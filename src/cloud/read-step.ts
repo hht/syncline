@@ -208,7 +208,7 @@ export class Step {
       if (at.version >= this.#head.version) return true;
       const { commits, read } = this.#store.commits.after(at.version);
       this.#rows += read;
-      // Head is above `at` and never truncated, and a commit batch holds at least one commit: reporting the head reached here would tell
+      // Head is above `at` and its row never deleted, and a commit batch holds at least one commit: reporting the head reached here would tell
       // the device it holds commits it never received.
       if (commits.length === 0) throw new Error(`Commit log holds nothing after version ${at.version} below head ${this.#head.version}`);
       for (const [order, { cookie: version, keys }] of commits.entries())

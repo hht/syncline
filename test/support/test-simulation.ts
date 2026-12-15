@@ -118,6 +118,7 @@ export class Simulation {
       [4, () => this.#devices.background(device)],
       [2, () => this.#cloud.deploy()],
       [3, () => this.#cloud.truncate()],
+      [1, () => this.#cloud.truncate(true)],
       // Cloud protocol rolls back to prior version then deploys back: device detects outdated cloud and backs off.
       [1, () => this.#cloud.deployProtocol()],
       // Backup captures committed state: active open writes omitted.

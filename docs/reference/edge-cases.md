@@ -107,7 +107,7 @@ A device that comes back while the cloud still holds the history since it left d
 
 ### A full download restarts while the space writes more history than it keeps
 
-A full download arrives in parts. If the space writes more changes during it than the history the cloud keeps, as in [Cloud storage](limits.md#cloud-storage), the download starts over. It finishes once writes slow down; a single private space rarely writes that much.
+A full download arrives in parts. If the space writes more changes during it than the history the cloud keeps, as in [Cloud storage](limits.md#cloud-storage), the download starts over. It finishes once writes slow down; a single private space rarely writes that much. Calling [`truncate()`](api.md#truncateoptions) can also delete the history a full download in progress reads, restarting it.
 
 ### An app update during a download can restart it
 

@@ -180,13 +180,13 @@ export class SimulatedCloud {
   }
 
   /**
-   * Maintenance chore: log truncation step (Truncate in model); records new low water mark in trace; resets on storage faults.
-   * Returns whether it truncated.
+   * Log truncation step (Truncate in model), by the maintenance chore or, through head, by truncate({ toLatest: true }); records new low water
+   * mark in trace; resets on storage faults. Returns whether it truncated.
    */
-  truncate() {
+  truncate(throughHead = false) {
     const low = () => Number(this.storage.sql.exec('SELECT version FROM _syncline_low').toArray()[0]?.version ?? -1);
     const before = low();
-    this.onObject(() => this.#space.truncate());
+    this.onObject(() => this.#space.truncate(throughHead));
     if (low() === before) return false;
     this.#tracer?.add('Truncate', undefined, { k: low() });
     this.history.reimage(this.storage);

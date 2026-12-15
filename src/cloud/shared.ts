@@ -180,7 +180,7 @@ function touchedSince(commits: Commits, base: Cookie) {
     const batch = commits.after(at);
     read += batch.read;
     if (read > readRows) return undefined;
-    // The head lies above at and is never truncated, and a commit batch holds at least one commit.
+    // The head lies above at and its row is never deleted, and a commit batch holds at least one commit.
     if (batch.commits.length === 0) throw new Error(`Commit log holds nothing after version ${at} below head ${head}`);
     for (const { cookie, keys } of batch.commits) {
       if (!merge(touched, keys)) return undefined;

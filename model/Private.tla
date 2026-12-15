@@ -752,11 +752,12 @@ Restore(k) ==
     /\ UNCHANGED <<sIn, gapSeen, devVars, dConn, nextConn, nextUid, lostByBackup, bSnap,
                    muts, dels, crashes, deploys, backups, drops, dups, bwrites, errs, returns, hints, chunks, truncs, corrupts, refetches>>
 
-\* Log truncation by upkeep: advances log floor to v (head commit never deleted), recording nonce of v
+\* Log truncation: advances log floor to v, recording nonce of v. Upkeep stops below head; truncate({ toLatest: true }) reaches head itself, whose row stays
+\* (head and its nonce are still read) while its keys, now at the floor, are never read again
 Truncate ==
     /\ truncs < MaxTruncs
     /\ truncs' = truncs + 1
-    /\ \E v \in (sLow.v + 1)..(Len(sCommits) - 1) : sLow' = At(v)
+    /\ \E v \in (sLow.v + 1)..Len(sCommits) : sLow' = At(v)
     /\ UNCHANGED <<sData, sCommits, sHist, sLowHist, sIn, sSince, nonceOf, nextNonce, gapSeen, sConns, devVars, dConn, net, nextConn,
                    muts, dels, crashes, deploys, restores, backups, drops, dups, bwrites, errs, returns, hints, chunks, corrupts, refetches,
                    bSnap, ghostVars>>

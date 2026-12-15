@@ -387,6 +387,20 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 - `upsert` of a row that exists changes it only when a column you give differs from what it holds, letter case included. Otherwise nothing changes: no version, no download, no export, and `$onUpdateFn` columns keep their values. SQLite compares numbers by value, so `1.0` in place of `1` counts as no change.
 - `update`, and `upsert` given only the primary key, always change the row, so devices download it again.
 
+#### `truncate(options?)`
+
+Truncates the space's history of changes now. On its own, the cloud trims history only past about 64 MiB or 1/4 of the data, whichever is greater ([Limits](limits.md#cloud-storage)).
+
+- `truncate()` trims it to about 3/4 of that limit, as the cloud does once history passes it.
+- `truncate({ toLatest: true })` deletes it up to the latest write. Call it once, right after the last write of a bulk import, while the history is short. Devices and exports that synced before the import then download or export everything again, so it costs least before devices first sync.
+
+Options other than `{ toLatest?: boolean }` as a plain object, a misspelled name included, throw a `TypeError`.
+
+- Devices that last synced before the history kept download everything again on their next sync, keeping their pending writes. Devices within it go on downloading only changes.
+- Full downloads and exports that started before the history kept start over, finished exports included. Truncating to the latest write after every write can keep them from finishing.
+- It bills about 1 row written per write it deletes. A write of more than about 1 MB of primary keys counts as several.
+- It deletes everything in one go, committed with the writes made earlier in the same call: if the object resets, such as past the CPU limit, none of them is kept.
+
 #### `held(options?)` and `resubmit(client, id, changes?)`
 
 `held({ limit?, after? })` returns the writes the cloud holds: `{ client, id, reason, version, at, changes }[]`.

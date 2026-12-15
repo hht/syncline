@@ -8,7 +8,7 @@ import { Upkeep } from '../../src/cloudflare/upkeep.ts';
 import type { Storage } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { fillCommits } from '../worker/test-reads.ts';
-import { object, online, space } from '../worker/test-space.ts';
+import { object, online, pull, space } from '../worker/test-space.ts';
 import type { TestSpace } from '../worker/test-worker.ts';
 
 // Deferred maintenance on object open: drops retired tables past grace period and builds missing foreign-key indexes via alarms.
@@ -137,6 +137,70 @@ test('a private space whose commit log passes its byte cap truncates it by alarm
   await vi.waitFor(async () => expect(await sql(name, 'SELECT 1 FROM _syncline_commit WHERE version = 0')).toEqual([]), {
     timeout: 10_000,
   });
+});
+
+test('truncating the history to the latest write after an import keeps only that commit, without keys: a device at it goes on incrementally, an earlier one downloads in full', async () => {
+  const name = space();
+  const { cookie: before } = await pull(name, null);
+  await object(name).importNotes([{ id: 'n1', text: 'a' }]);
+  await object(name).importNotes([{ id: 'n2', text: 'b' }], false, 'insert', [{ toLatest: true }]);
+  expect(await sql(name, 'SELECT version, keys FROM _syncline_commit')).toEqual([{ version: 2, keys: '[]' }]);
+  const { cookie: latest } = await pull(name, null);
+  expect(await pull(name, latest)).toMatchObject({ base: latest, cookie: latest, patch: [] });
+  expect((await pull(name, before)).patch[0]).toEqual({ op: 'clear' });
+});
+
+test('truncate takes no options or { toLatest?: boolean } as a plain object, refusing anything else, a misspelled name included, before deleting history', async () => {
+  const name = space();
+  await object(name).importNotes([{ id: 'n1', text: 'a' }]);
+  const commits = () => sql(name, 'SELECT version, keys FROM _syncline_commit ORDER BY version');
+  const written = await commits();
+  expect(written).toHaveLength(2);
+  const values = [
+    null,
+    0,
+    -0.5,
+    Number.NaN,
+    Number.NEGATIVE_INFINITY,
+    '',
+    'a\0b',
+    '\ud800',
+    true,
+    1n,
+    Symbol('toLatest'),
+    () => true,
+    [],
+    [true],
+  ];
+  const kinds = [
+    ...values,
+    ...values.filter((value) => typeof value !== 'boolean').map((toLatest) => ({ toLatest })),
+    { tolatest: true },
+    { toLatest: true, all: true },
+    { toLatest: true, [Symbol('all')]: true },
+    Object.create({ toLatest: true }),
+    {
+      get toLatest() {
+        return true;
+      },
+    },
+    new (class {
+      get toLatest() {
+        return true;
+      }
+    })(),
+    new Boolean(true),
+    new Map([['toLatest', true]]),
+  ];
+  await runInDurableObject(object(name), (instance: TestSpace) => {
+    for (const options of kinds) expect(() => instance.importNotes([], false, 'insert', [options]), String(options)).toThrow(TypeError);
+  });
+  expect(await commits()).toEqual(written);
+  // Far below the cap, the usual truncation leaves the history as it is.
+  for (const options of [[], [undefined], [{}], [{ toLatest: undefined }], [{ toLatest: false }], [Object.create(null)]]) {
+    await runInDurableObject(object(name), (instance: TestSpace) => instance.importNotes([], false, 'insert', options));
+    expect(await commits()).toEqual(written);
+  }
 });
 
 test('schedules bucket row counting on open when work is pending, stepping until finished', async () => {
