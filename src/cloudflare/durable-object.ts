@@ -206,9 +206,11 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   /**
    * Truncates the space's history of changes now: down to about 3/4 of the cap, as upkeep does once the history passes it, even below
    * the cap; or with `toLatest` up to the latest write, such as after a bulk import's last write. It runs in one go, committed with the
-   * call's earlier writes, so a reset, such as past the CPU limit, keeps none of them. Devices whose last sync is older than the history
-   * kept, and full downloads and exports that started before it, then start over in full, keeping pending writes. Bills about one row
-   * written per commit deleted. Throws a TypeError for options other than `{ toLatest?: boolean }` as a plain object.
+   * writes made before it with no `await` in between, so a reset, such as past the CPU limit, keeps none of them. Devices whose last sync
+   * is older than the history kept, and full downloads and exports that started before it, then start over in full, keeping pending
+   * writes. Bills about one row written per commit deleted. Throws a TypeError for options other than `{ toLatest?: boolean }` as a plain
+   * object.
+   * @see https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ (writes with no intervening await commit atomically)
    */
   protected readonly truncate = (options?: { toLatest?: boolean }) => {
     const toLatest = toLatestOf(options);
