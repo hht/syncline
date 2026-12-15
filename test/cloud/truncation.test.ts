@@ -68,6 +68,11 @@ test('cookie at or after floor receives incremental pull; cookie below floor ful
   expect(atLow.patch[0]).not.toEqual({ op: 'clear' });
 
   await write(early.device, (tx) => tx.update(workbook).set({ note: 'brick wall' }));
+  await refetchKeepingWrite(cloud, space, early);
+});
+
+/** A device below the floor holding a write that sets w0's note to 'brick wall': pulls in full, keeps the write, and pushes it. */
+async function refetchKeepingWrite(cloud: ReturnType<typeof cloudStorage>, space: Space, early: Awaited<ReturnType<typeof install>>) {
   const behind = pulled(space, early.device);
   expect(behind.patch[0]).toEqual({ op: 'clear' });
   await early.device.private.receive(behind);
@@ -76,7 +81,7 @@ test('cookie at or after floor receives incremental pull; cookie below floor ful
   expect(early.device.private.pending()).toEqual([]);
   expect(workbooks(early.storage)).toEqual(workbooks(cloud));
   expect(workbooks(cloud).find(({ id }) => id === 'w0')?.note).toBe('brick wall');
-});
+}
 
 test('full pull progress estimate after truncation: total is based on database size minus remaining log bytes without counting truncated bytes', () => {
   const { cloud, space } = written(3000);
@@ -168,7 +173,7 @@ function commitsOf(...bytes: number[]) {
   return { commits: new Commits(sql), low: () => Number(sql('SELECT version FROM _syncline_low')[0]?.version) };
 }
 
-test('a truncation step cuts at most 64 MiB of keys, before the first commit past the budget, and at least one commit', () => {
+test('a truncation step cuts at most 64 MiB of keys, before the first commit past the budget, and at least one commit, through head too', () => {
   const budget = truncateBytes;
   const stopped = commitsOf(1, 2, budget + 10, budget + 20, budget + 30);
   expect(stopped.commits.truncate(0, 0)).toBe(true);
@@ -180,6 +185,14 @@ test('a truncation step cuts at most 64 MiB of keys, before the first commit pas
   const exact = commitsOf(1, budget, budget + 100);
   expect(exact.commits.truncate(0, 172)).toBe(false);
   expect(exact.low()).toBe(2);
+  // Through head, the steps go on to head itself.
+  const whole = commitsOf(1, budget + 10, budget + 20);
+  expect([1, 2, 3].map(() => [whole.commits.truncate(0, 0, true), whole.low()])).toEqual([
+    [true, 1],
+    [true, 2],
+    [false, 3],
+  ]);
+  expect(whole.commits.bytes()).toBe(0);
 });
 
 // In the tests above a quarter of the data always exceeds the reduced floor, so the floor never decides the cap.
@@ -219,4 +232,37 @@ test('a shared write split across commits records the byte size of each segment 
   expect(rows.length - firstWrite).toBeGreaterThan(2);
   let total = 0;
   expect(rows.map(({ bytes }) => Number(bytes))).toEqual(rows.map(({ stored }) => (total += Number(stored))));
+});
+
+test('truncating through head after an import: the floor reaches head and head keeps no keys, so a cookie at head pulls incrementally and one below it in full, keeping pending writes', async () => {
+  const { cloud, space } = written(1);
+  const early = await install(space);
+  await write(early.device, (tx) => tx.update(workbook).set({ note: 'brick wall' }));
+  rewrite(space, 1, 50);
+  // An import as one write: the head commit holds every key it wrote.
+  space.mutate((tx) => {
+    for (let index = 0; index < 20; index += 1) tx.upsert(workbook, { id: `w${index}`, note: 'imported' });
+  });
+  const current = await install(space);
+  const head = space.head();
+  while (space.truncate(true));
+  expect(query(cloud, 'SELECT version, keys FROM _syncline_commit')).toEqual([{ version: head.version, keys: '[]' }]);
+  expect(query(cloud, 'SELECT version, nonce FROM _syncline_low')).toEqual([{ version: head.version, nonce: head.nonce }]);
+  expect(new Commits((text: string, ...bindings: unknown[]) => cloud.sql.exec(text, ...bindings).toArray()).bytes()).toBe(0);
+  expect(space.truncate()).toBe(false);
+  expect(space.truncate(true)).toBe(false);
+  expect(query(cloud, 'SELECT version, keys FROM _syncline_commit')).toEqual([{ version: head.version, keys: '[]' }]);
+
+  expect(pulled(space, current.device)).toMatchObject({ base: head, cookie: head, patch: [] });
+  await refetchKeepingWrite(cloud, space, early);
+  await current.device.private.receive(pulled(space, current.device));
+  expect(workbooks(current.storage)).toEqual(workbooks(cloud));
+});
+
+test('truncating through head in a space never written leaves version 0 on history', () => {
+  const { space } = written(0);
+  const head = space.head();
+  expect(space.truncate(true)).toBe(false);
+  expect(space.head()).toEqual(head);
+  expect(space.onHistory(head)).toBe(true);
 });

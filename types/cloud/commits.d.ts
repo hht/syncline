@@ -117,11 +117,13 @@ export declare class Commits {
     overLimit(databaseSize: number): boolean;
     /**
      * Executes one log truncation step within a caller transaction: trims up to truncateRows commits and truncateBytes key bytes,
-     * down to 3/4 of the cap (target, derived from databaseSize by default), preserving head.
+     * down to 3/4 of the cap (target, derived from databaseSize by default), preserving head unless throughHead.
      * Records the last deleted commit as the new floor in _syncline_low.
+     * throughHead lets the floor reach head itself: head's row stays, as head() and the next commit read it, with its keys emptied, as no
+     * cookie between the floor and head remains to read them; only a cookie at head stays on history.
      * Returns true if more commits remain to be truncated.
      */
-    truncate(databaseSize: number, target?: number): boolean;
+    truncate(databaseSize: number, target?: number, throughHead?: boolean): boolean;
     /** Returns a batch of commits after from, ordered by version, bounded by batchRows commits and ~readBytes primary key bytes; read reports statement row count. */
     after(from: number): {
         commits: {

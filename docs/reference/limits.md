@@ -139,7 +139,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 
 - One space holds at most 10 GB. Past that, writes fail and uploads keep failing (`push.failed`).
 - The cloud stores each synced table by its primary key (`WITHOUT ROWID`), so adding a row bills 1 row written. A row of about 1,000 to 1,500 bytes, primary key included, spills into a 4 KB page of its own and takes about 2 to 4.3 times the storage of a plain table (3.3 times for rows of 1,000 characters, measured on Cloudflare), so the space reaches 10 GB sooner. Other rows take at most about 12% more, and small rows less.
-- The cloud keeps a history of changes up to the greater of roughly 64 MiB and 1/4 of the data. A device offline for longer than that history downloads everything again, keeping its pending writes.
+- The cloud keeps a history of changes up to the greater of roughly 64 MiB and 1/4 of the data. A device offline for longer than that history downloads everything again, keeping its pending writes. [`truncate({ toLatest: true })`](api.md#truncateoptions) deletes it up to the latest write, such as after a bulk import.
 
 ## Shared spaces
 

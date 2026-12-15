@@ -127,8 +127,11 @@ export declare class Space {
     resubmit(client: string, id: number, changes?: Change[]): Poke;
     resubmit(client: string, id: number, changes: Change[] | undefined, limit: number): Poke | Oversized;
     commitsOverLimit(): boolean;
-    /** Executes one log truncation step during upkeep chore, returning true if further truncation steps remain. */
-    truncate(): boolean;
+    /**
+     * Executes one log truncation step, returning true if further truncation steps remain: down to the cap during upkeep chores, or the
+     * whole history up to head itself when throughHead is true (clearing it).
+     */
+    truncate(throughHead?: boolean): boolean;
     /** Returns cumulative billed rows written today (UTC) by client pushes. */
     pushedToday(): number;
     head(): Cookie;

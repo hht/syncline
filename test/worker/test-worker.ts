@@ -11,8 +11,7 @@ import {
   type Transaction,
 } from 'syncline/cloudflare';
 
-// Test Worker: private space with note and tag tables (and read-only plan) forwarded via {@link forward}; shared cabinet space (/cabinet)
-// forwarded via {@link forwardShared}.
+// Test Worker: private space with note, tag, read-only plan via {@link forward}; shared cabinet space (/cabinet) via {@link forwardShared}.
 
 export const note = sqliteTable('note', { id: text().primaryKey(), text: text().notNull() });
 export const tag = sqliteTable('tag', {
@@ -138,12 +137,13 @@ export class TestSpace extends SynclineSpace<Env> {
     this.resubmit(client, id, changes);
   }
 
-  /** Server write: inserts (or upserts) notes; rolls back and rethrows if fail is true. */
-  importNotes(notes: { id: string; text: string }[], fail = false, write: 'insert' | 'upsert' = 'insert') {
+  /** Server write: inserts (or upserts) notes; rolls back and rethrows if fail is true; then truncates the history with truncate's arguments, if given. */
+  importNotes(notes: { id: string; text: string }[], fail = false, write: 'insert' | 'upsert' = 'insert', truncate?: unknown[]) {
     this.mutate((tx) => {
       for (const row of notes) tx[write](note, row);
       if (fail) throw new Error('Import failed');
     });
+    if (truncate) this.truncate(...(truncate as Parameters<typeof this.truncate>));
   }
 
   /** Server write passed as an async function inserting notes after awaiting a read; returns what it threw (see {@link outcome}). */

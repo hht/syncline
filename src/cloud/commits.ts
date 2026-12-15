@@ -175,7 +175,7 @@ export class Commits {
     };
   }
 
-  /** Returns the latest commit row (used by begin to continue history); head is never truncated and always present. */
+  /** Returns the latest commit row (used by begin to continue history); head's row is never deleted and always present. */
   #latest() {
     const [row] = this.#query('SELECT version, nonce, bytes, day, used FROM _syncline_commit ORDER BY version DESC LIMIT 1');
     if (!row) throw new Error('Commit log is empty; initialize commit log before recording.');
@@ -298,11 +298,13 @@ export class Commits {
 
   /**
    * Executes one log truncation step within a caller transaction: trims up to truncateRows commits and truncateBytes key bytes,
-   * down to 3/4 of the cap (target, derived from databaseSize by default), preserving head.
+   * down to 3/4 of the cap (target, derived from databaseSize by default), preserving head unless throughHead.
    * Records the last deleted commit as the new floor in _syncline_low.
+   * throughHead lets the floor reach head itself: head's row stays, as head() and the next commit read it, with its keys emptied, as no
+   * cookie between the floor and head remains to read them; only a cookie at head stays on history.
    * Returns true if more commits remain to be truncated.
    */
-  truncate(databaseSize: number, target = this.#cap(databaseSize, this.bytes()) * 0.75) {
+  truncate(databaseSize: number, target = this.#cap(databaseSize, this.bytes()) * 0.75, throughHead = false) {
     const head = this.head().version;
     const [low] = this.#query('SELECT version, bytes FROM _syncline_low');
     // Initial floor is version 0 (empty database) before any truncation has run.
@@ -310,7 +312,8 @@ export class Commits {
     const lowBytes = Number(low?.bytes ?? 0);
     // Remaining bytes after cutting at version v is approximately (totalBytes(head) + head * rowOverhead) - (totalBytes(v) + v * rowOverhead), requiring the second term to reach needed.
     const needed = this.bytesAt(head) + head * rowOverhead - target;
-    const last = Math.min(from + truncateRows, head - 1);
+    const end = throughHead ? head : head - 1;
+    const last = Math.min(from + truncateRows, end);
     if (needed <= lowBytes + from * rowOverhead || last <= from) return false;
     // Both terms increase monotonically with version: finds the first version reaching or exceeding needed/budget and cuts up to it.
     const [stop] = this.#query(
@@ -325,12 +328,13 @@ export class Commits {
     const to = stop === undefined ? last : over ? Math.max(Number(stop.version) - 1, from + 1) : Number(stop.version);
     const cut =
       Number(stop?.version) === to ? stop : this.#query('SELECT version, nonce, bytes FROM _syncline_commit WHERE version = ?', to)[0];
-    // Always found: from < to <= last < head, and the versions between the floor and head are all in the log
+    // Always found: from < to <= last <= head, and the versions between the floor and head are all in the log
     if (!cut) throw new Error(`Commit version ${to} not found in commit log; provide a version on current history.`);
-    this.#query('DELETE FROM _syncline_commit WHERE version <= ?', cut.version);
+    this.#query('DELETE FROM _syncline_commit WHERE version <= ? AND version < ?', cut.version, head);
+    if (Number(cut.version) === head) this.#query("UPDATE _syncline_commit SET keys = '[]' WHERE version = ?", head);
     this.#query('DELETE FROM _syncline_boundary WHERE version <= ?', cut.version);
     this.#query('INSERT OR REPLACE INTO _syncline_low VALUES (1, ?, ?, ?)', cut.version, cut.nonce, cut.bytes);
-    return Number(cut.version) < head - 1 && Number(cut.bytes) + Number(cut.version) * rowOverhead < needed;
+    return Number(cut.version) < end && Number(cut.bytes) + Number(cut.version) * rowOverhead < needed;
   }
 
   /** Returns a batch of commits after from, ordered by version, bounded by batchRows commits and ~readBytes primary key bytes; read reports statement row count. */

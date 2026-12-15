@@ -65,7 +65,7 @@ export type Features = {
  * Base Durable Object for a private space (core without pluggable features; integrators subclass {@link SynclineSpace}):
  * connects Worker requests and hibernatable WebSockets to {@link Server}; subclasses pass the synced tables.
  * Entered only via {@link forward}: requests carry the verified expiration timestamp and space name from the entry Worker.
- * Integrator methods (`mutate`, `held`, `resubmit`, `schedule`, `unschedule`) are instance properties (not on the prototype):
+ * Integrator methods (`mutate`, `truncate`, `held`, `resubmit`, `schedule`, `unschedule`) are instance properties (not on the prototype):
  * Workers RPC only exposes prototype methods, so these cannot be called over RPC and must be invoked inside authenticated methods.
  * Alarms are managed here: feature chores (such as exports) and integrator timers are registered in the schedule table;
  * subclasses must not override `alarm`—register timers via `schedule` and handle them in `scheduled`.
@@ -95,6 +95,16 @@ export declare class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
      * @see https://developers.cloudflare.com/durable-objects/observability/troubleshooting/ (storage operation exceeded timeout)
      */
     protected readonly mutate: <R>(write: ServerWrite<R>) => void;
+    /**
+     * Truncates the space's history of changes now: down to about 3/4 of the cap, as upkeep does once the history passes it, even below
+     * the cap; or with `toLatest` up to the latest write, such as after a bulk import's last write. It runs in one go, committed with the
+     * call's earlier writes, so a reset, such as past the CPU limit, keeps none of them. Devices whose last sync is older than the history
+     * kept, and full downloads and exports that started before it, then start over in full, keeping pending writes. Bills about one row
+     * written per commit deleted. Throws a TypeError for options other than `{ toLatest?: boolean }` as a plain object.
+     */
+    protected readonly truncate: (options?: {
+        toLatest?: boolean;
+    }) => void;
     /** Returns held writes (awaiting repair): unexecutable client pushes with their raw changes, reason, commit version, and timestamp; returns at most `limit` items after version `after`. */
     protected readonly held: (batch?: {
         limit?: number;
