@@ -1,5 +1,6 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import type { Transaction } from 'syncline/cloudflare';
 import { expect, test, vi } from 'vitest';
 import type { SynclineEvent } from '../../src/cloud/events.ts';
 import { evolve, nextDrop, retiredGrace } from '../../src/cloud/evolution.ts';
@@ -9,7 +10,7 @@ import type { Storage } from '../../src/sqlite/storage.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { fillCommits } from '../worker/test-reads.ts';
 import { object, online, pull, space } from '../worker/test-space.ts';
-import type { TestSpace } from '../worker/test-worker.ts';
+import { note, type TestSpace } from '../worker/test-worker.ts';
 
 // Deferred maintenance on object open: drops retired tables past grace period and builds missing foreign-key indexes via alarms.
 
@@ -150,11 +151,44 @@ test('truncating the history to the latest write after an import keeps only that
   expect((await pull(name, before)).patch[0]).toEqual({ op: 'clear' });
 });
 
-test('truncate takes no options or { toLatest?: boolean } as a plain object, refusing anything else, a misspelled name included, before deleting history', async () => {
+/** Creates a space holding one imported note, returning its name, a reader of its commit log, and the log it holds. */
+async function imported() {
   const name = space();
   await object(name).importNotes([{ id: 'n1', text: 'a' }]);
   const commits = () => sql(name, 'SELECT version, keys FROM _syncline_commit ORDER BY version');
-  const written = await commits();
+  return { name, commits, written: await commits() };
+}
+
+test('truncate refuses to run inside a write, which would delete or empty the segments the write already recorded, and the write rolls back', async () => {
+  const { name, commits, written } = await imported();
+  // Rows of 400-character keys: 2,600 of them pass the 1 MB of keys after which a write records a segment, 5,100 pass it twice. The
+  // first row is one validation refuses, which a segment emptied before the write ends would let through.
+  const rows = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ id: String(index).padStart(400, '0'), text: index === 0 ? 'forbidden' : 'x' }));
+  await runInDurableObject(object(name), (instance: TestSpace) => {
+    // Integrator methods are protected; the cast reaches them as a subclass method would.
+    const { mutate, truncate } = instance as unknown as {
+      mutate: (write: (tx: Transaction) => void) => void;
+      truncate: (options?: { toLatest?: boolean }) => void;
+    };
+    for (const [count, options] of [
+      [1, undefined],
+      [2600, { toLatest: true }],
+      [5100, { toLatest: true }],
+    ] as const)
+      expect(() =>
+        mutate((tx) => {
+          for (const row of rows(count)) tx.insert(note, row);
+          truncate(options);
+        }),
+      ).toThrow('truncate cannot run inside a write');
+  });
+  expect(await commits()).toEqual(written);
+  expect(await sql(name, 'SELECT count(*) AS count FROM note')).toEqual([{ count: 1 }]);
+});
+
+test('truncate takes no options or { toLatest?: boolean } as a plain object, refusing anything else, a misspelled name included, before deleting history', async () => {
+  const { name, commits, written } = await imported();
   expect(written).toHaveLength(2);
   const values = [
     null,

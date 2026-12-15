@@ -400,6 +400,7 @@ Options other than `{ toLatest?: boolean }` as a plain object, a misspelled name
 - Full downloads and exports that started before the history kept start over, finished exports included. Truncating to the latest write after every write can keep them from finishing.
 - It bills about 1 row written per write it deletes. A write of more than about 1 MB of primary keys counts as several.
 - It deletes everything in one go, committed with the writes made before it with no `await` in between: if the object resets, such as past the CPU limit, none of them is kept.
+- Calling it inside a write, such as within `mutate`'s callback, throws an `Error`. Call it after the write returns.
 
 #### `held(options?)` and `resubmit(client, id, changes?)`
 
