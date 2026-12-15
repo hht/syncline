@@ -119,6 +119,8 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   readonly #chores: ReturnType<Features['chores']>;
   readonly #events: Events;
   readonly #upkeep: Upkeep;
+  /** Whether a write is running: truncate would delete or empty the segments of keys it has recorded before it reads them back. */
+  #writing = false;
 
   constructor(ctx: DurableObjectState, env: Env, schema: Schema, options: SpaceOptions, { checksum, chores }: Features) {
     super(ctx, env);
@@ -206,12 +208,15 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   /**
    * Truncates the space's history of changes now: down to about 3/4 of the cap, as upkeep does once the history passes it, even below
    * the cap; or with `toLatest` up to the latest write, such as after a bulk import's last write. It runs in one go, committed with the
-   * call's earlier writes, so a reset, such as past the CPU limit, keeps none of them. Devices whose last sync is older than the history
-   * kept, and full downloads and exports that started before it, then start over in full, keeping pending writes. Bills about one row
-   * written per commit deleted. Throws a TypeError for options other than `{ toLatest?: boolean }` as a plain object.
+   * writes made before it with no `await` in between, so a reset, such as past the CPU limit, keeps none of them. Devices whose last sync
+   * is older than the history kept, and full downloads and exports that started before it, then start over in full, keeping pending
+   * writes. Bills about one row written per commit deleted. Throws a TypeError for options other than `{ toLatest?: boolean }` as a plain
+   * object, and an Error inside a write, such as within `mutate`'s callback.
+   * @see https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ (writes with no intervening await commit atomically)
    */
   protected readonly truncate = (options?: { toLatest?: boolean }) => {
     const toLatest = toLatestOf(options);
+    if (this.#writing) throw new Error('truncate cannot run inside a write, such as within mutate: call it after the write returns');
     while (this.#space.truncate(toLatest));
   };
 
@@ -293,9 +298,12 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
   /** Wraps potentially mutating operations and notifies background chores when the head version advances. */
   #afterWrite<T>(write: () => T): T {
     const before = this.#space.head().version;
+    const writing = this.#writing;
+    this.#writing = true;
     try {
       return write();
     } finally {
+      this.#writing = writing;
       if (this.#space.head().version !== before) {
         this.#chores.written();
         this.#upkeep.written();
