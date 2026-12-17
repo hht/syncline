@@ -54,6 +54,7 @@ A primary key that is too long fails the write with `ValidationError`.
 
 - Partial and expression indexes are not supported.
 - `unique()`, `.unique()`, unique indexes, `check()`, and generated columns are not supported, as Syncline creates tables without them. A uniqueness of exactly the primary key's columns is allowed, as the key keeps them unique; Syncline creates no index for it, so declare an `index()` to look rows up by its column order. In the cloud, a table declaring one of the others, cloud-only tables included, makes the object throw when it starts.
+- A column the schema declares that an existing table, such as one you created yourself, holds as a generated column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts: drop the generated column from the table, or declare the table without it. A generated column the schema does not declare stays, outside sync; on a device, a download rebuilding a synced table drops it (see below).
 - Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
 - Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 
@@ -120,7 +121,7 @@ The cloud holds a pushed write it cannot run, for example one breaking a rule ab
 - A first download needs about 1.1 times the final database size in free disk space, plus about 64 MiB.
 - Downloading everything again over existing data needs about 2 times, plus about 64 MiB.
 - An interrupted download resumes from where it stopped.
-- A download that replaces the synced tables, or one of them (a full download, or a table downloaded again), can drop the triggers the app created on them: it does when it arrives in several parts or brings many rows, and the rows it brings in do not fire them. What your triggers keep in step then no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
+- A download that replaces the synced tables, or one of them (a full download, or a table downloaded again), can drop the triggers the app created on them: it does when it arrives in several parts or brings many rows, and the rows it brings in do not fire them. What your triggers keep in step then no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; nor does a generated column, so queries naming it fail. Let Syncline create synced tables.
 
 ### After a cloud deploy
 

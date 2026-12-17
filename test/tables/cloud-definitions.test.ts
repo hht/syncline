@@ -119,3 +119,29 @@ test('an existing synced table whose key compares other than byte for byte is re
   counted.sql.exec('CREATE TABLE counted (id INTEGER PRIMARY KEY)');
   defineTables(counted, [rowid], [rowid]);
 });
+
+// `PRAGMA table_info` leaves generated columns out, so a declared column that the existing table holds as one was added again and refused
+// as a duplicate column name. Syncline uses declared columns only, so an undeclared one stays. @see https://sqlite.org/gencol.html
+test('an existing table refuses a declared column it holds as a generated one, ignoring case, synced or cloud-only, and keeps an undeclared one', () => {
+  const tag = sqliteTable('tag', { id: text().primaryKey(), label: text() });
+  for (const [column, kind] of [
+    ['label', 'VIRTUAL'],
+    ['label', 'STORED'],
+    ['Label', 'VIRTUAL'],
+  ] as const)
+    for (const synced of [[tag], []]) {
+      const storage = cloudStorage(`CREATE TABLE tag (id TEXT PRIMARY KEY, ${column} TEXT AS (upper(id)) ${kind})`);
+      expect(() => defineTables(storage, [tag], synced)).toThrow(
+        `Column tag.label is a generated column in the existing table, which Syncline adds as a stored one: drop it from the table, or declare the table without it`,
+      );
+      // Dropping it, the recovery the message gives, adds the declared column as a stored one.
+      storage.sql.exec(`ALTER TABLE tag DROP COLUMN ${column}`);
+      defineTables(storage, [tag], synced);
+      storage.sql.exec("INSERT INTO tag (id, label) VALUES ('t1', 'lab')");
+      expect(storage.sql.exec('SELECT label FROM tag').toArray()).toEqual([{ label: 'lab' }]);
+    }
+  for (const kind of ['VIRTUAL', 'STORED']) {
+    const storage = cloudStorage(`CREATE TABLE tag (id TEXT PRIMARY KEY, label TEXT, initial TEXT AS (substr(label, 1, 1)) ${kind})`);
+    defineTables(storage, [tag], [tag]);
+  }
+});

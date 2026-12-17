@@ -1,5 +1,5 @@
 //! Whether an existing table in the device database matches its declaration: its name and column names as stored, its primary key, the
-//! collation of a synced table's key, and its column types. SQLite cannot alter a primary key or a column type, so a difference fails opening and needs a new table.
+//! collation of a synced table's key, its column types, and the generated columns it holds. SQLite cannot alter a primary key or a column type, so a difference fails opening and needs a new table.
 //! What it should not know: how tables are created or altered.
 
 use super::{Storage, Table};
@@ -104,6 +104,33 @@ fn check_types(table: &Table, stored: &[Stored]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Refuses a declared column that the existing table holds as a generated column: `PRAGMA table_info`, which Syncline reads columns by,
+/// leaves generated columns out, so Syncline would add the column again, which SQLite refuses as a duplicate column name. A generated
+/// column the declaration leaves out stays, outside sync, and a download rebuilding a synced table drops it, as it drops `COLLATE`.
+/// @see <https://sqlite.org/gencol.html>
+/// @see <https://sqlite.org/pragma.html#pragma_table_xinfo>
+///
+/// # Errors
+/// `Error::Failed` naming the table and its refused columns; `Error::Sql` on read failure.
+pub fn check_generated(db: &Connection, table: &Table) -> Result<(), Error> {
+    // Hidden 2 marks a VIRTUAL generated column and 3 a STORED one
+    let generated = db
+        .prepare("SELECT name FROM pragma_table_xinfo(?) WHERE hidden IN (2, 3)")?
+        .query_map([&table.name], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let refused: Vec<String> = generated
+        .into_iter()
+        .filter(|name| table.columns.iter().any(|column| column.name.eq_ignore_ascii_case(name)))
+        .collect();
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let (name, refused) = (&table.name, refused.join(", "));
+    Err(Error::Failed(format!(
+        "table {name} declares generated columns ({refused}): Syncline adds declared columns as stored ones; drop them from the table, or declare the table without them"
+    )))
+}
+
 /// Refuses a key column of an existing synced table that compares other than byte for byte: the cloud compares keys byte for byte, as
 /// Syncline creates its tables without a collation, so a device key comparing otherwise would hold as one row what the cloud holds as
 /// several. The key index keeps rows apart, and the column's own collation decides every other comparison: finding a row, a download's
@@ -150,4 +177,79 @@ pub fn check_key_collation(db: &Connection, table: &Table) -> Result<(), Error> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::error::Error;
+    use crate::tables::{Table, define};
+    use rusqlite::Connection;
+    use serde_json::json;
+
+    fn workbook() -> Vec<Table> {
+        let column = |name: &str, storage: &str| json!({ "name": name, "field": name, "storage": storage, "notNull": false, "default": null, "boolean": false, "json": false });
+        let columns = [column("id", "text"), column("title", "text"), column("done", "integer")];
+        serde_json::from_value(json!([{ "name": "workbook", "columns": columns, "key": ["id"], "indexes": [], "foreignKeys": [] }]))
+            .unwrap()
+    }
+
+    fn refused(defined: Result<(), Error>) -> String {
+        match defined {
+            Err(Error::Failed(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    // `PRAGMA table_info` leaves generated columns out: a declared one was added again, failing as a duplicate column name, while one the
+    // declaration leaves out stays. @see <https://sqlite.org/gencol.html>
+    #[test]
+    fn a_declared_generated_column_fails_opening_and_an_undeclared_one_stays() {
+        // Columns after `id` and `title`, and the declared ones generated
+        for (columns, generated) in [
+            ("done INTEGER, initial TEXT AS (substr(title, 1, 1))", ""),
+            ("done INTEGER, initial TEXT AS (substr(title, 1, 1)) STORED", ""),
+            ("done INTEGER, finished INTEGER AS (done = 1)", ""),
+            ("done INTEGER AS (length(title) > 3)", "done"),
+            ("done INTEGER AS (length(title) > 3) STORED", "done"),
+            ("Done INTEGER AS (length(title) > 3)", "Done"),
+        ] {
+            let schema = format!("CREATE TABLE workbook (id TEXT PRIMARY KEY, title TEXT, {columns})");
+            for synced in [true, false] {
+                let db = Connection::open_in_memory().unwrap();
+                db.execute_batch(&schema).unwrap();
+                let defined = if synced {
+                    define(&db, &workbook(), &[])
+                } else {
+                    define(&db, &[], &workbook())
+                };
+                if generated.is_empty() {
+                    defined.unwrap();
+                    let names = crate::sql::all_rows(&db, "SELECT name FROM pragma_table_xinfo('workbook')", |row| {
+                        row.get::<_, String>(0)
+                    });
+                    assert_eq!(names.len(), 4, "{schema}: the undeclared generated column stays");
+                    continue;
+                }
+                assert_eq!(
+                    refused(defined),
+                    format!(
+                        "table workbook declares generated columns ({generated}): Syncline adds declared columns as stored ones; drop them from the table, or declare the table without them"
+                    ),
+                    "{schema}"
+                );
+                // Dropping it, the recovery the message gives, opens the table, which the declared column rejoins as a stored one.
+                db.execute_batch(&format!("ALTER TABLE workbook DROP COLUMN {generated}")).unwrap();
+                if synced {
+                    define(&db, &workbook(), &[])
+                } else {
+                    define(&db, &[], &workbook())
+                }
+                .unwrap();
+                let stored = crate::sql::all_rows(&db, "SELECT name FROM pragma_table_xinfo('workbook') WHERE hidden = 0", |row| {
+                    row.get::<_, String>(0)
+                });
+                assert_eq!(stored, ["id", "title", "done"], "{schema}");
+            }
+        }
+    }
 }

@@ -92,6 +92,19 @@ test('a synced key comparing other than byte for byte is refused in Durable Obje
   });
 });
 
+// Durable Object SQLite permits only some PRAGMAs: reading which columns are generated must pass them.
+test('a declared column the existing table holds as a generated one is refused in Durable Object SQLite, and an undeclared one is not', async () => {
+  const { name } = await online(1);
+  await runInDurableObject(object(name), (_: TestSpace, state) => {
+    state.storage.sql.exec('CREATE TABLE memo (id TEXT PRIMARY KEY, label TEXT AS (upper(id)) STORED) WITHOUT ROWID');
+    state.storage.sql.exec('CREATE TABLE plain (id TEXT PRIMARY KEY, label TEXT, initial TEXT AS (substr(label, 1, 1))) WITHOUT ROWID');
+    const storage = state.storage as unknown as Storage;
+    const declared = (table: string) => sqliteTable(table, { id: text().primaryKey(), label: text() });
+    expect(() => defineTables(storage, [declared('memo')])).toThrow('Column memo.label is a generated column in the existing table');
+    defineTables(storage, [declared('plain')]);
+  });
+});
+
 type Make = (options?: Partial<ConstructorParameters<typeof Upkeep>[5]>, indexes?: string[]) => Upkeep;
 type Query = (text: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
