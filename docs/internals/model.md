@@ -6,7 +6,7 @@ Syncline specifies its sync protocols as TLA+ models and checks them exhaustivel
 
 | Model | Scope |
 |---|---|
-| `model/Private.tla` | Private spaces: offline device writes, pushes, and pulls, combined with crashes, disconnects, deployments, point-in-time recovery, backup restores, storage errors, local row corruption, and explicit user resyncs. Writes are never lost or executed twice, and devices eventually converge to the cloud state. |
+| `model/Private.tla` | Private spaces: offline device writes, pushes, and pulls, combined with crashes, disconnects, deployments, point-in-time recovery, backup restores, storage errors, local row corruption, log truncation, and explicit user resyncs. Writes are never lost or executed twice, and devices eventually converge to the cloud state. |
 | `model/Shared.tla` | Shared spaces: buckets and subscriptions, stale cached copies, space rebuilds, and log truncation. Rows landed on devices always match the visible rows for their subscription at some version, and devices eventually catch up to head. |
 | `model/Fanout.tla` | Shared space fanout: chores and broadcast shards deliver to each connection without missing notices or triggering wasted pulls, eventually pushing up to the head version. |
 | `model/Schedule.tla` | Durable Object schedule: tasks sharing one alarm through leases, with crashers that reset the object every run and external resets. Scheduling calls are never lost, tasks cut off alongside a crasher still run, a crasher resets the object at most `ResetLimit` times a day, and resets never pause deliveries. |
