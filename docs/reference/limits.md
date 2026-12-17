@@ -101,7 +101,7 @@ For scale: inserting 10,000 rows into one bucket of a shared space took about 2 
 Two optional limits protect a private space from runaway uploads:
 
 - `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
-- `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't.
+- `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
 
 Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. Past `dailyWrites`, a device with writes to upload reconnects about every 15 seconds until the next UTC day: each time it asks `token` again, downloads what changed, and is closed again on uploading. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 

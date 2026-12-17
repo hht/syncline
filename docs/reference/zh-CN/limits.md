@@ -103,7 +103,7 @@
 两个可选限制，保护私有空间不受失控上传的影响：
 
 - `writeQuota`：每秒补充 `rate` 行，最多累积 `burst` 行。它按每个上传写入改动的行计数，在连续写入合并计费之前统计。它只存在内存里，对象每次重新启动都从满额开始；对象约 10 秒没有请求就可能[休眠](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)，所以它只限制突发，限制一整天用 `dailyWrites`。
-- `dailyWrites`：限制每个 UTC 日上传产生的计费行写入。索引和变更记录都计入，服务端写入不计入。
+- `dailyWrites`：限制每个 UTC 日上传产生的计费行写入。索引和变更记录都计入；服务端写入不计入，但上传期间由 `onEvent` 回调发起的服务端写入可能随这次上传计入。
 
 超出任一限制时，云端以 1013 关闭连接。设备稍后重试，同时设置 `uploadError`。超出 `dailyWrites` 后，有写入待上传的设备平均约每 15 秒重连一次，直到下一个 UTC 日：每次都重新调用 `token`、下载新的改动，并在上传时再次被关闭。[`onEvent`](errors.md#事件) 会收到 `connection.closed`，原因为 `over quota`（`writeQuota`）或 `daily writes`（`dailyWrites`）；对它们告警，可以发现失控的设备。
 

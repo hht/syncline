@@ -144,7 +144,7 @@ Syncline 会自行从网络和云端故障中恢复，待上传的写入会一�
 
 ### 事件
 
-给 `SynclineSpace`、`SynclineSharedSpace` 或 `SynclineBroadcast` 传入 `onEvent`，用来记录事件或发出报警。它收到一个 `SynclineEvent`。回调要快。它抛出的错误会交给 `reportError`，不影响同步。
+给 `SynclineSpace`、`SynclineSharedSpace` 或 `SynclineBroadcast` 传入 `onEvent`，用来记录事件或发出报警。它收到一个 `SynclineEvent`。回调要快。它抛出的错误会交给 `reportError`，不影响同步。在 `SynclineSpace` 里，上传、服务端写入或 resubmit 期间引发的事件，回调里可以调用 `mutate` 或 `resubmit`：这时在线设备通过 HTTP 下载那次写入和回调里的写入。
 
 对这些事件报警：
 

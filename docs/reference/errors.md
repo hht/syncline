@@ -142,7 +142,7 @@ In a method of your `SynclineSpace`:
 
 ### Events
 
-Pass `onEvent` to `SynclineSpace`, `SynclineSharedSpace`, or `SynclineBroadcast` to log events or raise alerts. It receives a `SynclineEvent`. Keep the callback fast. An error it throws goes to `reportError` and does not affect sync.
+Pass `onEvent` to `SynclineSpace`, `SynclineSharedSpace`, or `SynclineBroadcast` to log events or raise alerts. It receives a `SynclineEvent`. Keep the callback fast. An error it throws goes to `reportError` and does not affect sync. In a `SynclineSpace`, it may call `mutate` or `resubmit` for an event raised during an upload, a server write, or a resubmit: online devices then download that write and the callback's over HTTP.
 
 Alert on these:
 
