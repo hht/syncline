@@ -172,7 +172,7 @@ test('discard held write: resubmitting with empty changes clears held write with
   expect(excerpts(phone.storage)).toEqual([{ id: 'e2', workbook_id: 'w2' }]);
 });
 
-test('held write with large payload exceeding 2 MB DO value limit: stores across multiple rows and retrieves intact', async () => {
+test('held write whose changes pass the 2,000,000 bytes Syncline stores in one value: stores across multiple rows and retrieves intact', async () => {
   const { space, phone, tablet, devices } = await setup();
   // JSON primary key up to 512 bytes: primary key ~500 chars, writing multiple rows to exceed 2 MB.
   const note = 'x'.repeat(490);

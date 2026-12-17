@@ -234,7 +234,7 @@ Three error classes are exported, so `instanceof` works on them.
 
 | Class | When | Fields |
 |---|---|---|
-| `ValidationError` | A written row breaks its column declaration or your `validation` schema. See [A write throws](errors.md#a-write-throws). | `table`; `issues`, each with the `path` of a field and a `message` |
+| `ValidationError` | A written row breaks its column declaration or your `validation` schema, or its primary key or the row is too large. See [A write throws](errors.md#a-write-throws). | `table`; `issues`, each with the `path` of a field (empty for the whole row) and a `message` |
 | `PendingWritesError` | The database is opened for another user while the previous one has pending writes. See [`PendingWritesError` when opening the database](errors.md#pendingwriteserror-when-opening-the-database). | `userID`, the previous user; `count`, their pending writes |
 | `AccountMismatchError` | The cloud reports another space than the one this database first synced with. Sync stops without uploading. See [`AccountMismatchError` in `downloadError`](errors.md#accountmismatcherror-in-downloaderror). | `stored` and `cloud`, the two spaces |
 

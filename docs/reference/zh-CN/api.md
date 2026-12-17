@@ -236,7 +236,7 @@ Syncline 在每次连接前调用 `token`，连接期间每发起一次下载请
 
 | 类 | 何时 | 字段 |
 |---|---|---|
-| `ValidationError` | 写入的行违反了列声明或你的 `validation` schema。见[写入抛错](errors.md#写入抛错)。 | `table`；`issues`，每项含字段的 `path` 和一条 `message` |
+| `ValidationError` | 写入的行违反了列声明或你的 `validation` schema，或它的主键或整行太大。见[写入抛错](errors.md#写入抛错)。 | `table`；`issues`，每项含字段的 `path`（整行时为空）和一条 `message` |
 | `PendingWritesError` | 上一个用户有待上传的写入时，为另一个用户打开数据库。见[打开数据库时出现 `PendingWritesError`](errors.md#打开数据库时出现-pendingwriteserror)。 | `userID`，上一个用户；`count`，其待上传的写入数 |
 | `AccountMismatchError` | 云端报告的空间不是这个数据库第一次同步的那个。同步停止，不上传。见 [`downloadError` 中出现 `AccountMismatchError`](errors.md#downloaderror-中出现-accountmismatcherror)。 | `stored` 和 `cloud`，两个空间 |
 

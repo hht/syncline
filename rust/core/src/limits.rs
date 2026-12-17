@@ -11,7 +11,8 @@ pub const KEY_BYTES: usize = 512;
 pub const WRITE_ROWS: i64 = 100_000;
 /// Maximum total bytes for primary keys of all rows modified in a single mutation.
 pub const WRITE_KEY_BYTES: i64 = 16_000_000;
-/// Maximum bytes for synced columns in a row: cloud single-row limit leaves headroom for row overhead and JSON escaping. Rejected on local write so it is not rejected by cloud and rolled back locally.
+/// Maximum bytes for synced columns in a row, the cloud's `rowBytes`: the cloud refuses every write past it, so a local write past it is
+/// rejected here rather than held by the cloud.
 pub const MAX_ROW_BYTES: usize = VALUE_BYTES - 100_000;
 /// Maximum bytes for local write changes serialized to JSON: fits into a single WebSocket message on push and executes within cloud single-invocation CPU limits.
 pub const WRITE_BYTES: i64 = 8 * (1 << 20);

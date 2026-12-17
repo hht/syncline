@@ -1,10 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
-import type { Space } from '../src/cloud/space.ts';
+import { Space } from '../src/cloud/space.ts';
 import type { Device } from './support/test-device.ts';
 import { closeInstalled, failure, holds, installed, mutate, rows, synced, syncedPair, upload } from './support/test-roundtrip.ts';
-import { write } from './support/test-schema.ts';
+import { install, rename, upload as uploadTo, write } from './support/test-schema.ts';
 import { cloudStorage } from './support/test-storage.ts';
 import { type ItemWrite, item, itemChange, itemRow, problems, readBack, reading, updated } from './support/test-values.ts';
 
@@ -173,6 +174,24 @@ test('rows up to the 1,900,000-byte limit sync whole; one more byte throws on th
   await expect(write(phone.device, (tx) => tx.insert(item).values({ id: 'bi2', label: `${label}x` }))).rejects.toThrow(
     'row exceeds 1900000 bytes',
   );
+});
+
+test('a device counts toward a row the columns only a newer release declares, so a row past 1,900,000 bytes in the cloud throws there', async () => {
+  const newer = sqliteTable('workbook', { id: text().primaryKey(), note: text(), source: text() });
+  const cloud = cloudStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT, source TEXT)');
+  const space = new Space(cloud, [newer]);
+  const source = 'y'.repeat(100_000);
+  space.mutate((tx) => tx.insert(newer, { id: 'w1', note: 'stamp', source }));
+  // A release declaring only id and note keeps source aside, as the JSON object {"source":"y…"}.
+  const { device } = await install(space);
+  const past = 'x'.repeat(1_900_000 - 'w1'.length - source.length + 1);
+  await expect(rename(device, past)).rejects.toThrow('row exceeds 1900000 bytes');
+  expect(device.private.pending()).toEqual([]);
+  const within = 'x'.repeat(1_900_000 - 'w1'.length - JSON.stringify({ source }).length);
+  await rename(device, within);
+  await uploadTo(space, device, [device]);
+  expect(space.held()).toEqual([]);
+  expect(cloud.sql.exec('SELECT length(note) AS note FROM workbook').toArray()).toEqual([{ note: within.length }]);
 });
 
 test('JSON nested around 1,000 levels: the device accepts exactly what the cloud accepts, so no accepted write is held', async () => {

@@ -63,7 +63,7 @@ An index whose name, ignoring case, another index in the database already holds,
 
 ### Values
 
-- The synced columns of one row total at most 1,900,000 bytes. Only local writes check this; a server write past Cloudflare's 2 MB row limit fails.
+- The synced columns of one row total at most 1,900,000 bytes. Cloud-only columns do not count. Every write checks it, so a row a server writes stays editable on devices: a local write past it throws, and the cloud holds an upload past it. A row stored past it before, such as by a server write of an earlier release or your own SQL, can only be deleted or brought within it; any other write that touches the row fails, in the cloud even one changing nothing. A device running an older release counts the columns only a newer release declares as JSON text, so near the limit it can refuse a local write the cloud would take.
 - Text must be valid UTF-16. Lone surrogates are refused.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
@@ -72,7 +72,7 @@ An index whose name, ignoring case, another index in the database already holds,
 - A server write takes each value as its column declares it: text, a number, a boolean, or a `Date`, and any value JSON can encode for a JSON column. A value of another type, such as text for a number column or a number for a boolean column, is refused. To store a time as a number, declare a plain `integer()` column.
 - On the device, a value given to raw SQL must be a number, text, a boolean, null, or a `Uint8Array`. Others throw, such as a `bigint`, an array, or a `Date`. Values written to columns are converted by their column first.
 
-A local write breaking a rule throws and rolls back. A server write breaking a rule other than the row size throws `ValidationError`, except that the type, lone surrogates, and NaN of values given as SQL expressions or filled in by `$defaultFn` are not checked.
+A local write breaking a rule throws and rolls back. A server write breaking a rule throws `ValidationError`, except that the type, lone surrogates, and NaN of values given as SQL expressions or filled in by `$defaultFn` are not checked.
 
 ## Writes
 

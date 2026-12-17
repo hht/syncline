@@ -16,10 +16,11 @@ export type Storage = {
 export type CloudStorage = Storage & { sql: { readonly databaseSize: number } };
 
 /**
- * Maximum byte length of a single string, BLOB, or table row in Durable Object SQL storage.
- * Values stored by Syncline (a row, parameter, or commit log entry) derive from this ceiling; devices hold the same number and reject a
- * local write whose synced columns approach it, before upload rather than being held on the server.
- * @see https://developers.cloudflare.com/durable-objects/platform/limits/
+ * Maximum byte length of one value or row Syncline stores or binds (a parameter, a commit log entry, a part of a held write): a design
+ * constant, equal to D1's row limit, while Durable Object SQL takes up to 8 MiB. Devices hold the same number; synced rows are held to
+ * `rowBytes`, below it.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.h#L78 (`MAX_ROW_LENGTH`, 8 MiB and 34 bytes)
+ * @see https://developers.cloudflare.com/d1/platform/limits/
  */
 export const valueBytes = 2_000_000;
 

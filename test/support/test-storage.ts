@@ -10,7 +10,8 @@ const sqlite3 = await sqlite3InitModule();
 /**
  * Test double for Durable Object ctx.storage: SQLite database with integrator tables created as WITHOUT ROWID;
  * image() exports database for simulating PITR.
- * Sets the defensive mode and every limit Durable Object SQL sets, 2 MB per value or row and 100 KB per statement among them.
+ * Sets the defensive mode and every limit Durable Object SQL sets, 100 KB per statement among them, but for the length of a value or row:
+ * valueBytes here, 8 MiB there.
  * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1478-L1499
  */
 export function cloudStorage(...schema: string[]) {
