@@ -161,7 +161,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Live updates.** Changes reach connected devices directly when a message fits in 24,000 bytes (UTF-8). Larger changes make devices download them instead.
 - **Stalled connection.** If no data is received for 30 seconds, the device gives up on the attempt and retries.
 - **Heartbeat.** The device sends a ping after being idle for 25 seconds, and if no message arrives within 30 seconds, it reconnects. Pings pause while a large upload is sending, for as long as its bytes take at 1 KB/s.
-- **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). Shared spaces spread reconnects at 500 devices per second.
+- **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). A download that fails before connecting, after storing at least one part of it, waits as the first retry does and is not counted in n. Shared spaces spread reconnects at 500 devices per second.
 - **Exports.** Exports run 60 seconds after a write (`exportDelay`), back off up to 1 hour on failure, and run exports for at most 10 minutes per alarm (`exportBudget`). Each exporter also bills a few row writes to schedule its export after a quiet spell, and a few more when the alarm runs it.
 - **Point-in-time recovery.** Private spaces can restore any point in the last 30 days (`restoreSpace`). Shared spaces cannot.
 

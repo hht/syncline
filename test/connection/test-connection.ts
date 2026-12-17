@@ -1,5 +1,8 @@
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, vi } from 'vitest';
+import { Server } from '../../src/cloud/server.ts';
 import { Space } from '../../src/cloud/space.ts';
+import { parsePullBody } from '../../src/protocol/pull-url.ts';
 import { Device } from '../support/test-device.ts';
 import { flush } from '../support/test-drive.ts';
 import { framedResponse } from '../support/test-requests.ts';
@@ -133,3 +136,66 @@ export function pingsIn(sent: string[], ms: number) {
 /** Pings after push at index finishes under slowest transfer rate plus 25s idle window. */
 export const pingsAfterUpload = (sent: string[], index: number) =>
   pingsIn(sent, (new TextEncoder().encode(sent[index]).length / rustLimits().slowestRate) * 1000 + 25_000);
+
+const memo = sqliteTable('memo', { id: text().primaryKey(), body: text() });
+const createMemo = 'CREATE TABLE memo (id TEXT PRIMARY KEY, body TEXT)';
+
+/** Makes the response to the `sent`-th pull out of the answers the cloud would stream. */
+export type Respond = (answers: string[], sent: number) => Response;
+
+/**
+ * A device syncing `rows` memos, a chunk each, from a cloud whose `respond` makes each pull's response (changeable on `driver`), over
+ * sockets that never open: `settle` lets the device work, `fire` runs its due timers, `close` closes its last socket with `code`, and
+ * `memos` adds memos in the cloud. Records each reconnect delay (jitter 0.5).
+ */
+export function syncing(rows: number, respond: Respond) {
+  const space = new Space(cloudStorage(createMemo), [memo]);
+  let added = 0;
+  const memos = (count: number) =>
+    space.mutate((tx) => {
+      for (const end = added + count; added < end; added += 1) tx.insert(memo, { id: `n${added}`, body: 'x'.repeat(50) });
+    });
+  memos(rows);
+  const server = new Server({ acceptWebSocket: () => undefined, getWebSockets: () => [] }, space, 60);
+  const device = new Device(deviceStorage(createMemo), [memo]);
+  const driver = { respond, delays: [] as number[], sockets: [] as WebSocket[] };
+  let sent = 0;
+  let due: (() => void)[] = [];
+  const connection = new Connection(device.private, {
+    url: 'https://sync.test/space',
+    token: async () => 'valid',
+    socket: () => {
+      const socket = { readyState: WebSocket.CONNECTING, send: () => undefined, close: () => undefined } as unknown as WebSocket;
+      driver.sockets.push(socket);
+      return socket;
+    },
+    fetch: async (_, init) => {
+      sent += 1;
+      return driver.respond([...server.pulls(parsePullBody(init.body ?? ''), Number.MAX_SAFE_INTEGER, 'alice')], sent);
+    },
+    schedule: (run, delay) => {
+      if (delay === rustLimits().receiveTimeout) return () => undefined;
+      // The device resumes its own work at once (delay 0); any other timer before connecting is a reconnect
+      if (delay > 0) driver.delays.push(delay);
+      due.push(run);
+      return () => undefined;
+    },
+    random: () => 0.5,
+  });
+  const settle = async () => {
+    for (let tick = 0; tick < 10; tick += 1) await flush();
+  };
+  /** Runs the timers due, returning whether there were any. */
+  const fire = async () => {
+    const runs = due;
+    due = [];
+    for (const run of runs) run();
+    await settle();
+    return runs.length > 0;
+  };
+  const close = async (code: number) => {
+    driver.sockets.at(-1)?.onclose?.(new CloseEvent('close', { code }));
+    await settle();
+  };
+  return { space, device, connection, driver, settle, fire, close, memos };
+}

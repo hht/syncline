@@ -63,6 +63,8 @@ pub(super) struct Pull {
     first: bool,
     /// Number of consecutive failures while connected.
     retries: i32,
+    /// A chunk landed (staged or final): a failure before connecting then retries at the first backoff delay.
+    landed: bool,
     /// Token recently obtained for connection; fetched per request if none (a chunk read from the open response needs none).
     token: Option<String>,
     /// Local cookie prior to this chunk.
@@ -97,6 +99,7 @@ impl Connection {
             attempt,
             first: once,
             retries: 0,
+            landed: false,
             token,
             before: None,
             then,

@@ -1,14 +1,18 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
+import { AccountMismatchError } from '../../src/expo/errors.ts';
 import { receiveTimeout } from '../../src/expo/shell.ts';
+import { pullNeeded, tooManyConnections } from '../../src/protocol/messages.ts';
 import { protocolVersion } from '../../src/protocol/version.ts';
 import { type ConnectionOptions, Device, type Mirror } from '../support/test-device.ts';
 import { flush } from '../support/test-drive.ts';
 import { captureReported } from '../support/test-errors.ts';
-import { framedResponse } from '../support/test-requests.ts';
+import { droppedResponse, framedResponse, garbled } from '../support/test-requests.ts';
+import { rustLimits } from '../support/test-rust.ts';
 import { write } from '../support/test-schema.ts';
 import { deviceStorage } from '../support/test-storage.ts';
 import { Connection } from '../support/test-sync.ts';
+import { type Respond, syncing } from './test-connection.ts';
 
 // Failed HTTP pulls: an unusable response records a download error and retries with backoff.
 
@@ -139,5 +143,80 @@ test('a 409 naming the device protocol version itself (a garbled answer) reads a
   const older = new Error(`cloud sync protocol is older (version ${protocolVersion}); wait for cloud deployment to finish`);
   expect(connection.status()).toMatchObject({ connected: false, connecting: true, updateNeeded: false, downloadError: older });
   expect(backoffs).toHaveLength(1);
+  connection.stop();
+});
+
+/** Starts `syncing` and runs each reconnect at once, until the device connects or stops retrying. */
+async function reconnects(rows: number, respond: Respond) {
+  const { space, device, connection, driver, settle, fire } = syncing(rows, respond);
+  connection.start();
+  await settle();
+  for (let step = 0; step < 50 && driver.sockets.length === 0 && (await fire()); step += 1);
+  const status = connection.status();
+  connection.stop();
+  return { delays: driver.delays, connected: driver.sockets.length > 0, status, cookie: device.private.cookie(), head: space.head() };
+}
+
+test.for([
+  { failure: 'is cut', respond: (answers: string[]) => droppedResponse(answers[0] ?? '') },
+  { failure: 'holds an unreadable answer', respond: (answers: string[]) => framedResponse(answers[0] ?? '', garbled) },
+])(
+  'a pull before connecting that $failure after each chunk it lands retries at the first backoff delay each time, until the device connects',
+  async ({ respond }) => {
+    captureReported();
+    const { delays, connected, cookie, head } = await reconnects(5, respond);
+    expect([connected, cookie]).toEqual([true, head]);
+    expect(delays.length).toBeGreaterThan(2);
+    expect(new Set(delays)).toEqual(new Set([rustLimits().baseDelay / 2]));
+  },
+);
+
+test('a pull before connecting that fails before landing a chunk keeps growing the backoff', async () => {
+  const { delays, connected } = await reconnects(5, (answers, sent) =>
+    sent <= 4 ? new Response('cloud error', { status: 500 }) : framedResponse(...answers),
+  );
+  const { baseDelay } = rustLimits();
+  expect([connected, delays]).toEqual([true, [baseDelay / 2, baseDelay, baseDelay * 2, baseDelay * 4]]);
+});
+
+test.for([
+  {
+    meets: 'another account',
+    respond: (answers: string[], sent: number) =>
+      sent === 1 ? framedResponse(answers[0] ?? '', JSON.stringify({ ...JSON.parse(answers[1] ?? ''), space: 'bob' })) : framedResponse(),
+    stops: { downloadError: expect.any(AccountMismatchError) },
+  },
+  {
+    meets: 'a newer cloud (409)',
+    respond: (answers: string[], sent: number) =>
+      sent === 1 ? framedResponse(answers[0] ?? '') : new Response(String(protocolVersion + 1), { status: 409 }),
+    stops: { updateNeeded: true },
+  },
+])('a pull before connecting that meets $meets after landing a chunk stops without retrying', async ({ respond, stops }) => {
+  captureReported();
+  const { delays, connected, status } = await reconnects(5, respond);
+  expect([connected, delays]).toEqual([false, []]);
+  expect(status).toMatchObject({ connected: false, connecting: false, ...stops });
+});
+
+test('a pull before connecting landing a chunk retries at the first delay without resetting the count: a later failure waits as long as before', async () => {
+  const { connection, driver, settle, fire, close, memos } = syncing(0, (answers) => framedResponse(...answers));
+  connection.start();
+  await settle();
+  expect(driver.sockets).toHaveLength(1);
+  const { maxDelay, baseDelay } = rustLimits();
+  // Evicted for too many connections: the device waits the longest delay, and keeps it while the cloud asks for a pull first
+  await close(tooManyConnections);
+  await fire();
+  await close(pullNeeded);
+  memos(5);
+  driver.respond = (answers) => droppedResponse(answers[0] ?? '');
+  await fire();
+  driver.respond = () => new Response('cloud error', { status: 500 });
+  await fire();
+  driver.respond = (answers) => framedResponse(...answers);
+  await fire();
+  expect(driver.delays).toEqual([maxDelay / 2, maxDelay / 2, baseDelay / 2, maxDelay / 2]);
+  expect(driver.sockets).toHaveLength(3);
   connection.stop();
 });
