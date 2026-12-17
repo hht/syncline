@@ -197,7 +197,6 @@ const outside = [
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',
   'any point in the last 30 days',
-  'is refused with 401 at its next request',
   // Cloudflare's hibernation delay.
   'as after about 10 seconds without requests it may',
   // A measurement on Cloudflare, and Cloudflare's CPU limit.

@@ -87,7 +87,7 @@ Each user has one private space: the `space` your cloud's `verify` returns for t
 
 #### Tokens
 
-Syncline calls `token` before each connection and, while connected, before each download request. Cache the token if getting one is slow.
+Syncline calls `token` before each connection attempt and before each download request but an attempt's first; an attempt that sent a download request calls it once more to connect. Cache the token if getting one is slow.
 
 - **Return a fresh token near expiration.** A device reconnects and calls `token` again between 1 and 4 minutes before its token expires. A token returned with 4 minutes or less left is [not renewed early](edge-cases.md#a-token-close-to-expiry-is-not-renewed-early).
 - **A failure is retried.** If `token` throws, resolves to anything but text (such as `undefined` or `null`) or to text holding a lone surrogate, or takes more than 30 seconds, `downloadError` is set and the device retries with backoff.

@@ -36,13 +36,15 @@ function connected() {
       return socket;
     },
   });
-  /** Starts sync: provides token, waits for HTTP pull response delivery. */
+  /** Starts sync: provides token, waits for HTTP pull response delivery, then provides the token to connect with (the pull carried the first). */
   const startAndPull = async () => {
     connection.start();
     tokens[0]?.('valid');
     await flush();
     network.respond();
     network.arrive();
+    await flush();
+    tokens[1]?.('valid');
     await flush();
   };
   return { network, device, tokens, sockets, addresses, connection, startAndPull };

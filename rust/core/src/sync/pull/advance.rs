@@ -161,10 +161,10 @@ impl Connection {
             self.update_with_local(ctx, crate::sync::status::done_downloading);
         }
         match (pull.then, result) {
-            (After::Attach(_), Err(error)) => self.fail_pull(ctx, attempt, error, pull.landed),
-            (After::Attach(token), Ok(())) => {
+            (After::Attach, Err(error)) => self.fail_pull(ctx, attempt, error, pull.landed),
+            (After::Attach, Ok(())) => {
                 self.pull_needed = false;
-                self.attach(ctx, attempt, &token);
+                self.connect_after(ctx, pull);
             }
             (After::PullUp, _) => self.pulled_up(ctx, attempt),
         }

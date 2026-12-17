@@ -8,7 +8,6 @@
 
 use crate::protocol::Cookie;
 use crate::sync::connection::Connection;
-use crate::sync::connection::attempt::request_token;
 use crate::sync::error::Failure;
 use crate::sync::instructions::Instruction;
 use crate::sync::mirror::{Mirror, Target};
@@ -16,9 +15,10 @@ use crate::sync::{Context, SCHEMA_CONFLICT, SCHEMA_HEADER, VERSION_CONFLICT};
 use std::collections::HashMap;
 
 /// What to do after pull finishes.
+#[derive(Clone, Copy)]
 pub(super) enum After {
-    /// Pull before connecting: connect WebSocket after pull (with this token).
-    Attach(String),
+    /// Pull before connecting: connect WebSocket after pull.
+    Attach,
     /// Pull triggered by falling behind while connected.
     PullUp,
 }
@@ -42,6 +42,11 @@ enum Step {
         request: u32,
         timeout: u32,
     },
+    /// Pulled to head before connecting, asking a fresh token to connect with: a request carried the attempt's.
+    Attaching {
+        request: u32,
+        timeout: u32,
+    },
     Fetching {
         request: u32,
         /// Local cookie when request was sent.
@@ -56,7 +61,8 @@ enum Step {
     Applying,
 }
 
-/// An ongoing pull catching up to current state: exists only while its attempt is live, as cancelling an attempt drops its pull.
+/// An ongoing pull catching up to current state, before connecting until it has the token to connect with ([`Step::Attaching`]):
+/// exists only while its attempt is live, as cancelling an attempt drops its pull.
 pub(super) struct Pull {
     attempt: u64,
     /// Pull at least once (cloud requires pull before connect).
@@ -65,7 +71,8 @@ pub(super) struct Pull {
     retries: i32,
     /// A chunk landed (staged or final): a failure before connecting then retries at the first backoff delay.
     landed: bool,
-    /// Token recently obtained for connection; fetched per request if none (a chunk read from the open response needs none).
+    /// Token the attempt obtained, until a request carries it: each later request, and the WebSocket after one, asks a fresh one, so a
+    /// long download does not outlive it (a chunk read from the open response needs none).
     token: Option<String>,
     /// Local cookie prior to this chunk.
     before: Option<Cookie>,
@@ -83,11 +90,13 @@ impl Pull {
 
 mod advance;
 mod stream;
+mod tokens;
 
 use stream::Stream;
 
 impl Connection {
-    /// Pull in flight: notifications arriving now are not applied immediately, only recording target version.
+    /// Pull in flight, or asking the token to connect with after it: notifications arriving now are not applied immediately, only
+    /// recording target version.
     pub(super) fn pulling(&self) -> bool {
         self.pull.is_some()
     }
@@ -124,7 +133,7 @@ impl Connection {
         pull.close(out);
         match pull.step {
             Step::Waiting { timer } => out.cancel(Some(timer)),
-            Step::Token { timeout, .. } => out.cancel(Some(timeout)),
+            Step::Token { timeout, .. } | Step::Attaching { timeout, .. } => out.cancel(Some(timeout)),
             Step::Fetching { request, .. } => out.push(Instruction::Abort { request }),
             Step::Idle | Step::Applying => {}
         }
@@ -168,31 +177,7 @@ impl Connection {
             }
             ctx.out.push(Instruction::Abort { request: stream.request });
         }
-        if let Some(token) = pull.token.clone() {
-            self.fetch(ctx, token);
-        } else {
-            let (request, timeout) = request_token(ctx.out, &self.channel);
-            pull.step = Step::Token { request, timeout };
-        }
-    }
-
-    /// Integrator returned requested token for pull (unrecognized requests are ignored).
-    pub(super) fn pull_token(&mut self, ctx: &mut Context, request: u32, token: Result<String, Failure>) {
-        let Some(Pull {
-            step: Step::Token { request: asked, timeout },
-            ..
-        }) = &self.pull
-        else {
-            return;
-        };
-        if *asked != request {
-            return;
-        }
-        ctx.out.cancel(Some(*timeout));
-        match token {
-            Ok(token) => self.fetch(ctx, token),
-            Err(error) => self.stepped(ctx, Err(error)),
-        }
+        self.request(ctx);
     }
 
     /// Sends a pull request, whose response may go on with the chunks of the pulls after it: private space includes schema fingerprint.

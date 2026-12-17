@@ -5,8 +5,8 @@
 //! reconnects with exponential backoff and jitter on disconnect.
 //! Each connection attempt carries a unique ID (attempt): token request, pull, heartbeat, and connection messages
 //! all bind to it; stop, disconnect, or reconnect invalidates it, discarding late results.
-//! Requests fresh token from integrator before each connection attempt (and before each pull while connected),
-//! retrying on backoff when unavailable.
+//! Requests fresh token from integrator before each connection attempt; the attempt's first pull request carries it, and each later
+//! request, and the WebSocket after one, asks a fresh one (as does each pull while connected), retrying on backoff when unavailable.
 //! Reports sync status to app; manual sync reconnects immediately (bypassing backoff) and waits until caught up;
 //! resync re-downloads from scratch, keeping rows visible until the download lands (preserving pending writes unless discard is requested).
 //! Attempt lifecycle is in `attempt`, live socket handling in `link`, HTTP pull in `pull`.
