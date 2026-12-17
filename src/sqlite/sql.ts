@@ -26,8 +26,18 @@ export const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 /** Queries table columns via `PRAGMA table_info`. */
 export const tableColumns = (query: Query, table: string) => query(`PRAGMA table_info(${quote(table)})`);
 
-/** Generates a SQL expression summing `octet_length` across specified columns. */
-export const sizedBy = (columns: readonly string[]) => columns.map((column) => `ifnull(octet_length(${quote(column)}), 0)`).join(' + ');
+/**
+ * Generates a SQL expression summing `octet_length` across specified columns, a balanced tree of additions, so a table of 100 columns
+ * stays within the expression depth of 100 Durable Object SQL sets, which a chain of 100 additions passes.
+ * Laws: gives what the chain gives, for 1 to 100 columns; throws for none, which no table has.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1478-L1499 (SQLITE_LIMIT_EXPR_DEPTH)
+ */
+export function sizedBy(columns: readonly string[]): string {
+  if (columns.length === 0) throw new Error('sizedBy needs a column');
+  if (columns.length === 1) return `ifnull(octet_length(${quote(columns[0] as string)}), 0)`;
+  const half = Math.ceil(columns.length / 2);
+  return `(${sizedBy(columns.slice(0, half))}) + (${sizedBy(columns.slice(half))})`;
+}
 
 /**
  * Generates batched SQL IN predicates matching composite column values using json_each.

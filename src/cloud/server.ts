@@ -116,6 +116,8 @@ export class Server<S extends Socket> {
   /** Available write quota tokens (negative indicates deficit) and last refill timestamp. */
   #tokens: number;
   #filledAt = Date.now();
+  /** Set while a push, server write, or resubmit runs and broadcasts, moved once the head passed what it broadcasts; see {@link #announce}. */
+  #running: { moved: boolean } | undefined;
 
   /**
    * Initializes Server.
@@ -197,25 +199,30 @@ export class Server<S extends Socket> {
   receive(socket: S, message: string) {
     if (socket.readyState !== WebSocket.OPEN) return;
     if (this.#closeExpired(socket)) return;
-    let poke: ReturnType<Space['push']>;
+    this.#announce((running) => this.#push(socket, message, running));
+  }
+
+  /** Runs a push batch for receive, returning what to broadcast; see receive. */
+  #push(socket: S, message: string, running: { moved: boolean }) {
     let before: number | undefined;
     try {
       // Daily write limit reached: reject without parsing to save CPU; client retries with backoff, resuming next UTC day.
       if (this.#dailyWrites !== undefined && this.#space.pushedToday() >= this.#dailyWrites)
-        return closeSocket(this.#events, socket, overQuota, 'daily writes');
+        return void closeSocket(this.#events, socket, overQuota, 'daily writes');
       const mutations = this.#parse(socket, message);
-      if (!mutations) return;
-      if (!this.#withinQuota(rowsOf(mutations))) return closeSocket(this.#events, socket, overQuota, 'over quota');
+      if (!mutations) return undefined;
+      if (!this.#withinQuota(rowsOf(mutations))) return void closeSocket(this.#events, socket, overQuota, 'over quota');
       before = this.#space.head().version;
-      poke = this.#space.push(mutations, this.#socketLimit);
+      const poke = this.#space.push(mutations, this.#socketLimit);
       // Deducts quota for executed writes: when batch workload caps out, unexecuted suffix mutations are pushed and billed later.
       const lmids = poke?.lmids ?? {};
       this.#tokens -= rowsOf(mutations.filter(({ client, id }) => id <= (lmids[client] ?? 0)));
+      return poke;
     } catch (error) {
-      this.#pushFailed(socket, before, error);
+      // Called first: its push.failed event may make a write, which sets moved.
+      if (this.#pushFailed(socket, before, error)) running.moved = true;
       throw error;
     }
-    if (poke) this.#broadcast(poke);
   }
 
   /** Parses a push batch payload; payloads exceeding pushBytes are dropped without parsing, closing with invalidPush and emitting push.failed. */
@@ -233,12 +240,46 @@ export class Server<S extends Socket> {
 
   /** Executes a server write transaction and broadcasts notifications to online devices (skips poke construction if no sockets are open). */
   mutate(write: (tx: Transaction) => void) {
-    this.#broadcast(this.#space.mutate(write, this.#online() ? this.#socketLimit : 0));
+    this.#announce(() => this.#space.mutate(write, this.#online() ? this.#socketLimit : 0));
   }
 
   /** Resubmits a held write and broadcasts notifications to online devices; throws if execution still fails. */
   resubmit(client: string, id: number, changes?: Change[]) {
-    this.#broadcast(this.#space.resubmit(client, id, changes, this.#online() ? this.#socketLimit : 0));
+    this.#announce(() => this.#space.resubmit(client, id, changes, this.#online() ? this.#socketLimit : 0));
+  }
+
+  /**
+   * Runs a push, server write, or resubmit and broadcasts what it returns. An onEvent callback it reaches, in the space or here, may
+   * make a server write or resubmit, which then commits between the running write's steps or after them: the running write's poke would
+   * leave out its rows, and its own poke, sent first, would chain onto no device's history. So a write made meanwhile broadcasts
+   * nothing, and once the running write ends, devices get a hint up to the latest head instead of its poke, and pull what it covers,
+   * confirmations included; so they do when a push fails after some of its writes committed (#pushFailed). The models take each write
+   * as one atomic step and allow a hint at any time (Private.tla).
+   */
+  #announce(write: (running: { moved: boolean }) => Poke | Oversized | undefined) {
+    const running = this.#running;
+    if (running) {
+      const update = write(running);
+      running.moved ||= update !== undefined && !sameCookie(update.base, update.cookie);
+      return;
+    }
+    const own = { moved: false };
+    this.#running = own;
+    try {
+      const update = write(own);
+      if (update && !own.moved) this.#broadcast(update);
+    } finally {
+      // Also when the write throws: a push's failure raises push.failed, whose callback may write. Sending can close an expired socket,
+      // reaching onEvent again.
+      try {
+        while (own.moved) {
+          own.moved = false;
+          this.#send(JSON.stringify({ hint: this.#space.head() }));
+        }
+      } finally {
+        this.#running = undefined;
+      }
+    }
   }
 
   /**
@@ -278,24 +319,26 @@ export class Server<S extends Socket> {
     // Server write touching no synced rows produces no new commit version: nothing to broadcast.
     if (sameCookie(update.base, update.cookie)) return;
     // Oversized patches (or those exceeding socketLimit) broadcast a hint prompting clients to pull over HTTP.
-    const text = ('patch' in update && this.#fitting(JSON.stringify(update))) || JSON.stringify({ hint: update.cookie });
+    this.#send(('patch' in update && this.#fitting(JSON.stringify(update))) || JSON.stringify({ hint: update.cookie }));
+  }
+
+  /** Sends text to all open, unexpired sockets, closing expired connections. */
+  #send(text: string) {
     for (const socket of this.#sockets.getWebSockets())
       if (socket.readyState === WebSocket.OPEN && !this.#closeExpired(socket)) socket.send(text);
   }
 
   /**
-   * Handles push processing failures: closes pusher socket with 1011; sends hints to other connections if commits occurred after before.
-   * If before is undefined or equal to head, no commits were committed before failure.
+   * Handles push processing failures: closes pusher socket with 1011, and returns whether the head moved since before (commits
+   * occurred), so that other connections get a hint ({@link #announce}). If before is undefined, nothing committed before the failure.
    */
   #pushFailed(socket: S, before: number | undefined, error: unknown) {
     // An Error: storage throws Errors, and a push rethrows only transient ones, holding anything else its write threw
     this.#events({ type: 'push.failed', reason: (error as Error).message });
-    closeSocket(this.#events, socket, pushFailed, 'push failed');
-    if (before === undefined || this.#space.head().version === before) return;
-    const hint = JSON.stringify({ hint: this.#space.head() });
-    // The pusher's socket, closed above, is no longer open.
+    // The hint skips the pusher's socket, as closing marks it closing.
     // @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/web-socket.c%2B%2B#L1047-L1060 (close marks it closing)
-    for (const other of this.#sockets.getWebSockets()) if (other.readyState === WebSocket.OPEN) other.send(hint);
+    closeSocket(this.#events, socket, pushFailed, 'push failed');
+    return before !== undefined && this.#space.head().version !== before;
   }
 
   /** Checks whether rows fits within quota tokens, refilling tokens based on elapsed time; tokens are deducted on completion in receive. */

@@ -54,6 +54,7 @@ A primary key that is too long fails the write with `ValidationError`.
 
 - Partial and expression indexes are not supported.
 - `unique()`, `.unique()`, unique indexes, `check()`, and generated columns are not supported, as Syncline creates tables without them. A uniqueness of exactly the primary key's columns is allowed, as the key keeps them unique; Syncline creates no index for it, so declare an `index()` to look rows up by its column order. In the cloud, a table declaring one of the others, cloud-only tables included, makes the object throw when it starts.
+- A column the schema declares that an existing table, such as one you created yourself, holds as a generated column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts: drop the generated column from the table, or declare the table without it. A generated column the schema does not declare stays, outside sync; on a device, a download rebuilding a synced table drops it (see below).
 - Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
 - Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
 
@@ -63,7 +64,7 @@ An index whose name, ignoring case, another index in the database already holds,
 
 ### Values
 
-- The synced columns of one row total at most 1,900,000 bytes. Only local writes check this; a server write past Cloudflare's 2 MB row limit fails.
+- The synced columns of one row total at most 1,900,000 bytes. Cloud-only columns do not count. Every write checks it, so a row a server writes stays editable on devices: a local write past it throws, and the cloud holds an upload past it. A row stored past it before, such as by a server write of an earlier release or your own SQL, can only be deleted or brought within it; any other write that touches the row fails, in the cloud even one changing nothing. A device running an older release counts the columns only a newer release declares as JSON text, so near the limit it can refuse a local write the cloud would take.
 - Text must be valid UTF-16. Lone surrogates are refused.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
@@ -72,7 +73,7 @@ An index whose name, ignoring case, another index in the database already holds,
 - A server write takes each value as its column declares it: text, a number, a boolean, or a `Date`, and any value JSON can encode for a JSON column. A value of another type, such as text for a number column or a number for a boolean column, is refused. To store a time as a number, declare a plain `integer()` column.
 - On the device, a value given to raw SQL must be a number, text, a boolean, null, or a `Uint8Array`. Others throw, such as a `bigint`, an array, or a `Date`. Values written to columns are converted by their column first.
 
-A local write breaking a rule throws and rolls back. A server write breaking a rule other than the row size throws `ValidationError`, except that the type, lone surrogates, and NaN of values given as SQL expressions or filled in by `$defaultFn` are not checked.
+A local write breaking a rule throws and rolls back. A server write breaking a rule throws `ValidationError`, except that the type, lone surrogates, and NaN of values given as SQL expressions or filled in by `$defaultFn` are not checked.
 
 ## Writes
 
@@ -90,7 +91,8 @@ If a cascading delete is too large, delete the child rows in batches first.
 
 - Write a few thousand rows per server write at most.
 - A write that runs past the CPU time limit resets the object.
-- Write synced tables in the cloud only through server writes. Syncline sends devices and exports the rows its own writes change, as they then are, so a trigger's change to the row Syncline writes goes with it. Anything else a trigger, or SQL of your own, writes to a synced table is not sent, and a trigger changing the primary key of the row Syncline writes makes the row disappear from devices. A later `update` of a row, or an `upsert` giving only its key, sends that row as it then is. A row deleted outside Syncline, or moved out of a shared space bucket, stays on devices until they download it again: a full download, `resync()`, a [data check](#data-checks) in the private space, or its table downloaded again. Exports keep it until they export the space from scratch. Triggers in the cloud may write tables only the cloud has.
+- An `update`, and an `upsert` changing some column of an existing row, rewrite every column given and its index entries, changed or not: the row and each of those index entries are billed as a row written. Give only the columns that change.
+- Write synced tables in the cloud only through server writes. Syncline sends devices and exports the rows its own writes change, as they then are, so a trigger's change to the row Syncline writes goes with it. Anything else a trigger, or SQL of your own, writes to a synced table is not sent, and a trigger changing the primary key of the row Syncline writes makes the row disappear from devices that hold it and from exports, while full downloads get it under its new key; a later `update` of the new key, or in the private space a [data check](#data-checks), brings it back to devices. A later `update` of a row, or an `upsert` giving only its key, sends that row as it then is. A row deleted outside Syncline, or moved out of a shared space bucket, stays on devices until they download it again: a full download, `resync()`, a [data check](#data-checks) in the private space, or its table downloaded again. Exports keep it until they export the space from scratch. Triggers in the cloud may write tables only the cloud has.
 - Shared spaces accept only server writes, up to 10,000 rows each. A row an `upsert` leaves unchanged does not count, yet costs CPU all the same: keep to a few thousand rows per write either way.
 
 For scale: inserting 10,000 rows into one bucket of a shared space took about 2 seconds of CPU. Moving each of them to another bucket took about 5 seconds.
@@ -99,8 +101,8 @@ For scale: inserting 10,000 rows into one bucket of a shared space took about 2 
 
 Two optional limits protect a private space from runaway uploads:
 
-- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one.
-- `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't.
+- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
+- `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
 
 Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. Past `dailyWrites`, a device with writes to upload reconnects about every 15 seconds until the next UTC day: each time it asks `token` again, downloads what changed, and is closed again on uploading. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 
@@ -119,7 +121,7 @@ The cloud holds a pushed write it cannot run, for example one breaking a rule ab
 - A first download needs about 1.1 times the final database size in free disk space, plus about 64 MiB.
 - Downloading everything again over existing data needs about 2 times, plus about 64 MiB.
 - An interrupted download resumes from where it stopped.
-- A download that replaces the synced tables, or one of them (a full download, or a table downloaded again), can drop the triggers the app created on them: it does when it arrives in several parts or brings many rows, and the rows it brings in do not fire them. What your triggers keep in step then no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; let Syncline create synced tables.
+- A download that replaces the synced tables, or one of them (a full download, or a table downloaded again), can drop the triggers the app created on them: it does when it arrives in several parts or brings many rows, and the rows it brings in do not fire them. What your triggers keep in step then no longer matches the synced tables: when you create the triggers again, rebuild it from them. For an external content FTS5 index, run its `'rebuild'` command. Unique, partial, and expression indexes are not recreated. Such a download also rebuilds the synced tables, and a column's `COLLATE` in a table your app created itself does not survive it, changing comparisons on that column; nor does a generated column, so queries naming it fail. Let Syncline create synced tables.
 
 ### After a cloud deploy
 
@@ -160,7 +162,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Live updates.** Changes reach connected devices directly when a message fits in 24,000 bytes (UTF-8). Larger changes make devices download them instead.
 - **Stalled connection.** If no data is received for 30 seconds, the device gives up on the attempt and retries.
 - **Heartbeat.** The device sends a ping after being idle for 25 seconds, and if no message arrives within 30 seconds, it reconnects. Pings pause while a large upload is sending, for as long as its bytes take at 1 KB/s.
-- **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). Shared spaces spread reconnects at 500 devices per second.
+- **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). A download that fails before connecting, after storing at least one part of it, waits as the first retry does and is not counted in n. Shared spaces spread reconnects at 500 devices per second.
 - **Exports.** Exports run 60 seconds after a write (`exportDelay`), back off up to 1 hour on failure, and run exports for at most 10 minutes per alarm (`exportBudget`). Each exporter also bills a few row writes to schedule its export after a quiet spell, and a few more when the alarm runs it.
 - **Point-in-time recovery.** Private spaces can restore any point in the last 30 days (`restoreSpace`). Shared spaces cannot.
 

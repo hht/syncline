@@ -12,6 +12,7 @@ import { defaultExportBudget, defaultExportDelay, maxExportDelay } from '../src/
 import {
   keyBytes,
   maxTextLength,
+  rowBytes,
   subscriptionBytes,
   tableNameChars,
   writeBytes,
@@ -117,7 +118,6 @@ const stated = [
   `Table names hold at most ${count(tableNameChars)} characters.`,
   `takes at most ${count(keyBytes)} bytes encoded as JSON (UTF-8)`,
   `total at most ${count(maxRowBytes)} bytes.`,
-  `a server write past Cloudflare's ${mb(valueBytes)} row limit fails`,
   `One local write holds at most ${mib(writeBytes)} (UTF-8).`,
   `One write changes at most ${count(writeRows)} rows.`,
   `total at most ${mb(writeKeyBytes)} encoded as JSON.`,
@@ -197,7 +197,8 @@ const outside = [
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',
   'any point in the last 30 days',
-  'is refused with 401 at its next request',
+  // Cloudflare's hibernation delay.
+  'as after about 10 seconds without requests it may',
   // A measurement on Cloudflare, and Cloudflare's CPU limit.
   "a bucket rule's index on 800,000 short rows took about 0.7 seconds of CPU, growing slightly faster than the rows: the default 30 seconds runs out before 30,000,000 such rows",
   'raise `limits.cpu_ms` in wrangler, up to 5 minutes.',
@@ -291,6 +292,7 @@ test('Rust device-side limits match cloud limits', () => {
     writeBytes,
     pushMutations,
     socketLimit,
+    maxRowBytes: rowBytes,
   });
 });
 

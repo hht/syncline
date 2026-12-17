@@ -26,13 +26,27 @@ const isBoolean = (value: unknown) => typeof value === 'boolean';
 const isCount = (value: unknown, max: number) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= max;
 
 /**
+ * Token text every transport carries unchanged: non-empty, ASCII characters 0x20 to 0x7E, no leading or trailing space. A native
+ * HTTP pull refuses a header holding a control character or non-ASCII before sending it, and Fetch trims leading and trailing
+ * spaces and tabs.
+ * @see https://docs.rs/crate/ureq-proto/0.7.1/source/src/client/amended.rs (Authorization must pass to_str)
+ * @see https://docs.rs/crate/http/1.5.0/source/src/header/value.rs (to_str takes 0x20 to 0x7E and tab)
+ * @see https://fetch.spec.whatwg.org/#concept-header-value-normalize
+ */
+const isToken = (value: unknown) => typeof value === 'string' && /^[\x21-\x7E]([\x20-\x7E]*[\x21-\x7E])?$/.test(value);
+
+/**
  * What answers the core's token request: the text token() resolved to, or an error at once for anything else, which the core could
- * not decode and would wait out until the token request times out. Names the value by its type, which reading never throws, unlike
- * converting it or reading its Symbol.toStringTag, which a getter may throw from.
+ * not send or decode and would retry or wait out until the token request times out. The error states the rule and the value's type,
+ * never the value: it reaches downloadError, and the value may be a credential. Reading the type never throws, unlike converting
+ * the value or reading its Symbol.toStringTag, which a getter may throw from.
  */
 export function tokenAnswer(value: unknown) {
-  if (typeof value === 'string' && value.isWellFormed()) return { token: value };
-  return { error: `token() must resolve to text without a lone surrogate, got ${value === null ? 'null' : typeof value}` };
+  if (isToken(value)) return { token: value as string };
+  const got = value === null ? 'null' : typeof value;
+  return {
+    error: `token() must resolve to non-empty text of ASCII characters 0x20 to 0x7E without a leading or trailing space, got ${got}`,
+  };
 }
 
 /** Returns the tables of openShared's arguments, throwing naming any argument that is not as documented. */

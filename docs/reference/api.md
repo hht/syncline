@@ -87,10 +87,11 @@ Each user has one private space: the `space` your cloud's `verify` returns for t
 
 #### Tokens
 
-Syncline calls `token` before each connection and, while connected, before each download request. Cache the token if getting one is slow.
+Syncline calls `token` before each connection attempt and before each download request but an attempt's first; an attempt that sent a download request calls it once more to connect. Cache the token if getting one is slow.
 
 - **Return a fresh token near expiration.** A device reconnects and calls `token` again between 1 and 4 minutes before its token expires. A token returned with 4 minutes or less left is [not renewed early](edge-cases.md#a-token-close-to-expiry-is-not-renewed-early).
-- **A failure is retried.** If `token` throws, resolves to anything but text (such as `undefined` or `null`) or to text holding a lone surrogate, or takes more than 30 seconds, `downloadError` is set and the device retries with backoff.
+- **Return text a request header carries unchanged.** A token must be non-empty, hold only ASCII characters from 0x20 to 0x7E (letters, digits, punctuation, and spaces), and not start or end with a space. JWTs qualify. Trim a token read from a file or a response that may end in a line break.
+- **A failure is retried.** If `token` throws, resolves to anything but such text (such as `undefined`, `null`, or text ending in a line break), or takes more than 30 seconds, `downloadError` is set and the device retries with backoff. The error names the rule, not the token.
 - **On sign-out, call `close()`.** Don't throw from `token`: the device would keep retrying.
 - **Return only tokens of the database's `userID`.** Before a first sync, the cloud's answer to another user's token records that user's space for the database, and the writes waiting upload to it.
 
@@ -234,7 +235,7 @@ Three error classes are exported, so `instanceof` works on them.
 
 | Class | When | Fields |
 |---|---|---|
-| `ValidationError` | A written row breaks its column declaration or your `validation` schema. See [A write throws](errors.md#a-write-throws). | `table`; `issues`, each with the `path` of a field and a `message` |
+| `ValidationError` | A written row breaks its column declaration or your `validation` schema, or its primary key or the row is too large. See [A write throws](errors.md#a-write-throws). | `table`; `issues`, each with the `path` of a field (empty for the whole row) and a `message` |
 | `PendingWritesError` | The database is opened for another user while the previous one has pending writes. See [`PendingWritesError` when opening the database](errors.md#pendingwriteserror-when-opening-the-database). | `userID`, the previous user; `count`, their pending writes |
 | `AccountMismatchError` | The cloud reports another space than the one this database first synced with. Sync stops without uploading. See [`AccountMismatchError` in `downloadError`](errors.md#accountmismatcherror-in-downloaderror). | `stored` and `cloud`, the two spaces |
 

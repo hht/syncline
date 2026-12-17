@@ -89,10 +89,11 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 
 #### Token
 
-Syncline 在每次连接前调用 `token`，连接期间每发起一次下载请求之前也会调用。如果获取 token 很慢，请缓存它。
+Syncline 在每次连接尝试前调用 `token`，除每次尝试的第一个下载请求外，每发起一次下载请求之前也会调用；发起过下载请求的尝试在连接前还会再调用一次。如果获取 token 很慢，请缓存它。
 
 - **临近过期时返回新的 token。** 设备会在 token 过期前 1 到 4 分钟之间重新连接并再次调用 `token`。返回时剩余 4 分钟以内的 token [不会提前续期](edge-cases.md#快过期的-token-不会提前续期)。
-- **失败会重试。** 如果 `token` 抛错、解析为文本以外的值（如 `undefined` 或 `null`）或含孤立代理项的文本，或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。
+- **返回请求头能原样携带的文本。** token 必须非空，只含 0x20 到 0x7E 的 ASCII 字符（字母、数字、标点和空格），并且不以空格开头或结尾。JWT 符合要求。从文件或响应中读出、末尾可能带换行的 token 要先去掉首尾空白。
+- **失败会重试。** 如果 `token` 抛错、解析为不符合上述要求的值（如 `undefined`、`null` 或以换行结尾的文本），或者超过 30 秒，就会设置 `downloadError`，设备按退避重试。错误说明规则，不显示 token。
 - **退出登录时调用 `close()`。** 不要从 `token` 抛错：设备会一直重试。
 - **只返回数据库所属 `userID` 的 token。** 首次同步之前，云端对另一个用户 token 的应答会把那个用户的空间记为这个数据库的空间，等待上传的写入也会传到那里。
 
@@ -236,7 +237,7 @@ Syncline 在每次连接前调用 `token`，连接期间每发起一次下载请
 
 | 类 | 何时 | 字段 |
 |---|---|---|
-| `ValidationError` | 写入的行违反了列声明或你的 `validation` schema。见[写入抛错](errors.md#写入抛错)。 | `table`；`issues`，每项含字段的 `path` 和一条 `message` |
+| `ValidationError` | 写入的行违反了列声明或你的 `validation` schema，或它的主键或整行太大。见[写入抛错](errors.md#写入抛错)。 | `table`；`issues`，每项含字段的 `path`（整行时为空）和一条 `message` |
 | `PendingWritesError` | 上一个用户有待上传的写入时，为另一个用户打开数据库。见[打开数据库时出现 `PendingWritesError`](errors.md#打开数据库时出现-pendingwriteserror)。 | `userID`，上一个用户；`count`，其待上传的写入数 |
 | `AccountMismatchError` | 云端报告的空间不是这个数据库第一次同步的那个。同步停止，不上传。见 [`downloadError` 中出现 `AccountMismatchError`](errors.md#downloaderror-中出现-accountmismatcherror)。 | `stored` 和 `cloud`，两个空间 |
 

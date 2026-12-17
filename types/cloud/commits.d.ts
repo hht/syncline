@@ -1,5 +1,5 @@
 import type { Cookie } from '../protocol/messages.ts';
-import { type Query } from '../sqlite/storage.ts';
+import { type Query, type Scan } from '../sqlite/storage.ts';
 import type { Key } from '../tables/keys.ts';
 /**
  * Records and queries commit log entries for a sync space.
@@ -50,7 +50,7 @@ export declare class Commits {
      * chunkRows: changed row threshold between chunk boundaries for shared spaces (undefined for private spaces);
      * floor: minimum commit log byte cap (defaults to commitFloor, reduced in tests).
      */
-    constructor(query: Query, { chunkRows, commitFloor: floor }?: {
+    constructor(query: Query, scan: Scan, { chunkRows, commitFloor: floor }?: {
         chunkRows?: number | undefined;
         commitFloor?: number | undefined;
     });
@@ -124,7 +124,10 @@ export declare class Commits {
      * Returns true if more commits remain to be truncated.
      */
     truncate(databaseSize: number, target?: number, throughHead?: boolean): boolean;
-    /** Returns a batch of commits after from, ordered by version, bounded by batchRows commits and ~readBytes primary key bytes; read reports statement row count. */
+    /**
+     * Returns a batch of commits after from, ordered by version, bounded by batchRows commits and ~readBytes primary key bytes (see
+     * {@link under}), read in one statement; read reports the rows it stepped.
+     */
     after(from: number): {
         commits: {
             cookie: {

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { flush } from '../support/test-drive.ts';
+import { eachHostile } from '../support/test-hostile.ts';
 import { closed, type FakeWorker, open, opened, worker } from '../support/test-web.ts';
 
 // What the web client posts the Worker for an instance, and how a broken Worker fails the calls in flight.
@@ -64,6 +65,10 @@ test.each([
   expect(call).toEqual({ type: 'token', request: 7, error: 'Not signed in' });
 });
 
+/** What every token() refusal says: the rule, and the type of what was given, never the token itself. */
+const refusal = (got: string) =>
+  `token() must resolve to non-empty text of ASCII characters 0x20 to 0x7E without a leading or trailing space, got ${got}`;
+
 test.each([
   { value: 42, got: 'number' },
   { value: Number.NaN, got: 'number' },
@@ -78,17 +83,33 @@ test.each([
     },
     got: 'object',
   },
-  { value: 'a\uD800b', got: 'string' },
-])(
-  'token() resolving to a $got that is not well-formed text answers the Worker at once with an error, not after the 30-second wait',
-  async ({ value, got }) => {
-    const error = `token() must resolve to text without a lone surrogate, got ${got}`;
-    expect(await answered(async () => value as string)).toEqual({ type: 'token', request: 7, error });
-  },
-);
+])('token() resolving to a $got answers the Worker at once with an error, not after the 30-second wait', async ({ value, got }) => {
+  expect(await answered(async () => value as string)).toEqual({ type: 'token', request: 7, error: refusal(got) });
+});
 
-test('token() resolving to text, empty or holding a NUL, is passed on as given', async () => {
-  for (const token of ['', 'a\0b', 'eyJ.x.y']) expect(await answered(async () => token)).toEqual({ type: 'token', request: 7, token });
+test('token() text an HTTP header carries unchanged is passed on as given; other text is refused at once without showing it', async () => {
+  // A native HTTP pull refuses a header holding a control character or non-ASCII before sending it, and Fetch trims leading and
+  // trailing spaces and tabs, so such a token would never complete a first sync on native or would reach verify changed.
+  const edges = ['t', 'eyJ.x.y', 'std/b64+x=, y', 'a b', '~', '!', ' ', '  ', ' a', 'a ', '\ta', 'a\t', '\ra', 'a\r', '\na', 'a\n'];
+  edges.push('a\tb', 'a\rb', 'a\nb', 'a\r\nb', 'a\0b', 'a\x7Fb', 'a\x1Fb', 'é', 'aéb', 'a\u00A0b', '\uFEFFa', '😀', 'a\uD800b');
+  await eachHostile(edges, async (value) => {
+    const call = await answered(async () => value as string);
+    // The rule restated character by character, independent of the implementation's pattern: non-empty, every code unit printable
+    // ASCII, and no space at either end.
+    const codes = typeof value === 'string' ? [...value].map((character) => character.charCodeAt(0)) : [];
+    const carried =
+      typeof value === 'string' &&
+      [...value].every((character) => character.length === 1) &&
+      codes.length > 0 &&
+      codes.every((code) => code >= 0x20 && code <= 0x7e) &&
+      codes[0] !== 0x20 &&
+      codes.at(-1) !== 0x20;
+    expect(call).toEqual(
+      carried
+        ? { type: 'token', request: 7, token: value }
+        : { type: 'token', request: 7, error: refusal(value === null ? 'null' : typeof value) },
+    );
+  });
 });
 
 test('a database that could not open closes itself, as on native, so it stops receiving and a later close() by the app resolves', async () => {

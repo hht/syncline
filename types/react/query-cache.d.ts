@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { type QueryClient } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.

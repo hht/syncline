@@ -2,7 +2,7 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { type Change, type Chunk, type Cookie, type Poke, type Reset } from '../protocol/messages.ts';
 import { type Pushed } from '../protocol/parse.ts';
 import type { PullRequest } from '../protocol/pull-url.ts';
-import type { CloudStorage } from '../sqlite/storage.ts';
+import { type CloudStorage } from '../sqlite/storage.ts';
 import { type Declaration } from '../tables/declaration.ts';
 import { type Validation } from '../tables/validation.ts';
 import { BucketRows } from './bucket-rows.ts';
@@ -111,14 +111,15 @@ export declare class Space {
     held(batch?: {
         limit?: number;
         after?: number;
-    }): {
+    }): ({
         client: string;
         id: number;
         reason: string;
+    } & {
         version: number;
         at: number;
         changes: unknown;
-    }[];
+    })[];
     /**
      * Resubmits a held write as a server commit after repairing data or code.
      * Executes changes as row mutations without client ID; on success, clears the held record and broadcasts notifications.

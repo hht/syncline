@@ -30,7 +30,9 @@ export declare const notifyTimeout = 10000;
  */
 export declare const pushBytes: number;
 /**
- * Maximum number of SQLite rows scanned in a single private space pull chunk or catch-up response, including skipped commits.
+ * Maximum number of SQLite rows scanned in a single private space pull chunk or catch-up response, including skipped commits, each row
+ * read once: a chunk stops once it reaches the budget, past it by at most one batch (batchRows, and the row a statement steps ahead).
+ * A chunk carrying a checksum segment reads that segment's rows besides, up to rangeRows.
  * Bounds per-request read work and billing regardless of space history or table size.
  */
 export declare const readRows = 20000;

@@ -18,8 +18,13 @@ export declare const whereKey: (columns: readonly string[]) => string;
 export declare const literal: (text: string) => string;
 /** Queries table columns via `PRAGMA table_info`. */
 export declare const tableColumns: (query: Query, table: string) => Record<string, unknown>[];
-/** Generates a SQL expression summing `octet_length` across specified columns. */
-export declare const sizedBy: (columns: readonly string[]) => string;
+/**
+ * Generates a SQL expression summing `octet_length` across specified columns, a balanced tree of additions, so a table of 100 columns
+ * stays within the expression depth of 100 Durable Object SQL sets, which a chain of 100 additions passes.
+ * Laws: gives what the chain gives, for 1 to 100 columns; throws for none, which no table has.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/util/sqlite.c%2B%2B#L1478-L1499 (SQLITE_LIMIT_EXPR_DEPTH)
+ */
+export declare function sizedBy(columns: readonly string[]): string;
 /**
  * Generates batched SQL IN predicates matching composite column values using json_each.
  * Batches row values into JSON parameters bounded by valueChars to stay within SQL parameter and value limits.

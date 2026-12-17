@@ -137,11 +137,13 @@ impl Recorder {
         Ok(())
     }
 
-    /// Total bytes of synced columns for a row in database (excluding _extra, which is local-only).
+    /// Total bytes of a row's synced columns in database, `_extra` included: it holds the columns only a newer release declares, which the
+    /// cloud counts, so the device counts them too, as their JSON object: more than the cloud counts by their names and the escapes of
+    /// quotes, backslashes, and control characters, so a device refuses a little early, never later than the cloud holds the write.
     /// The row exists: a changeset records each row's net change, so a put or patch row is stored when the write finishes.
     pub(super) fn row_bytes(&self, db: &Connection, table: &Table, row: &Row) -> Result<usize, Error> {
         let sql = format!(
-            "SELECT {} FROM {} WHERE {}",
+            "SELECT {} + ifnull(octet_length(_extra), 0) FROM {} WHERE {}",
             sized_by(&self.known[&table.name]),
             quote(&table.name),
             where_key(&table.key)

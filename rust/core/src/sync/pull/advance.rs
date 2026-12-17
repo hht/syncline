@@ -66,6 +66,7 @@ impl Connection {
         if !matches!(result, Ok(Landed::Staged)) {
             pull.close(ctx.out);
         }
+        pull.landed |= matches!(result, Ok(Landed::Staged | Landed::Final));
         let (connected, before) = (pull.connected(), pull.before);
         // Another account, or a cloud the app is too old for, ends the attempt as it does before connecting: retrying cannot help
         if connected
@@ -146,7 +147,7 @@ impl Connection {
         // Gone only after two faults: confirming a landed chunk broke the link (dropping the pull), then a read failed
         let Some(mut pull) = self.pull.take() else { return };
         pull.close(ctx.out);
-        self.fail(ctx, pull.attempt, error.clone(), Kind::Download);
+        self.fail_pull(ctx, pull.attempt, error.clone(), pull.landed);
         ctx.out.report(error);
     }
 
@@ -160,10 +161,10 @@ impl Connection {
             self.update_with_local(ctx, crate::sync::status::done_downloading);
         }
         match (pull.then, result) {
-            (After::Attach(_), Err(error)) => self.fail(ctx, attempt, error, Kind::Download),
-            (After::Attach(token), Ok(())) => {
+            (After::Attach, Err(error)) => self.fail_pull(ctx, attempt, error, pull.landed),
+            (After::Attach, Ok(())) => {
                 self.pull_needed = false;
-                self.attach(ctx, attempt, &token);
+                self.connect_after(ctx, pull);
             }
             (After::PullUp, _) => self.pulled_up(ctx, attempt),
         }

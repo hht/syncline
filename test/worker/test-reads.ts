@@ -44,6 +44,10 @@ function metered(storage: DurableObjectStorage) {
         const rows = cursor.raw() as unknown as ReturnType<Cursor['raw']>;
         return { toArray: () => count(rows.toArray()), next: () => count(rows.next()) };
       },
+      close: () => {
+        cursor.close();
+        count(undefined);
+      },
       get rowsWritten() {
         return cursor.rowsWritten;
       },

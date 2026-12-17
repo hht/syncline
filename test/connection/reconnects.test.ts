@@ -83,20 +83,23 @@ test('proactively renews token before expiresIn: schedules renewal 1 to 4 minute
   await drain(network);
   const renew = scheduled.find(({ delay }) => delay === 600_000 - 60_000 - 180_000);
   expect(renew).toBeDefined();
-  expect(tokens()).toBe(1);
+  // One for the first download, one to connect with
+  expect(tokens()).toBe(2);
+  // Caught up, the renewing attempt connects with its own token
   renew?.run();
   await drain(network);
-  expect(tokens()).toBe(2);
+  expect(tokens()).toBe(3);
   expectConnected(connection);
   connection.stop();
 });
 
-test('a token with 4 minutes or less left is not renewed early: a token() that keeps returning it is asked once, not in a loop', async () => {
+test('a token with 4 minutes or less left is not renewed early: a token() that keeps returning it is asked once per request, not in a loop', async () => {
   const { network, connection, tokens } = setup({ expiresIn: 240_000 });
   connection.start();
   await drain(network);
   expectConnected(connection);
-  expect(tokens()).toBe(1);
+  // One for the first download, one to connect with
+  expect(tokens()).toBe(2);
   connection.stop();
 });
 
@@ -109,7 +112,8 @@ test('handles far-future token expiry exceeding setTimeout 32-bit limit (2^31 - 
     expect(connection.status().connected).toBe(true);
     vi.advanceTimersByTime(10);
     await drain(network, { advance: false });
-    expect(tokens()).toBe(1);
+    // One for the first download, one to connect with
+    expect(tokens()).toBe(2);
     connection.stop();
   } finally {
     vi.useRealTimers();

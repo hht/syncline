@@ -111,14 +111,15 @@ export declare class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     protected readonly held: (batch?: {
         limit?: number;
         after?: number;
-    }) => {
+    }) => ({
         client: string;
         id: number;
         reason: string;
+    } & {
         version: number;
         at: number;
         changes: unknown;
-    }[];
+    })[];
     /** Resubmits a held write after fixing data or code; defaults to the original changes if `changes` is omitted. Clears the held entry and notifies online devices on success, or throws if still unexecutable or no longer held. */
     protected readonly resubmit: (client: string, id: number, changes?: Change[]) => void;
     /**

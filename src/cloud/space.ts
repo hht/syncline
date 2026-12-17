@@ -4,7 +4,7 @@ import { writeRows } from '../protocol/limits.ts';
 import { type Change, type Chunk, type Cookie, chunkLimit, type Poke, type Reset } from '../protocol/messages.ts';
 import { type Pushed, parseChanges } from '../protocol/parse.ts';
 import type { PullRequest } from '../protocol/pull-url.ts';
-import type { CloudStorage, Query } from '../sqlite/storage.ts';
+import { type CloudStorage, type Query, scanOf } from '../sqlite/storage.ts';
 import { type Declaration, readOnlyIn, readOnlyOf, retiredOf, tableList } from '../tables/declaration.ts';
 import { prepareInternalTables } from '../tables/internal-tables.ts';
 import { Rows } from '../tables/rows.ts';
@@ -113,9 +113,10 @@ export class Space {
     this.#db = drizzle(storage as unknown as Parameters<typeof drizzle>[0]);
     prepareInternalTables(storage);
     const query = this.#query;
-    this.#log = new Commits(query, { chunkRows, commitFloor });
-    this.#held = new HeldWrites(query);
-    this.#reader = new Reader(query, tables, this.#log);
+    const scan = scanOf(storage);
+    this.#log = new Commits(query, scan, { chunkRows, commitFloor });
+    this.#held = new HeldWrites(query, scan);
+    this.#reader = new Reader(query, scan, tables, this.#log);
     const buckets = shared && new Buckets(tables, shared.buckets);
     buckets?.check(query);
     this.#buckets = buckets;
@@ -223,8 +224,8 @@ export class Space {
    * Only a catch-up returned counts as a pulled chunk.
    */
   catchUp<T>(cookie: Cookie, limit: number, encode: (poke: Poke) => T | undefined): T | undefined {
-    // A chunk reading Commits.after counts 2 rows per commit, so from readRows / 2 commits it stops short of the head: skips reading it.
-    if (this.#log.head().version - cookie.version >= readRows / 2) return undefined;
+    // A chunk reading Commits.after counts at least 1 row per commit, so from readRows commits it stops short of the head: skips reading it.
+    if (this.#log.head().version - cookie.version >= readRows) return undefined;
     const { chunk, chars } = this.#pull({ cookie }, limit, true);
     const message = 'next' in chunk ? undefined : encode(chunk);
     if (message !== undefined) this.#pulled('private', chunk, chars);

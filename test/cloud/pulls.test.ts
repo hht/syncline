@@ -133,7 +133,7 @@ test('incremental pull over one commit of 30,000 entries it skips: the first chu
 test('incremental pull over more keyless commits than one chunk reads: the first chunk stops within them, the second reaches the head', () => {
   const { storage, space, cookie } = withOneNote();
   storage.sql.exec(
-    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${(readRows / 4) * 3})
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${(readRows / 2) * 3})
      INSERT INTO _syncline_commit (version, nonce, keys, bytes) SELECT ? + i, 7, '[]', (SELECT max(bytes) FROM _syncline_commit) + 2 * i FROM n`,
     cookie.version,
   );

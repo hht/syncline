@@ -8,6 +8,14 @@
  */
 export declare const keyBytes = 512;
 /**
+ * Maximum total UTF-8 bytes of a row's synced columns, as SQLite's `octet_length` counts them (numbers as their text), checked on every
+ * write: local writes on devices, which count columns only a newer release declares too, and pushed, resubmitted, and server writes in
+ * the cloud, which leave cloud-only columns out. One limit for both, so a row a server writes stays editable on devices; it leaves room
+ * under D1's 2,000,000-byte row limit, where exports copy rows, for a row's other bytes.
+ * @see https://developers.cloudflare.com/d1/platform/limits/
+ */
+export declare const rowBytes = 1900000;
+/**
  * Maximum length of a table name (ASCII, so characters are bytes), as in MySQL.
  * A shared space pull URL carries the table its cursor scans beside the largest key, bucket, and landed subscription, which leave about
  * 2 KB of Cloudflare's 16 KB URL limit; table names are otherwise unbounded.

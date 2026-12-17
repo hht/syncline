@@ -26,13 +26,69 @@ export function savepoint<T>(exec: (sql: string) => void, inTransaction: () => b
   }
 }
 
-/** Wraps driver column names, row tuples, and the count of rows the statement wrote into a Cursor. */
-export function cursor(columns: string[], rows: unknown[][], rowsWritten: number): Cursor {
-  return {
-    rowsWritten,
-    toArray: () => rows.map((row) => Object.fromEntries(columns.map((column, index) => [column, row[index]]))),
-    raw: () => ({ toArray: () => rows, next: () => (rows[0] ? { value: rows[0] } : { done: true }) }),
+/**
+ * Wraps a statement into a Cursor stepping as Durable Object SQL does: `step` returns the next row, or undefined at the end, and is called
+ * for the first row as the cursor is made (where a statement's writes happen) and for each next row as the one before it is taken, so a
+ * cursor read part way has stepped one row past the last row taken; `end` runs once, when a step finds the end or the cursor closes.
+ * `columns` and `rowsWritten` are read after the first step. rowsRead counts the rows stepped, as Durable Object SQL counts the rows a
+ * scan by primary key reads.
+ * @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/api/sql.c%2B%2B#L407-L420 (steps one row ahead)
+ */
+export function cursor(step: () => unknown[] | undefined, columns: () => string[], written: () => number, end?: () => void) {
+  let ahead = step();
+  let ended = false;
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    end?.();
   };
+  const names = columns();
+  const rowsWritten = written();
+  let rowsRead = 0;
+  if (ahead === undefined) finish();
+  else rowsRead += 1;
+  const next = (): { done?: false; value: unknown[] } | { done: true; value?: never } => {
+    const value = ahead;
+    if (value === undefined) return { done: true };
+    try {
+      ahead = step();
+    } catch (error) {
+      ahead = undefined;
+      finish();
+      throw error;
+    }
+    if (ahead === undefined) finish();
+    else rowsRead += 1;
+    return { value };
+  };
+  const all = () => {
+    const rows: unknown[][] = [];
+    for (let row = next(); !row.done; row = next()) rows.push(row.value);
+    return rows;
+  };
+  const made: Cursor & { readonly rowsRead: number; close(): void } = {
+    rowsWritten,
+    get rowsRead() {
+      return rowsRead;
+    },
+    toArray: () => all().map((row) => Object.fromEntries(names.map((column, index) => [column, row[index]]))),
+    raw: () => ({ toArray: all, next }),
+    close: () => {
+      ahead = undefined;
+      finish();
+    },
+  };
+  return made;
+}
+
+/** Wraps rows a driver returned at once into a Cursor (see {@link cursor}). */
+export function cursorOver(columns: string[], rows: unknown[][], rowsWritten: number) {
+  const remaining = rows.values();
+  return cursor(
+    () => remaining.next().value,
+    () => columns,
+    () => rowsWritten,
+  );
 }
 
 /** Capacity for cached prepared statements: sufficient for statements across all tables in a single push or pull. */

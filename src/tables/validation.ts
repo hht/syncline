@@ -1,8 +1,8 @@
 import { getColumns, is, SQL } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { getTableConfig, type SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { keyBytes, maxTextLength } from '../protocol/limits.ts';
-import { foldCase, quote, whereKey } from '../sqlite/sql.ts';
+import { keyBytes, maxTextLength, rowBytes } from '../protocol/limits.ts';
+import { foldCase, quote, sizedBy, whereKey } from '../sqlite/sql.ts';
 import { type Query, Reject } from '../sqlite/storage.ts';
 import { keyBytesOf, keyColumns, keyOf } from './keys.ts';
 
@@ -206,7 +206,7 @@ type Field = { field: string; column: SQLiteColumn; check: Check };
 
 /** Row validator enforcing column constraints, primary key sizes, and Standard Schema rules. */
 export class Validator {
-  readonly #tables: Map<string, { fields: Field[]; key: string[]; schema: StandardSchema | undefined }>;
+  readonly #tables: Map<string, { fields: Field[]; key: string[]; schema: StandardSchema | undefined; read: string; size: string }>;
 
   /** Tables are synced tables; localOnly are local-only tables, which only {@link Validator.checkSchema} checks. */
   constructor(tables: SQLiteTable[], validation?: Validation, localOnly: SQLiteTable[] = []) {
@@ -228,22 +228,33 @@ export class Validator {
         const { name } = getTableConfig(table);
         const fields = Object.entries(getColumns(table)).map(([field, column]) => ({ field, column, check: checkOf(name, column) }));
         const key = keyColumns(table);
-        return [name, { fields, key, schema: validation?.get(table) }];
+        const names = fields.map(({ column }) => column.name);
+        const [sized, where] = [sizedBy(names), `FROM ${quote(name)} WHERE ${whereKey(key)}`];
+        // The size is a condition, not a result column: a table of 100 columns, as many as a result takes, has no room for one more.
+        const read = `SELECT ${names.map(quote).join(', ')} ${where} AND ${sized} <= ${rowBytes}`;
+        return [name, { fields, key, schema: validation?.get(table), read, size: `SELECT ${sized} AS bytes ${where}` }];
       }),
     );
   }
 
-  /** Validates an updated row of a synced table by primary key, throwing ValidationError on constraint violations. */
+  /**
+   * Validates an updated row of a synced table by primary key, throwing ValidationError on constraint violations, among them synced
+   * columns totaling more than rowBytes (an issue with an empty path). Returns the stored row's synced columns, or undefined if deleted.
+   */
   check(query: Query, table: string, row: Record<string, unknown>): Record<string, unknown> | undefined {
     const known = this.#tables.get(table);
     // Never thrown: commits record rows of synced tables only
     if (!known) throw new Error(`Modified table is not a synced table: ${table}`);
-    const { fields, key } = known;
-    const [stored] = query(
-      `SELECT ${fields.map(({ column }) => `${quote(column.name)}`).join(', ')} FROM ${quote(table)} WHERE ${whereKey(key)}`,
-      ...key.map((column) => row[column]),
-    );
-    if (!stored) return undefined;
+    const { fields, key, read, size } = known;
+    const values = key.map((column) => row[column]);
+    const [stored] = query(read, ...values);
+    if (!stored) {
+      // Deleted, or past the size: only then read the size.
+      const [over] = query(size, ...values);
+      if (!over) return undefined;
+      const message = `synced columns total ${Number(over.bytes)} bytes, exceeding ${rowBytes}; split into smaller rows`;
+      throw new ValidationError(table, [{ path: [], message }]);
+    }
     const issues = fields.flatMap(({ field, column, check }): Issue[] => {
       const value = stored[column.name];
       const message = value === null ? (column.notNull ? 'must not be null' : undefined) : check(value);

@@ -120,7 +120,7 @@ impl Connection {
         }
         self.mirror().connecting(ctx.device);
         let once = self.pull_needed;
-        self.start_pull(ctx, attempt, once, Some(token.clone()), After::Attach(token));
+        self.start_pull(ctx, attempt, once, Some(token), After::Attach);
     }
 
     /// Connects WebSocket after pulling to head: URL carries cookie, subprotocol carries token (private space also carries schema fingerprint)
@@ -160,12 +160,23 @@ impl Connection {
     pub(in crate::sync) fn repull(&mut self, ctx: &mut Context) {
         self.pull_needed = true;
         self.status.update(ctx.out, self.started, |status| status.connected = false);
-        self.retry(ctx);
+        self.retry(ctx, false);
     }
 
     /// Connection attempt failed: records error, waiting `sync()` calls fail, and reconnects on backoff; stops if cloud protocol is newer, uses retired schema, or account mismatched
-    #[expect(clippy::needless_pass_by_value, reason = "error is stored on connection and not reused by caller")]
     pub(in crate::sync) fn fail(&mut self, ctx: &mut Context, attempt: u64, error: Failure, kind: Kind) {
+        self.failed(ctx, attempt, error, kind, false);
+    }
+
+    /// Pull before connecting failed: fails the attempt as `fail` does, but once a chunk `landed` it reconnects at the first backoff delay
+    /// without counting the failure, so a download cut after every chunk does not wait longer for each, while failures that land nothing
+    /// (and the longest delay after too many connections) keep the count they had.
+    pub(in crate::sync) fn fail_pull(&mut self, ctx: &mut Context, attempt: u64, error: Failure, landed: bool) {
+        self.failed(ctx, attempt, error, Kind::Download, landed);
+    }
+
+    #[expect(clippy::needless_pass_by_value, reason = "error is stored on connection and not reused by caller")]
+    fn failed(&mut self, ctx: &mut Context, attempt: u64, error: Failure, kind: Kind, landed: bool) {
         if !self.current(attempt) {
             return;
         }
@@ -182,13 +193,17 @@ impl Connection {
         if error.is_account() {
             self.stop(ctx);
         } else if !update_needed {
-            self.retry(ctx);
+            self.retry(ctx, landed);
         }
     }
 
-    /// Schedules next connection attempt on backoff
-    fn retry(&mut self, ctx: &mut Context) {
-        let delay = self.backoff.next(ctx.random);
+    /// Schedules next connection attempt on backoff: at the first delay, without counting this failure, once a chunk `landed`
+    fn retry(&mut self, ctx: &mut Context, landed: bool) {
+        let delay = if landed {
+            self.backoff.of(0, ctx.random)
+        } else {
+            self.backoff.next(ctx.random)
+        };
         self.reconnecting = Some(ctx.out.schedule(
             Timer::Reconnect {
                 channel: self.channel.clone(),

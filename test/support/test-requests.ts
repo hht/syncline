@@ -43,6 +43,25 @@ export const framedResponse = (...texts: string[]) =>
     { headers: { 'Content-Type': framesType } },
   );
 
+/** A successful pull response holding `texts` as its answers, then failing as a dropped connection does once the device reads past them. */
+export const droppedResponse = (...texts: string[]) => {
+  const frames = texts.map(frameOf);
+  return new Response(
+    // Each read pulls one frame, so the device has every answer before the failure reaches it
+    new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          const next = frames.shift();
+          if (next) controller.enqueue(next);
+          else controller.error(new Error('connection lost'));
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+    { headers: { 'Content-Type': framesType } },
+  );
+};
+
 /** The pull a device sends after an intermediate chunk whose `next` is `cursor`, answering `request` (`continued`). */
 function continuation(request: Pick<Pull, 'url' | 'body'>, cursor: string): Pick<Pull, 'url' | 'body'> {
   if (request.body !== undefined) return { url: request.url, body: JSON.stringify(continued(parsePullBody(request.body), cursor)) };

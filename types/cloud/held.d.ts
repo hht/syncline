@@ -1,5 +1,5 @@
 import type { Poke } from '../protocol/messages.ts';
-import { type Query } from '../sqlite/storage.ts';
+import { type Query, type Scan } from '../sqlite/storage.ts';
 /**
  * Persists held writes for inspection and resubmission.
  *
@@ -14,6 +14,12 @@ import { type Query } from '../sqlite/storage.ts';
  */
 /** Held write summary: client ID, mutation ID, and failure reason (as surfaced in pokes and final chunks). */
 export type Held = NonNullable<Poke['held']>[number];
+/** Held write as listed for the integrator: its summary, the commit version recording the hold, when it was held, and its raw changes. */
+type Listed = Held & {
+    version: number;
+    at: number;
+    changes: unknown;
+};
 /** Formats held writes for pokes and final chunks (omitted when empty). */
 export declare const heldIn: (held: Held[]) => {
     held: {
@@ -26,7 +32,7 @@ export declare const heldIn: (held: Held[]) => {
 };
 export declare class HeldWrites {
     #private;
-    constructor(query: Query);
+    constructor(query: Query, scan: Scan);
     /** Records a held write: version is the commit version recording the hold; changes is the raw pushed payload. */
     add(version: number, { client, id, reason }: Held, changes: unknown): void;
     /** Returns held writes after version (push pokes include writes held in the current batch; catch-up pokes include writes held after cookie). */
@@ -38,22 +44,17 @@ export declare class HeldWrites {
     from(earliest: Record<string, number>): Held[];
     /**
      * Lists held writes including raw changes and timestamps in chronological order.
-     * Paginated by limit items and ~readBytes total payload bytes; after specifies the commit version of the last item on the previous page.
+     * Paginated by limit items and ~readBytes total payload bytes: takes a write while the writes before it total less than readBytes, and
+     * always the first; after specifies the commit version of the last item on the previous page.
      */
     list({ limit, after }?: {
         limit?: number;
         after?: number;
-    }): {
-        client: string;
-        id: number;
-        reason: string;
-        version: number;
-        at: number;
-        changes: unknown;
-    }[];
+    }): Listed[];
     has(client: string, id: number): boolean;
     /** Retrieves the raw changes of a held write without deleting it. */
     changes(client: string, id: number): unknown;
     remove(client: string, id: number): void;
 }
+export {};
 //# sourceMappingURL=held.d.ts.map

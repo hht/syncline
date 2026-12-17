@@ -91,11 +91,12 @@ test('a verification finishing while a pull started by a hint is in flight leave
   const reported = captureReported();
   let tokens = 0;
   let early = false;
-  // The pull after the hint (the second token request, asked before the verification finished) waits until the verification has reported its mismatch
+  // The pull after the hint (the third token request, asked before the verification finished; the pull before connecting carried the
+  // first, and the socket asked the second) waits until the verification has reported its mismatch
   const token = async () => {
     tokens += 1;
-    if (tokens === 2) early = reported.length === 0;
-    while (tokens === 2 && reported.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    if (tokens === 3) early = reported.length === 0;
+    while (tokens === 3 && reported.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
     return 'valid';
   };
   const { cloud, storage, connection, settle, server } = await corrupted({ limit: 200, token });
@@ -112,8 +113,8 @@ test('a verification finishing while a pull started by a hint is in flight leave
     await settle();
     expect(reported).toEqual([expect.stringContaining('local data does not match cloud')]);
     expect(snapshot(storage)).toEqual(snapshot(cloud));
-    // No second pull started alongside the one in flight: every token went to one HTTP pull (the first also to the socket)
-    expect([early, tokens, connection.status().connected, connection.status().downloadError]).toEqual([
+    // No second pull started alongside the one in flight: every token but the socket's went to one HTTP pull
+    expect([early, tokens - 1, connection.status().connected, connection.status().downloadError]).toEqual([
       true,
       pulls.mock.calls.length,
       true,

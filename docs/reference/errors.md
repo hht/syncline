@@ -27,7 +27,7 @@ Sync goes on. Log these errors.
 | What happens | What the device does |
 |---|---|
 | Offline, or the connection drops or stalls | Retries with backoff and uploads pending writes once back |
-| `token` throws, returns anything but text (such as `undefined` or `null`) or text holding a lone surrogate, or takes more than 30 seconds | Sets `downloadError` and retries with backoff |
+| `token` throws, returns anything but [token text](api.md#tokens) (such as `undefined`, `null`, or text ending in a line break), or takes more than 30 seconds | Sets `downloadError` and retries with backoff |
 | The cloud rejects the token (HTTP 401) | Sets `downloadError` and retries with backoff |
 | The token expires | Gets a new token and reconnects |
 | The cloud closes the connection | Depends on the code; see [Connection errors](#connection-errors) |
@@ -54,7 +54,7 @@ The cloud closes a connection with codes such as these. Devices handle them on t
 
 `write()` rejects and nothing is saved. Causes:
 
-- `ValidationError`: a value breaks its column declaration (non-null, enum, length, JSON, a boolean other than 0 or 1, an integer past ±(2^53 − 1), a timestamp outside the range of a `Date`, Infinity in a real column) or your `validation` schema, or the primary key is too long. `issues` lists the fields and reasons.
+- `ValidationError`: a value breaks its column declaration (non-null, enum, length, JSON, a boolean other than 0 or 1, an integer past ±(2^53 − 1), a timestamp outside the range of a `Date`, Infinity in a real column) or your `validation` schema, or the primary key or the row is too large. `issues` lists the fields and reasons.
 - A value its column cannot hold, such as text that is not a number, or a fraction, in an integer column. SQLite refuses it, and Drizzle throws `DrizzleQueryError` with SQLite's error as its `cause`, not `ValidationError`.
 - A [value](limits.md#values) or [write](limits.md#size) past a limit, such as invalid text, NaN, or too many rows.
 - A row that references a missing row through a foreign key.
@@ -142,7 +142,7 @@ In a method of your `SynclineSpace`:
 
 ### Events
 
-Pass `onEvent` to `SynclineSpace`, `SynclineSharedSpace`, or `SynclineBroadcast` to log events or raise alerts. It receives a `SynclineEvent`. Keep the callback fast. An error it throws goes to `reportError` and does not affect sync.
+Pass `onEvent` to `SynclineSpace`, `SynclineSharedSpace`, or `SynclineBroadcast` to log events or raise alerts. It receives a `SynclineEvent`. Keep the callback fast. An error it throws goes to `reportError` and does not affect sync. In a `SynclineSpace`, it may call `mutate` or `resubmit` for an event raised during an upload, a server write, or a resubmit: online devices then download that write and the callback's over HTTP.
 
 Alert on these:
 

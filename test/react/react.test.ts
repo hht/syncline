@@ -7,7 +7,7 @@ import { expect, test, vi } from 'vitest';
 import { SynclineProvider, useQuery, useSyncStatus } from '../../src/react/index.ts';
 import { queryOptions } from '../../src/react/query-cache.ts';
 import { workbook } from '../support/test-schema.ts';
-import { observe, open } from './test-react.ts';
+import { holder, observe, open } from './test-react.ts';
 
 // Verifies TanStack Query integration: query keys and removal of cached queries, and the hooks rendered by React DOM as Expo web renders
 // them.
@@ -102,6 +102,33 @@ test('useQuery renders local rows and re-renders after a write to its table; unm
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(results).toEqual([[{ id: 'w1' }]]);
   unsubscribe();
+});
+
+test('unmounting the provider while a query waits for its run in flight leaves no run waiting: a later mount reads the newest rows', async () => {
+  const held = holder();
+  const sync = open('app', held.queried);
+  const client = new QueryClient();
+  const rendered = render(client, sync, createElement(Workbooks));
+  await vi.waitFor(() => expect(rendered.text()).toBe('rows:'));
+  const reading = held.next();
+  await sync.write((tx) => tx.insert(workbook).values({ id: 'w1' }));
+  const release = await reading;
+  // The second change's run waits for the first change's, still in flight: TanStack tells the cache's listeners of its fetch, then
+  // starts the run in the same call, so the run waits by the time a listener's count is seen
+  let fetches = 0;
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.type === 'updated' && event.action.type === 'fetch') fetches += 1;
+  });
+  await sync.write((tx) => tx.insert(workbook).values({ id: 'w2' }));
+  await vi.waitFor(() => expect(fetches).toBe(1));
+  unsubscribe();
+  rendered.unmount();
+  expect(client.getQueryCache().getAll()).toEqual([]);
+  release();
+  const again = render(client, sync, createElement(Workbooks));
+  await vi.waitFor(() => expect(again.text()).toBe('rows:w1,w2'));
+  expect([...rendered.errors, ...again.errors]).toEqual([]);
+  again.unmount();
 });
 
 test('useQuery runs again when a value its query captures changes, without any write', async () => {

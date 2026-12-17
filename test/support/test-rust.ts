@@ -5,7 +5,7 @@ import { decodeRows, encode } from '../../src/expo/client.ts';
 import { deserializeError } from '../../src/expo/errors.ts';
 import type { Delivered, Input, Shell } from '../../src/expo/shell.ts';
 import type { TableDefinition } from '../../src/tables/device-definitions.ts';
-import { cursor, savepoint } from './test-driver.ts';
+import { cursorOver, savepoint } from './test-driver.ts';
 
 // Rust device engine compiled to WASM: loading, device database, and invoking entrypoints via Shell.
 
@@ -101,7 +101,7 @@ function asStorage(db: Database) {
       const { columns, rows, written }: { columns: string[]; rows: unknown[][]; written: number } = JSON.parse(
         db.exec(query, JSON.stringify(bindings.map(encode))),
       );
-      return cursor(columns, decodeRows(rows), written);
+      return cursorOver(columns, decodeRows(rows), written);
     },
     get databaseSize() {
       const [{ size }] = sql.exec('SELECT page_count * page_size AS size FROM pragma_page_count(), pragma_page_size()').toArray() as [

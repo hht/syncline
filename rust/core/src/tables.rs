@@ -86,7 +86,7 @@ pub struct ForeignKey {
 /// @see <https://sqlite.org/pragma.html#pragma_auto_vacuum>
 ///
 /// # Errors
-/// Returns `Error::Failed` if declarations conflict with existing database tables (primary key or column type altered, not-null column added without fixed default; requires table rename or declaration fix); returns `Error::Sql` on SQL execution failure.
+/// Returns `Error::Failed` if declarations conflict with existing database tables (primary key or column type altered, not-null column added without fixed default, declared column held as a generated one; requires table rename, declaration fix, or dropping the generated column); returns `Error::Sql` on SQL execution failure.
 pub fn define(db: &Connection, synced: &[Table], local_only: &[Table]) -> Result<(), Error> {
     refuse_repeated_indexes(synced.iter().chain(local_only))?;
     let empty: bool = db.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |row| row.get(0))?;
@@ -181,6 +181,7 @@ fn define_table(db: &Connection, table: &Table, synced: bool) -> Result<(), Erro
         return Ok(());
     }
     existing::check(db, table, &stored)?;
+    existing::check_generated(db, table)?;
     if synced {
         existing::check_key_collation(db, table)?;
     }

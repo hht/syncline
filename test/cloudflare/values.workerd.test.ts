@@ -54,16 +54,21 @@ test('Durable Object SQL binds a number as a real, bytes as a blob, and other va
 });
 
 // Validation scans JSON text outside its strings with a regular expression, whose backtracking over one long string could exhaust the
-// stack before the 2 MB row limit.
+// stack before the 1,900,000-byte row limit.
 test('a JSON value holding one string near the row limit passes validation in the Workers runtime', async () => {
   const doc = sqliteTable('doc', { id: text().primaryKey(), body: text({ mode: 'json' }) });
   await runInDurableObject(object(space()), async (_, state) => {
     const storage = state.storage as unknown as CloudStorage;
     defineTables(storage, [doc]);
-    const body = { text: 'x'.repeat(1_900_000) };
+    // The row's synced columns: the key d1 and the JSON text {"text":"x…"}, 1,900,000 bytes in all.
+    const body = { text: 'x'.repeat(1_900_000 - 'd1'.length - '{"text":""}'.length) };
     const cloud = new Space(storage, [doc]);
     cloud.mutate((tx) => tx.insert(doc, { id: 'd1', body }));
     expect(drizzle(state.storage).select().from(doc).all()).toEqual([{ id: 'd1', body }]);
+    // One byte more, which Durable Object SQL stores, is refused by the row limit
+    expect(() => cloud.mutate((tx) => tx.insert(doc, { id: 'd3', body: { text: `${body.text}x` } }))).toThrow(
+      'synced columns total 1900001 bytes, exceeding 1900000',
+    );
     // The same validation refuses nesting past SQLite's 1000 levels, so the value above was scanned
     let deep: unknown = 1;
     for (let level = 0; level < 1001; level += 1) deep = [deep];

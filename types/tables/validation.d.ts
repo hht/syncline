@@ -85,7 +85,10 @@ export declare class Validator {
     #private;
     /** Tables are synced tables; localOnly are local-only tables, which only {@link Validator.checkSchema} checks. */
     constructor(tables: SQLiteTable[], validation?: Validation, localOnly?: SQLiteTable[]);
-    /** Validates an updated row of a synced table by primary key, throwing ValidationError on constraint violations. */
+    /**
+     * Validates an updated row of a synced table by primary key, throwing ValidationError on constraint violations, among them synced
+     * columns totaling more than rowBytes (an issue with an empty path). Returns the stored row's synced columns, or undefined if deleted.
+     */
     check(query: Query, table: string, row: Record<string, unknown>): Record<string, unknown> | undefined;
     /** Validates a row against the table's Standard Schema validator synchronously. */
     checkSchema(table: string, stored: Record<string, unknown>): void;

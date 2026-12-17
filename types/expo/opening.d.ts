@@ -1,8 +1,9 @@
 import type { OpenOptions, Schema } from './syncline.ts';
 /**
  * What answers the core's token request: the text token() resolved to, or an error at once for anything else, which the core could
- * not decode and would wait out until the token request times out. Names the value by its type, which reading never throws, unlike
- * converting it or reading its Symbol.toStringTag, which a getter may throw from.
+ * not send or decode and would retry or wait out until the token request times out. The error states the rule and the value's type,
+ * never the value: it reaches downloadError, and the value may be a credential. Reading the type never throws, unlike converting
+ * the value or reading its Symbol.toStringTag, which a getter may throw from.
  */
 export declare function tokenAnswer(value: unknown): {
     token: string;

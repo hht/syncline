@@ -249,7 +249,7 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT); CREATE TABLE draft (id TEXT PRIMARY KEY); CREATE TABLE scratch (id TEXT PRIMARY KEY);",
+                "CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT, _extra TEXT); CREATE TABLE draft (id TEXT PRIMARY KEY); CREATE TABLE scratch (id TEXT PRIMARY KEY);",
             )
             .unwrap();
         let column =
@@ -278,7 +278,7 @@ mod tests {
         let (mut device, recorder, mut recording) = writing();
         device
             .connection()
-            .execute_batch("INSERT INTO workbook VALUES ('w1', 'stamp'); INSERT INTO draft VALUES ('d1');")
+            .execute_batch("INSERT INTO workbook (id, note) VALUES ('w1', 'stamp'); INSERT INTO draft VALUES ('d1');")
             .unwrap();
         let finished = recorder.finish(&mut device, &mut recording).unwrap();
         assert_eq!(
@@ -297,8 +297,8 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE measure (id TEXT PRIMARY KEY, weight INTEGER, unit TEXT, height INTEGER, scale TEXT, note TEXT);
-                 INSERT INTO measure VALUES ('m1', 10, 'KG', 170, 'CM', 'a'), ('m2', 20, 'LBS', 60, 'IN', 'b');",
+                "CREATE TABLE measure (id TEXT PRIMARY KEY, weight INTEGER, unit TEXT, height INTEGER, scale TEXT, note TEXT, _extra TEXT);
+                 INSERT INTO measure (id, weight, unit, height, scale, note) VALUES ('m1', 10, 'KG', 170, 'CM', 'a'), ('m2', 20, 'LBS', 60, 'IN', 'b');",
             )
             .unwrap();
         let columns: Vec<serde_json::Value> = [
@@ -399,7 +399,7 @@ mod tests {
         let mut next = Some(recorder.start(&mut device).unwrap());
         device
             .connection()
-            .execute_batch("SAVEPOINT write; INSERT INTO workbook VALUES ('w2', NULL);")
+            .execute_batch("SAVEPOINT write; INSERT INTO workbook (id, note) VALUES ('w2', NULL);")
             .unwrap();
         assert_eq!(recorder.finish(&mut device, &mut next).unwrap().changes.len(), 1);
     }

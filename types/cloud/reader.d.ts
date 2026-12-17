@@ -1,6 +1,6 @@
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Cookie, Op, PullRange } from '../protocol/messages.ts';
-import type { Query } from '../sqlite/storage.ts';
+import type { Query, Scan } from '../sqlite/storage.ts';
 import { TableReads } from './batches.ts';
 import type { Commits } from './commits.ts';
 import { type Position } from './position.ts';
@@ -45,7 +45,7 @@ export declare class Reader {
     #private;
     /** Synced table read interface: scans, fetches current values, and supplies checksum tables. */
     readonly tables: TableReads;
-    constructor(query: Query, tables: SQLiteTable[], commits: Commits);
+    constructor(query: Query, scan: Scan, tables: SQLiteTable[], commits: Commits);
     /**
      * Polls a chunk for an external consumer (Exporter), bounded by `limit` op characters:
      * resumes from `position` if valid and on history; starts full pull if omitted or invalid;

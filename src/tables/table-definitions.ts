@@ -171,6 +171,24 @@ function checkKeyCollation(query: (sql: string) => Record<string, unknown>[], ta
 const collated = (table: string, column: string) =>
   `SELECT count(*) AS n FROM (SELECT ${quote(column)} AS k FROM ${quote(table)} WHERE 0 UNION ALL SELECT 'a') WHERE k IN ('A', 'a ')`;
 
+// Throws if a declared column is a generated column in the existing table: `PRAGMA table_info`, which columns are read by, leaves generated
+// columns out, so it would be added again, which SQLite refuses as a duplicate column name. Syncline uses declared columns only,
+// so an undeclared generated column is kept. Durable Object SQL authorizes `PRAGMA table_xinfo` on any table but its own internal ones.
+// @see https://sqlite.org/pragma.html#pragma_table_xinfo (hidden 2 is a VIRTUAL generated column, 3 a STORED one)
+// @see https://github.com/cloudflare/workerd/blob/v1.20261201.1/src/workerd/util/sqlite.c%2B%2B#L1319-L1327
+function checkGenerated(query: (sql: string) => Record<string, unknown>[], table: SQLiteTable) {
+  const { name, columns } = getTableConfig(table);
+  const generated = new Set(
+    query(`PRAGMA table_xinfo(${quote(name)})`)
+      .filter(({ hidden }) => hidden === 2 || hidden === 3)
+      .map((column) => foldCase(String(column.name))),
+  );
+  for (const column of columns.filter((column) => generated.has(foldCase(column.name))))
+    throw new Error(
+      `Column ${name}.${column.name} is a generated column in the existing table, which Syncline adds as a stored one: drop it from the table, or declare the table without it`,
+    );
+}
+
 // Verifies that existing column types match declared types, comparing by storage affinity for synced columns.
 function checkTypes(table: SQLiteTable, info: Record<string, unknown>[], synced: Synced) {
   const stored = new Map(info.map((column) => [String(column.name), String(column.type).toLowerCase()]));
@@ -229,6 +247,7 @@ function defineTable(
     return true;
   }
   checkCase(query, table, info);
+  checkGenerated(query, table);
   checkKey(table, info);
   if (declared) checkKeyCollation(query, table);
   checkTypes(table, info, synced);
