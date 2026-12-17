@@ -8,7 +8,7 @@ import { Server, type Socket } from '../../src/cloud/server.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Change, Poke } from '../../src/protocol/messages.ts';
 import { parseMutations } from '../../src/protocol/parse.ts';
-import { queryOf, valueChars } from '../../src/sqlite/storage.ts';
+import { queryOf, scanOf, valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { captureReported } from '../support/test-errors.ts';
 import { pulled, upload, write } from '../support/test-schema.ts';
@@ -277,7 +277,7 @@ test('resubmitting an unheld write (already resubmitted or never held): throws w
 test('list held writes paginates by bytes: large entries yield fewer items per page, reading ~readBytes plus one item; subsequent pages retrieve remainder', () => {
   const cloud = cloudStorage(...statements);
   new Space(cloud, tables);
-  const writes = new HeldWrites(queryOf(cloud));
+  const writes = new HeldWrites(queryOf(cloud), scanOf(cloud));
   const big = (index: number) => [{ op: 'put' as const, table: 'workbook', row: { id: `w${index}`, note: 'x'.repeat(readBytes / 2) } }];
   for (let index = 1; index <= 5; index += 1) writes.add(index, { client: 'c1', id: index, reason: 'test' }, big(index));
   const first = writes.list();

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { Commits, type Entry } from '../../src/cloud/commits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Op } from '../../src/protocol/messages.ts';
-import { queryOf } from '../../src/sqlite/storage.ts';
+import { queryOf, scanOf } from '../../src/sqlite/storage.ts';
 import { prepareInternalTables } from '../../src/tables/internal-tables.ts';
 import { admin, createProject, project, subscribed, viewer } from '../support/test-cabinet.ts';
 import { filled } from '../support/test-pull.ts';
@@ -19,7 +19,7 @@ const longId = (index: number) => `d${index}`.padStart(400, 'x');
 test('multi-segment write failure rolls back completely, and chunk boundaries continue from count prior to failure', () => {
   const storage = cloudStorage();
   prepareInternalTables(storage);
-  const commits = new Commits(queryOf(storage), { chunkRows: 3 });
+  const commits = new Commits(queryOf(storage), scanOf(storage), { chunkRows: 3 });
   const boundaries = () =>
     storage.sql
       .exec('SELECT version FROM _syncline_boundary ORDER BY version')
@@ -68,7 +68,7 @@ function freshCommits() {
     storage.sql
       .exec('SELECT json_array_length(keys) AS entries, client FROM _syncline_commit WHERE version > 0 ORDER BY version')
       .toArray();
-  return { commits: new Commits(queryOf(storage)), segments };
+  return { commits: new Commits(queryOf(storage), scanOf(storage)), segments };
 }
 
 test('a segment takes every entry whose keys fit in 1,000,000 bytes, counting a separator for each; only the last records the client', () => {

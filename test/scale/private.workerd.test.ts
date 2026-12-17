@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { retiredGrace } from '../../src/cloud/evolution.ts';
 import { readRows, truncateBytes, truncateRows } from '../../src/cloud/limits.ts';
 import { Space } from '../../src/cloud/space.ts';
+import { spaceChecksum } from '../../src/features/checksum/space-checksum.ts';
 import { writeRows } from '../../src/protocol/limits.ts';
 import { chunkLimit, type Poke, socketLimit } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
@@ -66,6 +67,37 @@ for (const [label, text, limit] of [
       expectBounded(reads.total, `table has ${scale} rows`);
     }));
 
+/** Pulls from `request` to the final chunk, returning the rows read by all its requests. */
+function readToEnd(space: Space, request: PullRequest, reads: Reads) {
+  reads.reset();
+  for (let chunk = space.pull(request, chunkLimit); 'next' in chunk; ) chunk = space.pull({ ...request, cursor: chunk.next }, chunkLimit);
+  return reads.total;
+}
+
+// A batch steps its rows with their byte sizes in one statement, so each row is read once rather than once for its size and once for
+// its values; requests read a few rows besides (head, history, scope).
+test('a full download and a checksum of 10,000 rows each read each row once, and an incremental pull of 1,000 commits reads each commit once', () =>
+  inSpace(({ raw, storage, reads }) => {
+    const space = new Space(storage, tables, { checksum: spaceChecksum });
+    fillRows(raw, 'note', 10_000, `'n' || printf('%05d', i), 't'`);
+    expect(readToEnd(space, { cookie: null }, reads)).toBeLessThanOrEqual(10_000 + 20);
+    const cookie = space.head();
+    const plain = readToEnd(space, { cookie }, reads);
+    expect(readToEnd(space, { cookie, checksum: '' }, reads) - plain).toBeLessThanOrEqual(10_000 + 5);
+    // Each commit touches a row, read once more for its current values.
+    fillCommits(raw, 1_000, `'[["note",{"id":"n' || printf('%05d', i) || '"}]]'`);
+    expect(readToEnd(space, { cookie }, reads)).toBeLessThanOrEqual(2 * 1_000 + 20);
+  }));
+
+test('a full download of 20 rows of 1 MB reads the row each chunk sends, and the next one', () =>
+  inSpace(({ raw, storage, reads }) => {
+    const space = new Space(storage, tables);
+    fillRows(raw, 'note', 20, `'n' || printf('%05d', i), hex(zeroblob(524288))`);
+    // A chunk of about 1 MB takes one row, reading 2, and then reads the next batch, 2 rows, before stopping: 4 rows besides about 8
+    // fixed ones per chunk, against about 2 per row left when sizes were read before values.
+    expect(readToEnd(space, { cookie: null }, reads)).toBeLessThanOrEqual(21 * 12);
+  }));
+
 test('incremental pull first chunk: rowsRead has upper bound with H commits after cookie', () =>
   inSpace(({ raw, storage, reads }) => {
     const space = new Space(storage, tables);
@@ -96,6 +128,17 @@ for (const [label, request, held] of [
       expect(most.chars, `response at most ${most.chars} chars`).toBeLessThanOrEqual(chunkLimit);
       expectBounded(most.reads, `${scale} held writes across ${most.requests} requests`);
     }));
+
+test('listing held writes reads the writes a page returns, not every write held after its start', () =>
+  inSpace(({ raw, storage, reads }) => {
+    const space = new Space(storage, tables);
+    fillRows(raw, '_syncline_held', scale, `'c1', i, 0, i, 'reason', 0, '[]'`);
+    reads.reset();
+    expect(space.held()).toHaveLength(100);
+    // Each write costs its index entry, its row, and the read of its one part; summing the sizes of every held write first read
+    // 440,200 rows here.
+    expect(reads.total).toBeLessThanOrEqual(3 * 100);
+  }));
 
 /** Database has H commits from client old. */
 const withHistory = (body: (space: Space, reads: Reads) => void) =>
@@ -135,8 +178,8 @@ test('catch-up on connect: one client per version after cookie reading in one ch
   inSpace(({ raw, storage, reads }) => {
     const space = new Space(storage, tables);
     const cookie = space.head();
-    // Near the most commits fitting in one chunk: reader counts 2 rows per version.
-    const count = readRows / 2 - 100;
+    // Near the most commits fitting in one chunk: reader counts 1 row per version.
+    const count = readRows - 100;
     fillCommits(raw, count, `'[]'`);
     raw.sql.exec("UPDATE _syncline_commit SET client = 'c' || version WHERE version > 0");
     fillRows(raw, '_syncline_client', count, `'c' || i, 1`);
@@ -146,11 +189,11 @@ test('catch-up on connect: one client per version after cookie reading in one ch
     expect(reads.total, `read ${reads.total} rows`).toBeLessThanOrEqual(readBound + 3 * count);
   }));
 
-test('catch-up on connect: from readRows / 2 commits after cookie it reads none of them, as their 2 rows each spend the chunk', () =>
+test('catch-up on connect: from readRows commits after cookie it reads none of them, as their 1 row each spends the chunk', () =>
   inSpace(({ raw, storage, reads }) => {
     const space = new Space(storage, tables);
     const cookie = space.head();
-    fillCommits(raw, readRows / 2 - 1, `'[]'`);
+    fillCommits(raw, readRows - 1, `'[]'`);
     const whole = (poke: Poke) => poke;
     expect(space.catchUp(cookie, Number.POSITIVE_INFINITY, whole)).toHaveProperty('cookie', space.head());
     fillCommits(raw, 1, `'[]'`);

@@ -151,24 +151,38 @@ export function countStatements(storage: { sql: { exec: ReturnType<typeof cloudS
   };
 }
 
-/** Measures peak rows and characters read by any single statement to verify bounded memory consumption. */
+/** Measures peak rows and characters read by any single statement, whether read at once or row by row, to verify bounded memory consumption. */
 export function measureReads(storage: { sql: { exec: ReturnType<typeof cloudStorage>['sql']['exec'] } }) {
   const read = { rows: 0, chars: 0 };
   const exec = storage.sql.exec;
   storage.sql.exec = (sql: string, ...bindings: unknown[]) => {
     const cursor = exec(sql, ...bindings);
+    const taken = { rows: 0, chars: 0 };
+    const measure = <T extends Record<string, unknown> | unknown[]>(rows: T[]) => {
+      taken.rows += rows.length;
+      for (const row of rows) taken.chars += Object.values(row).reduce((sum: number, value) => sum + String(value).length, 0);
+      read.rows = Math.max(read.rows, taken.rows);
+      read.chars = Math.max(read.chars, taken.chars);
+      return rows;
+    };
     return {
-      ...cursor,
-      toArray: () => {
-        const rows = cursor.toArray();
-        const chars = rows.reduce(
-          (total, row) => total + Object.values(row).reduce((sum: number, value) => sum + String(value).length, 0),
-          0,
-        );
-        read.rows = Math.max(read.rows, rows.length);
-        read.chars = Math.max(read.chars, chars);
-        return rows;
+      rowsWritten: cursor.rowsWritten,
+      get rowsRead() {
+        return cursor.rowsRead;
       },
+      toArray: () => measure(cursor.toArray()),
+      raw: () => {
+        const rows = cursor.raw();
+        return {
+          toArray: () => measure(rows.toArray()),
+          next: () => {
+            const step = rows.next();
+            if (!step.done) measure([step.value]);
+            return step;
+          },
+        };
+      },
+      close: () => cursor.close(),
     };
   };
   return read;

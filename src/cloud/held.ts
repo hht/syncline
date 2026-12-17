@@ -1,6 +1,6 @@
 import type { Poke } from '../protocol/messages.ts';
-import { type Query, valueChars } from '../sqlite/storage.ts';
-import { within } from './batches.ts';
+import { utf8Bytes } from '../protocol/size.ts';
+import { type Query, type Scan, valueChars } from '../sqlite/storage.ts';
 import { readBytes } from './limits.ts';
 
 /**
@@ -19,14 +19,19 @@ import { readBytes } from './limits.ts';
 /** Held write summary: client ID, mutation ID, and failure reason (as surfaced in pokes and final chunks). */
 export type Held = NonNullable<Poke['held']>[number];
 
+/** Held write as listed for the integrator: its summary, the commit version recording the hold, when it was held, and its raw changes. */
+type Listed = Held & { version: number; at: number; changes: unknown };
+
 /** Formats held writes for pokes and final chunks (omitted when empty). */
 export const heldIn = (held: Held[]) => (held.length > 0 ? { held } : {});
 
 export class HeldWrites {
   readonly #query: Query;
+  readonly #scan: Scan;
 
-  constructor(query: Query) {
+  constructor(query: Query, scan: Scan) {
     this.#query = query;
+    this.#scan = scan;
   }
 
   /** Records a held write: version is the commit version recording the hold; changes is the raw pushed payload. */
@@ -73,23 +78,32 @@ export class HeldWrites {
 
   /**
    * Lists held writes including raw changes and timestamps in chronological order.
-   * Paginated by limit items and ~readBytes total payload bytes; after specifies the commit version of the last item on the previous page.
+   * Paginated by limit items and ~readBytes total payload bytes: takes a write while the writes before it total less than readBytes, and
+   * always the first; after specifies the commit version of the last item on the previous page.
    */
   list({ limit = 100, after = 0 }: { limit?: number; after?: number } = {}) {
-    const sizes = this.#query(
-      'SELECT client, mutation_id, sum(octet_length(changes)) AS bytes FROM _syncline_held WHERE version > ? GROUP BY client, mutation_id ORDER BY min(version) LIMIT ?',
-      after,
-      limit,
+    const listed: Listed[] = [];
+    let bytes = 0;
+    // Each write's parts are read as it is taken, so the bytes of the writes taken so far decide whether to step to the next one.
+    this.#scan(
+      'SELECT client, mutation_id FROM _syncline_held WHERE part = 0 AND version > ? ORDER BY version LIMIT ?',
+      [after, limit],
+      ([client, id]) => {
+        const { held, text } = this.#read(String(client), Number(id));
+        listed.push(held);
+        bytes += utf8Bytes(text);
+        return bytes < readBytes;
+      },
     );
-    return sizes.slice(0, within(sizes, readBytes)).map(({ client, mutation_id }) => this.#one(String(client), Number(mutation_id)));
+    return listed;
   }
 
   has(client: string, id: number) {
     return this.#query('SELECT 1 FROM _syncline_held WHERE client = ? AND mutation_id = ? AND part = 0', client, id).length > 0;
   }
 
-  /** Retrieves a single held write; throws if not found. */
-  #one(client: string, id: number) {
+  /** Retrieves a single held write with the text of its changes; throws if not found. */
+  #read(client: string, id: number): { held: Listed; text: string } {
     const parts = this.#query(
       'SELECT version, reason, at, changes FROM _syncline_held WHERE client = ? AND mutation_id = ? ORDER BY part',
       client,
@@ -98,13 +112,14 @@ export class HeldWrites {
     const [first] = parts;
     // Never thrown: callers list held writes or check one exists first
     if (!first) throw new Error(`Held write not found for client ${client} at mutation ID ${id}; provide an existing held mutation ID.`);
-    const changes: unknown = JSON.parse(parts.map((part) => String(part.changes)).join(''));
-    return { client, id, reason: String(first.reason), version: Number(first.version), at: Number(first.at), changes };
+    const text = parts.map((part) => String(part.changes)).join('');
+    const changes: unknown = JSON.parse(text);
+    return { held: { client, id, reason: String(first.reason), version: Number(first.version), at: Number(first.at), changes }, text };
   }
 
   /** Retrieves the raw changes of a held write without deleting it. */
   changes(client: string, id: number) {
-    return this.#one(client, id).changes;
+    return this.#read(client, id).held.changes;
   }
 
   remove(client: string, id: number) {

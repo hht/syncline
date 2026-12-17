@@ -3,6 +3,7 @@ import { Commits, rowOverhead } from '../../src/cloud/commits.ts';
 import { truncateBytes } from '../../src/cloud/limits.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk } from '../../src/protocol/messages.ts';
+import { queryOf, scanOf } from '../../src/sqlite/storage.ts';
 import { prepareInternalTables } from '../../src/tables/internal-tables.ts';
 import { doc, project, rules, schema } from '../support/test-cabinet.ts';
 import { Device } from '../support/test-device.ts';
@@ -138,7 +139,7 @@ test('a write pushed again after its commit was truncated is not executed twice:
 test('truncation step cuts at exact version reaching target without exceeding it, deleting all earlier commits; trims from version 0 when un-truncated; skips head', () => {
   const { cloud } = written(300);
   const sql = (text: string, ...bindings: unknown[]) => cloud.sql.exec(text, ...bindings).toArray();
-  const commits = new Commits(sql);
+  const commits = new Commits(sql, scanOf(cloud));
   const sizes = new Map(sql('SELECT version, bytes FROM _syncline_commit').map(({ version, bytes }) => [Number(version), Number(bytes)]));
   const head = Math.max(...sizes.keys());
   /** Estimates remaining bytes after truncating through version v (inclusive). */
@@ -170,7 +171,7 @@ function commitsOf(...bytes: number[]) {
   const sql = (text: string, ...bindings: unknown[]) => cloud.sql.exec(text, ...bindings).toArray();
   for (const [index, total] of bytes.entries())
     sql("INSERT INTO _syncline_commit (version, nonce, keys, bytes) VALUES (?, ?, '[]', ?)", index + 1, index + 1, total);
-  return { commits: new Commits(sql), low: () => Number(sql('SELECT version FROM _syncline_low')[0]?.version) };
+  return { commits: new Commits(sql, scanOf(cloud)), low: () => Number(sql('SELECT version FROM _syncline_low')[0]?.version) };
 }
 
 test('a truncation step cuts at most 64 MiB of keys, before the first commit past the budget, and at least one commit, through head too', () => {
@@ -199,12 +200,12 @@ test('a truncation step cuts at most 64 MiB of keys, before the first commit pas
 test('a log up to its floor is within the limit however small the data, and one past it is trimmed to three quarters of the floor', () => {
   const { cloud } = written(300);
   const sql = (text: string, ...bindings: unknown[]) => cloud.sql.exec(text, ...bindings).toArray();
-  const size = new Commits(sql).bytes();
+  const size = new Commits(sql, scanOf(cloud)).bytes();
   const floor = 10_000;
   expect(size).toBeGreaterThan(2 * floor);
   // No data beside the log (database size 0): only the floor holds the log.
-  expect(new Commits(sql, { commitFloor: size }).overLimit(0)).toBe(false);
-  const tight = new Commits(sql, { commitFloor: floor });
+  expect(new Commits(sql, scanOf(cloud), { commitFloor: size }).overLimit(0)).toBe(false);
+  const tight = new Commits(sql, scanOf(cloud), { commitFloor: floor });
   expect(tight.overLimit(0)).toBe(true);
   while (tight.truncate(0));
   // A step cuts at the first commit that brings the log to the target: within one commit of it.
@@ -248,7 +249,7 @@ test('truncating through head after an import: the floor reaches head and head k
   while (space.truncate(true));
   expect(query(cloud, 'SELECT version, keys FROM _syncline_commit')).toEqual([{ version: head.version, keys: '[]' }]);
   expect(query(cloud, 'SELECT version, nonce FROM _syncline_low')).toEqual([{ version: head.version, nonce: head.nonce }]);
-  expect(new Commits((text: string, ...bindings: unknown[]) => cloud.sql.exec(text, ...bindings).toArray()).bytes()).toBe(0);
+  expect(new Commits(queryOf(cloud), scanOf(cloud)).bytes()).toBe(0);
   expect(space.truncate()).toBe(false);
   expect(space.truncate(true)).toBe(false);
   expect(query(cloud, 'SELECT version, keys FROM _syncline_commit')).toEqual([{ version: head.version, keys: '[]' }]);

@@ -1,6 +1,6 @@
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Cookie, Op, PullRange } from '../protocol/messages.ts';
-import type { Query } from '../sqlite/storage.ts';
+import type { Query, Scan } from '../sqlite/storage.ts';
 import { TableReads } from './batches.ts';
 import type { Commits } from './commits.ts';
 import { scopeOf } from './evolution.ts';
@@ -41,10 +41,10 @@ export class Reader {
   /** Synced table read interface: scans, fetches current values, and supplies checksum tables. */
   readonly tables: TableReads;
 
-  constructor(query: Query, tables: SQLiteTable[], commits: Commits) {
+  constructor(query: Query, scan: Scan, tables: SQLiteTable[], commits: Commits) {
     this.#query = query;
     this.#commits = commits;
-    this.tables = new TableReads(query, tables);
+    this.tables = new TableReads(query, scan, tables);
   }
 
   /**

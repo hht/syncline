@@ -14,16 +14,22 @@ test('shard broadcast round carries no rows from a base off history, such as a c
 });
 
 test('shard broadcast round carries no rows once reading the commits since base would exceed readRows, and carries them reading exactly readRows', () => {
-  const { space, publish } = cabinet();
+  const { cloud, space, publish } = cabinet();
   const base = space.head();
   publish('q0');
   const within = space.head();
-  // Each commit costs two statement rows, so readRows / 2 + 1 commits exceed the budget while their keys stay within limit, and
-  // readRows / 2 of them read exactly readRows.
-  for (let n = 1; n <= readRows / 2; n += 1) publish(`q${n}`);
+  // Each commit costs one statement row, so readRows commits after within, each repeating the keys of q0's commit, read exactly
+  // readRows, and the one more after base exceeds the budget.
+  cloud.sql.exec(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+     INSERT INTO _syncline_commit (version, nonce, keys, bytes) SELECT q.version + i, i, q.keys, q.bytes + i * octet_length(q.keys)
+     FROM n, (SELECT version, keys, bytes FROM _syncline_commit WHERE version = ?) AS q`,
+    readRows,
+    within.version,
+  );
   expect(space.round(Number.POSITIVE_INFINITY, base).rows).toBeUndefined();
-  // Each commit publishes a project and its doc.
-  expect(space.round(Number.POSITIVE_INFINITY, within).rows).toHaveLength(2 * (readRows / 2));
+  // q0 published a project and its doc.
+  expect(space.round(Number.POSITIVE_INFINITY, within).rows).toHaveLength(2);
   expect(space.round(Number.POSITIVE_INFINITY, space.head()).rows).toEqual([]);
 });
 

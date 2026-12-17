@@ -41,17 +41,19 @@ test('a full pull sums the row counts of its buckets once, on its first chunk, a
 test('the row lookups summing bucket counts on the first chunk of a full pull count against readRows', () => {
   const space = new Space(cloudStorage(...schema), [project, doc], { shared: { buckets: { all: { project: {}, doc: {} } } } });
   space.mutate((tx) => {
-    for (let n = 0; n < 99; n += 1) tx.insert(doc, { id: String(n), exposure: 'public' });
+    for (let n = 0; n < 98; n += 1) tx.insert(doc, { id: String(n), exposure: 'public' });
   });
-  space.mutate((tx) => {
-    for (let n = 0; n < 10_000; n += 1) tx.insert(project, { id: String(n).padStart(5, '0'), status: 'published' });
-  });
+  // Two writes, as a shared space write modifies at most sharedWriteRows rows.
+  for (const half of [0, 10_000])
+    space.mutate((tx) => {
+      for (let n = half; n < half + 10_000; n += 1) tx.insert(project, { id: String(n).padStart(5, '0'), status: 'published' });
+    });
   for (let steps = 0; space.bucketRows?.step(); steps += 1) if (steps > 1000) throw new Error('Counting did not complete');
   const chunk = space.pullShared({ cookie: null }, admin, Number.POSITIVE_INFINITY) as Chunk;
-  // A scanned row costs 2 rows read, fetched 100 at a time, and the count costs one lookup per table: the 99 docs and 99 batches of
-  // projects come to 2 + 198 + 99 * 200 = 20,000 = readRows, so the next batch is not taken.
-  expect(chunk.progress).toEqual({ downloaded: 99 + 9_800, total: 10_099 });
-  expect(chunk.patch).toHaveLength(1 + 99 + 9_800);
+  // A scanned row costs 1 row read, fetched 100 at a time, and the count costs one lookup per table: the 98 docs and 199 batches of
+  // projects come to 2 + 98 + 199 * 100 = 20,000 = readRows, so the 199th batch is read but not sent.
+  expect(chunk.progress).toEqual({ downloaded: 98 + 19_800, total: 20_098 });
+  expect(chunk.patch).toHaveLength(1 + 98 + 19_800);
 });
 
 test('a request from a cookie off history, or with an unrecognized cursor, gets a reset and reports cookie.reset with its version', () => {

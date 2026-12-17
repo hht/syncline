@@ -1,8 +1,8 @@
 import type { Cookie } from '../protocol/messages.ts';
 import { utf8Bytes } from '../protocol/size.ts';
-import { type Query, valueBytes } from '../sqlite/storage.ts';
+import { type Query, type Scan, valueBytes } from '../sqlite/storage.ts';
 import type { Key } from '../tables/keys.ts';
-import { within } from './batches.ts';
+import { under } from './batches.ts';
 import { batchRows, commitFloor, readBytes, truncateBytes, truncateRows } from './limits.ts';
 
 /**
@@ -60,6 +60,7 @@ export type Recording = { add: (entry: Entry) => void; finish: (revise?: (keys: 
 
 export class Commits {
   readonly #query: Query;
+  readonly #scan: Scan;
   readonly #chunkRows: number | undefined;
   readonly #floor: number;
   /** Changed rows accumulated after the last chunk boundary; computed lazily from database on first commit. */
@@ -71,9 +72,11 @@ export class Commits {
    */
   constructor(
     query: Query,
+    scan: Scan,
     { chunkRows, commitFloor: floor = commitFloor }: { chunkRows?: number | undefined; commitFloor?: number | undefined } = {},
   ) {
     this.#query = query;
+    this.#scan = scan;
     this.#chunkRows = chunkRows;
     this.#floor = floor;
   }
@@ -337,19 +340,21 @@ export class Commits {
     return Number(cut.version) < end && Number(cut.bytes) + Number(cut.version) * rowOverhead < needed;
   }
 
-  /** Returns a batch of commits after from, ordered by version, bounded by batchRows commits and ~readBytes primary key bytes; read reports statement row count. */
+  /**
+   * Returns a batch of commits after from, ordered by version, bounded by batchRows commits and ~readBytes primary key bytes (see
+   * {@link under}), read in one statement; read reports the rows it stepped.
+   */
   after(from: number) {
-    const sizes = this.#query(
-      'SELECT octet_length(keys) AS bytes FROM _syncline_commit WHERE version > ? ORDER BY version LIMIT ?',
-      from,
-      batchRows,
+    const { rows, read } = this.#scan(
+      'SELECT octet_length(keys), version, nonce, keys FROM _syncline_commit WHERE version > ? ORDER BY version LIMIT ?',
+      [from, batchRows],
+      under(readBytes),
     );
-    const commits = this.#query(
-      'SELECT version, nonce, keys FROM _syncline_commit WHERE version > ? ORDER BY version LIMIT ?',
-      from,
-      within(sizes, readBytes),
-    ).map((commit) => ({ cookie: { version: Number(commit.version), nonce: Number(commit.nonce) }, keys: keysOf(commit.keys) }));
-    return { commits, read: commits.length * 2 };
+    const commits = rows.map(([, version, nonce, keys]) => ({
+      cookie: { version: Number(version), nonce: Number(nonce) },
+      keys: keysOf(keys),
+    }));
+    return { commits, read };
   }
 
   /** Returns the total number of items in commits after from. */
