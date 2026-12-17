@@ -83,12 +83,12 @@ export function holder() {
   let hold: (() => Promise<void>) | undefined;
   return {
     queried: () => hold?.(),
-    /** Holds the next query; resolves once it has read its rows, with the function releasing it. */
+    /** Holds the next query; resolves once it has read its rows, with the function releasing it, failing it with error if given. */
     next: () =>
-      new Promise<() => void>((reached) => {
+      new Promise<(error?: Error) => void>((reached) => {
         hold = () => {
           hold = undefined;
-          return new Promise<void>((release) => reached(release));
+          return new Promise<void>((release, fail) => reached((error) => (error ? fail(error) : release())));
         };
       }),
   };

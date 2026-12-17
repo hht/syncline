@@ -1,10 +1,11 @@
-import type { Query, QueryClient } from '@tanstack/react-query';
+import { hashKey, type Query, type QueryClient } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
 
 /**
  * Maps local database queries onto the TanStack Query cache: keys isolate database instances and carry SQL and parameters.
  * Queries track dependencies at table granularity: before the first execution, table dependencies are analyzed via query plan,
  * and subsequent mutations to those tables invalidate exactly the cached queries reading them.
+ * A query runs at most once at a time, so changes arriving while it runs make it run once more, not once each.
  * What this module must not know: React, or how the database executes queries.
  * @see https://github.com/powersync-ja/powersync-js/blob/main/packages/tanstack-react-query/src/hooks/usePowerSyncQueries.ts
  * @see https://tkdodo.eu/blog/using-web-sockets-with-react-query
@@ -87,15 +88,64 @@ function selectionOf(query: object): unknown {
   return names(getSelectedFields.call(query));
 }
 
+/** The run to start once a query's run in flight settles, which every call arriving since waits for, and settling them as it settles. */
+type Next = { run: () => Promise<unknown>; settled: Promise<unknown>; settle: (outcome: Promise<unknown>) => void };
+
+/** Per query key with a run in flight: the run to start after it, if any call arrived since. Deleted once no run is in flight. */
+const gates = new Map<string, { next: Next | undefined }>();
+
+/**
+ * Runs run for the query keyed key, at most one at a time per key: a call while one is in flight waits for one run starting once that
+ * one settles, shared with every call arriving until then. Without it each change a slow query sees queues one more run in the
+ * database's engine, which runs one query at a time, and TanStack cancelling a superseded fetch does not stop its run, so a burst of
+ * changes left the newest rows behind every run it queued.
+ *
+ * Laws: every call settles as a run starting after the call did, so it never sees rows older than its call; a key runs at most once at
+ * a time, so a burst of changes owes at most two runs once it stops; an error rejects only the calls waiting for the run that threw.
+ */
+function gated(key: string, run: () => Promise<unknown>): Promise<unknown> {
+  const gate = gates.get(key);
+  if (gate) {
+    // Calls under one key run the same SQL, parameters, and selection on one database, so the first waiting call's run serves all.
+    if (!gate.next) {
+      let settle: (outcome: Promise<unknown>) => void = () => undefined;
+      const settled = new Promise<unknown>((resolve) => {
+        settle = resolve;
+      });
+      gate.next = { run, settled, settle };
+    }
+    return gate.next.settled;
+  }
+  const started: { next: Next | undefined } = { next: undefined };
+  gates.set(key, started);
+  const start = (current: () => Promise<unknown>) => {
+    const running = current();
+    // Both handlers: the callers hold the outcome, and an unhandled rejection here would only repeat it
+    running.then(settle, settle);
+    return running;
+  };
+  const settle = () => {
+    const { next } = started;
+    started.next = undefined;
+    if (next) next.settle(start(next.run));
+    else gates.delete(key);
+  };
+  return start(run);
+}
+
 /** Builds TanStack query options (cache key, fetcher, networkMode) for a local database query. */
 export function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & { toSQL(): { sql: string; params: unknown[] } }) {
   const { sql, params } = query.toSQL();
+  const queryKey = [scope, idOf(sync), sql, params.map(keyed), selectionOf(query)];
   return {
-    queryKey: [scope, idOf(sync), sql, params.map(keyed), selectionOf(query)],
-    queryFn: async () => {
-      if (!known(sync).has(sql)) known(sync).set(sql, new Set(await sync.tablesOf(sql)));
-      return await query;
-    },
+    queryKey,
+    // Takes no argument: once TanStack's signal is read, a fetch whose observers all leave is cancelled and reverted instead of landing.
+    // @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.104.0/packages/query-core/src/query.ts (removeObserver)
+    queryFn: () =>
+      gated(hashKey(queryKey), async () => {
+        if (!known(sync).has(sql)) known(sync).set(sql, new Set(await sync.tablesOf(sql)));
+        return await query;
+      }) as Promise<T>,
     staleTime: Number.POSITIVE_INFINITY,
     // Queries run locally without network dependency; networkMode always avoids stalling when offline.
     networkMode: 'always' as const,
