@@ -2,7 +2,7 @@ import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
-import { among, doubleQuoted, literal, normalized, quote, tryIndex } from '../../src/sqlite/sql.ts';
+import { among, doubleQuoted, literal, normalized, quote, quoteAll, sizedBy, tryIndex } from '../../src/sqlite/sql.ts';
 import { valueChars } from '../../src/sqlite/storage.ts';
 import { Device } from '../support/test-device.ts';
 import { pulled } from '../support/test-schema.ts';
@@ -115,6 +115,30 @@ test('among batches each row once, in order, each batch within valueChars charac
     }),
     { examples, numRuns: 100 },
   );
+});
+
+const value = fc.oneof(fc.string(), fc.integer(), fc.double({ noNaN: true }), fc.constant(null), fc.uint8Array({ maxLength: 8 }));
+
+test('sizedBy gives what the chain of additions of octet_length gives, for 1 to 100 columns, and runs on 100 within a depth of 100', () => {
+  const chain = (names: string[]) => names.map((name) => `ifnull(octet_length(${quote(name)}), 0)`).join(' + ');
+  // Device SQLite keeps the default expression depth of 1,000, where the chain of 100 additions runs.
+  const reference = deviceStorage();
+  fc.assert(
+    fc.property(fc.array(value, { minLength: 1, maxLength: 100 }), (values) => {
+      const names = values.map((_, index) => `c${index}`);
+      reference.sql.exec('DROP TABLE IF EXISTS t');
+      reference.sql.exec(`CREATE TABLE t (${quoteAll(names)})`);
+      reference.sql.exec(`INSERT INTO t VALUES (${names.map(() => '?').join(', ')})`, ...values);
+      const [found] = reference.sql.exec(`SELECT ${sizedBy(names)} AS balanced, ${chain(names)} AS chained FROM t`).toArray();
+      expect(found?.balanced).toBe(found?.chained);
+    }),
+    { numRuns: 100 },
+  );
+  const names = Array.from({ length: 100 }, (_, index) => `c${index}`);
+  const cloud = cloudStorage(`CREATE TABLE t (${quoteAll(names)}, PRIMARY KEY (c0))`);
+  cloud.sql.exec(`INSERT INTO t VALUES (${names.map(() => "'xy'").join(', ')})`);
+  expect(cloud.sql.exec(`SELECT ${sizedBy(names)} AS bytes FROM t`).toArray()).toEqual([{ bytes: 200 }]);
+  expect(() => sizedBy([])).toThrow('sizedBy needs a column');
 });
 
 test('doubleQuoted gives back a quoted name unless a dot follows it or a string literal or comment holds it', () => {
