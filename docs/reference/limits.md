@@ -57,7 +57,7 @@ A primary key that is too long fails the write with `ValidationError`.
 - `unique()`, `.unique()`, unique indexes, `check()`, and generated columns are not supported, as Syncline creates tables without them. A uniqueness of exactly the primary key's columns is allowed, as the key keeps them unique; Syncline creates no index for it, so declare an `index()` to look rows up by its column order. In the cloud, a table declaring one of the others, cloud-only tables included, makes the object throw when it starts.
 - A column the schema declares that an existing table, such as one you created yourself, holds as a generated column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts: drop the generated column from the table, or declare the table without it. A generated column the schema does not declare stays, outside sync; on a device, a download rebuilding a synced table drops it (see below).
 - Index names ignore case, and the tables of one space cannot declare two indexes of one name. Local-only tables count with the private space.
-- Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`.
+- Default values must be constants: finite numbers, and text without a NUL or a lone surrogate. Others throw when tables are created, as does a default of a synced column that its own rules refuse, such as a value outside its `enum`. A default that maps to no value, such as a function given to a JSON column, is no default rather than an error: declare a computed default with `$defaultFn`.
 
 Breaking a rule throws when the app opens the database, except two indexes sharing a name, which fail opening the same way as a changed storage type.
 
@@ -105,7 +105,7 @@ Two optional limits protect a private space from runaway uploads:
 - `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
 
-Neither is set by default, so you are billed for every row a device stuck writing in a loop uploads. Set `dailyWrites` to a few times the most row writes one of your users makes in a day.
+Neither is set by default, so you are billed for every row a device stuck writing in a loop uploads. Set `dailyWrites` to a few times the most billed row writes one of your users makes in a day.
 
 Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. Past `dailyWrites`, a device with writes to upload reconnects about every 15 seconds until the next UTC day: each time it asks `token` again, downloads what changed, and is closed again on uploading. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 

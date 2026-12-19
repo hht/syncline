@@ -15,9 +15,10 @@ export type Schema = Record<string, SQLiteTable>;
 /** Returns the table name for a Drizzle SQLite table definition. */
 export declare const tableName: (table: SQLiteTable) => string;
 /**
- * Formats a static column default value as a SQL literal, or undefined without one; SQL expression defaults throw. A default of null is
- * no default for every column, as SQLite stores both alike: mapped as a value, it would become 0 for a boolean, the text null for JSON,
- * and fail for a timestamp.
+ * Formats a static column default value as a SQL literal, or undefined without one; SQL expressions, numbers that are not finite, and text
+ * holding a NUL or a lone surrogate throw. A default of null is no default for every column, as SQLite stores both alike: mapped as a
+ * value, it would become 0 for a boolean, the text null for JSON, and fail for a timestamp. So is one mapped to undefined, which holds no
+ * value: written out, it would be the text undefined.
  */
 export declare function defaultOf(column: SQLiteColumn): string | undefined;
 export type Index = {
