@@ -61,7 +61,7 @@ iOS、Android 和 Web 共用这个入口和它的选项。在 iOS 和 Android �
 | `retired` | `string[]` | 永久移出同步的表和列（`'table.column'`）。打开时删除已退役的列（你自己的东西引用的列会[保留](edge-cases.md#你自己的视图触发器索引或约束引用的已退役列会保留)），以及某个空间上次打开时声明过的已退役的表：见[表进出同步](edge-cases.md#表进出同步)。在云端传同一个列表。已退役的名字永远不能再声明，无论在哪个列表里，还是用于你自己的表：请换个新名字。见[怎么修改表结构？](faq.md#怎么修改表结构) |
 | `discardPending` | `boolean` | `userID` 改变时丢弃上一个用户待上传的写入。见[切换用户](#切换用户)。 |
 | `allowCleartext` | `boolean` | 私有空间和共享空间接受 `http://` 地址。token 和行以明文传输：只在本地开发时使用，比如连接 `wrangler dev`。 |
-| `checksumRowsPerDay` | `number` | 每日[数据校验](limits.md#数据校验)最多校验的行数，默认 1,000,000。云端会读取这些行，读取计费。 |
+| `checksumRowsPerDay` | `number` | [数据校验](limits.md#数据校验)每天最多校验的行数，默认 1,000,000。云端会读取这些行，读取计费。 |
 | `uploadDelay` | `number` | 一次写入等待多少毫秒后再上传，期间的写入会一起上传，通常[按一次写入计费](limits.md#需要知道的事)。之后的写入不会延长等待，`sync()` 和 `resync()` 会立即上传。其他设备最多晚这么久看到写入，应用被挂起时还会更晚。必须是不超过 2147483647 的正整数，否则 `openSyncline` 会抛错。 |
 
 </details>

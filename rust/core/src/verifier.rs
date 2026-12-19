@@ -1,4 +1,4 @@
-//! How the device verifies checksums: when to verify and what to do on mismatch. Verification is due when never verified (new install, after reset) or 24 hours after previous round finished:
+//! How the device verifies checksums: when to verify and what to do on mismatch. Verification is due when never verified (new install, after reset) or 7 days after previous round finished:
 //! pulls with checksum when device is idle; cloud computes checksum for a range on the final chunk version on the fly; device reads the same range locally by primary key to compute its own and compares them; requests next range on match;
 //! matching the final range completes a round. Where the next range starts is recorded in the database, resuming across app restarts. Reads in batches (`step`), yielding the thread between batches; if the database changes concurrently (local write, received changes),
 //! verification aborts and the range size is halved (down to at most one batch), and doubled again (up to the maximum) on moving on to the next range; aborts without changing range size if connection stops or local database closes. Up to `rows_per_day` rows verified per day, waiting until next day when exhausted.
@@ -14,8 +14,12 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-/// Interval after previous round before verifying again; also defines daily row budget window.
-pub const INTERVAL: f64 = 24.0 * 3_600_000.0;
+/// Interval after previous round before verifying again: a round reads every row in the cloud, billed, so weekly rounds read up to a
+/// seventh of what daily ones would, while a new install or reset still verifies at once.
+pub const INTERVAL: f64 = 7.0 * DAY;
+
+/// Window of the row budget (`rows_per_day`).
+const DAY: f64 = 24.0 * 3_600_000.0;
 
 /// Minimum interval before requesting checksum again if previous request incomplete (one failed pull plus max backoff).
 pub const ASK_AGAIN_AFTER: f64 = 60_000.0;
@@ -213,7 +217,7 @@ impl Verifier {
             .map(|(_, checksum)| checksum)
     }
 
-    /// Verification due: never verified, after reset, or 24 hours after previous round completed (or once the clock is set back
+    /// Verification due: never verified, after reset, or 7 days after previous round completed (or once the clock is set back
     /// before it); daily row budget not exhausted.
     fn due(&self, state: &State, now: f64) -> bool {
         elapsed(state.at, INTERVAL, now) && self.budget(state, now).2 > 0
@@ -221,7 +225,7 @@ impl Verifier {
 
     /// Daily budget tracking: start timestamp, rows requested today (including unrecorded), and remaining budget; resets when day elapsed.
     fn budget(&self, state: &State, now: f64) -> (f64, i64, i64) {
-        let fresh = elapsed(state.day, INTERVAL, now);
+        let fresh = elapsed(state.day, DAY, now);
         let used = if fresh { 0 } else { state.spent } + self.unrecorded;
         (if fresh { now } else { state.day }, used, self.rows_per_day - used)
     }
@@ -282,6 +286,8 @@ mod tests {
 
     const HOUR: f64 = 3_600_000.0;
     const COOKIE: Cookie = Cookie { version: 1, nonce: 1 };
+    /// A time past the interval after the epoch, as a device that never verified counts its last round at 0.
+    const START: f64 = 1_000.0 * HOUR;
 
     /// Checksum start and rows a new pull from an idle device asks for at `now`.
     fn asked(verifier: &mut Verifier, db: &Connection, now: f64) -> (Option<String>, Option<i64>) {
@@ -293,23 +299,21 @@ mod tests {
     fn a_spent_daily_budget_asks_for_nothing_until_the_day_is_over() {
         let db = crate::internal::prepared_in_memory();
         let mut verifier = Verifier::new(Some(300.0)).unwrap();
-        let start = 100.0 * HOUR;
-        assert_eq!(asked(&mut verifier, &db, start), (Some(String::new()), Some(300)));
-        verifier.advanced(&db, COOKIE, None, start).unwrap();
+        assert_eq!(asked(&mut verifier, &db, START), (Some(String::new()), Some(300)));
+        verifier.advanced(&db, COOKIE, None, START).unwrap();
         // Past the minute in which an unanswered request is not repeated.
-        assert_eq!(asked(&mut verifier, &db, start + 60_000.0), (None, None));
-        assert_eq!(asked(&mut verifier, &db, start + 24.0 * HOUR), (Some(String::new()), Some(300)));
+        assert_eq!(asked(&mut verifier, &db, START + 60_000.0), (None, None));
+        assert_eq!(asked(&mut verifier, &db, START + 24.0 * HOUR), (Some(String::new()), Some(300)));
     }
 
     #[test]
     fn the_budget_day_starts_at_the_first_request_not_at_a_landing_that_asked_nothing() {
         let db = crate::internal::prepared_in_memory();
         let mut verifier = Verifier::new(Some(300.0)).unwrap();
-        let start = 100.0 * HOUR;
-        verifier.advanced(&db, COOKIE, None, start).unwrap();
-        assert_eq!(asked(&mut verifier, &db, start + 12.0 * HOUR), (Some(String::new()), Some(300)));
-        verifier.advanced(&db, COOKIE, None, start + 12.0 * HOUR).unwrap();
-        assert_eq!(asked(&mut verifier, &db, start + 24.0 * HOUR + 60_000.0), (None, None));
-        assert_eq!(asked(&mut verifier, &db, start + 36.0 * HOUR), (Some(String::new()), Some(300)));
+        verifier.advanced(&db, COOKIE, None, START).unwrap();
+        assert_eq!(asked(&mut verifier, &db, START + 12.0 * HOUR), (Some(String::new()), Some(300)));
+        verifier.advanced(&db, COOKIE, None, START + 12.0 * HOUR).unwrap();
+        assert_eq!(asked(&mut verifier, &db, START + 24.0 * HOUR + 60_000.0), (None, None));
+        assert_eq!(asked(&mut verifier, &db, START + 36.0 * HOUR), (Some(String::new()), Some(300)));
     }
 }

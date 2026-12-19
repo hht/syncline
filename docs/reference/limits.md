@@ -131,7 +131,7 @@ A device that stays connected to a private space through the deploy hears about 
 
 ### Data checks
 
-Private spaces check device data against the cloud once a day: when newly installed, after a reset, and a full day after the previous round completed, while no writes are pending. Each device requests at most 1,000,000 rows per day (`checksumRowsPerDay`). Large spaces take several days per round.
+Private spaces check device data against the cloud when newly installed, after a reset, and 7 days after the previous round completed, while no writes are pending. Each device requests at most 1,000,000 rows per day (`checksumRowsPerDay`). Large spaces take several days per round.
 
 A mismatched section is downloaded again. Pending writes are kept.
 

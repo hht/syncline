@@ -63,7 +63,7 @@ test('cloud on-demand calculation: final chunk of pull with checksum includes th
   expect(recomputed(space)).toBe(0);
 });
 
-test('device only verifies against current version checksum: skips requesting for a day once matched; out-of-sync local modifications (bugs, corruption) fail verification: reports normally, leaves cookie and pending intact, refetches range on next pull and reverifies; second failure only reports and skips segment', async () => {
+test('device only verifies against current version checksum: skips requesting for 7 days once matched; out-of-sync local modifications (bugs, corruption) fail verification: reports normally, leaves cookie and pending intact, refetches range on next pull and reverifies; second failure only reports and skips segment', async () => {
   const { space, cloud, storage, device } = await synced();
   const reported = captureReported();
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -76,8 +76,8 @@ test('device only verifies against current version checksum: skips requesting fo
     expect(device.private.pullRequest()).not.toHaveProperty('checksum');
     for (const day of [1, 2]) {
       storage.sql.exec("UPDATE counter SET n = 99 WHERE id = 'a'");
-      // The next round starts a full day after the last one completed, not before.
-      vi.setSystemTime(Date.now() + 24 * 3600_000 - 1);
+      // The next round starts 7 days after the last one completed, not before.
+      vi.setSystemTime(Date.now() + 7 * 24 * 3600_000 - 1);
       expect(device.private.pullRequest()).not.toHaveProperty('checksum');
       vi.setSystemTime(Date.now() + 1);
       expect(device.private.pullRequest()).toHaveProperty('checksum', '');
