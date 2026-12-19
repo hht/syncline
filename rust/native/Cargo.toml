@@ -16,7 +16,7 @@ serde_json.workspace = true
 # Networking: WebSocket (handshake and framing only; TLS wired up manually), HTTP pull (gzip: sends Accept-Encoding and decompresses automatically, reducing pull JSON by ~90%)
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 # Pinned exactly: the racing connector (src/http.rs) uses ureq::unversioned, which follows no semver even across patch releases
-ureq = { version = "=3.5.1", default-features = false, features = ["rustls", "gzip"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 # Explicitly use ring for TLS (rustls panics at handshake if both crypto providers are compiled in); random bytes also come from ring
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17.14"
