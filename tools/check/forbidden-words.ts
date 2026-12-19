@@ -40,10 +40,24 @@ function forbiddenWord(name: string) {
 
 type Name = { text: string; label: string; line: number };
 
-// Syncline is standalone from integrators: product code, probes, and configs do not mention integrator projects in names, comments, or strings; gate code uses them as test examples and is skipped.
-// Matches whole words: NeoLog in camelCase matches; oneof, neon and similar words do not.
+// Syncline is standalone from integrators: product code, probes, and configs do not mention integrator projects in names, comments, or strings;
+// gate code is skipped. The names themselves stay out of the repository (check.ts reads them from a local file), as naming them here
+// would mention them.
 const product = /^(?!tools\/|\.claude\/)/;
-const consumerName = /(?<![A-Za-z])([Nn]eo(?![a-z])|[Bb]oostcamp)/;
+// Matches a name as a word starting in either case and not continuing in lowercase: ZedSet matches zed; zebra does not.
+const literal = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const integratorPattern = (names: string[]) =>
+  names.length === 0
+    ? undefined
+    : new RegExp(
+        `(?<![A-Za-z])(?:${names
+          .map((name) => {
+            const first = name.charAt(0);
+            const start = first.toUpperCase() === first.toLowerCase() ? literal(first) : `[${first.toUpperCase()}${first.toLowerCase()}]`;
+            return start + literal(name.slice(1));
+          })
+          .join('|')})(?![a-z])`,
+      );
 /** Searches line by line in product code and config; matching lines emit a problem with message. */
 const lineRule = (path: string, text: string, pattern: RegExp, message: string) =>
   product.test(path)
@@ -116,8 +130,12 @@ const rustDeclaredNames = (text: string): Name[] =>
     line: line + 1,
   }));
 
-/** Config files only check integrator project names, not identifiers. */
-export function checkForbiddenWords(files: SourceText[]): Problem[] {
+/**
+ * Checks names in `files`; `integrators` are the integrator project names product code must not mention (none checked when empty).
+ * Config files only check integrator project names, not identifiers.
+ */
+export function checkForbiddenWords(files: SourceText[], integrators: string[]): Problem[] {
+  const integrator = integratorPattern(integrators);
   const seen = new Set<string>();
   return files.flatMap(({ path, text }) => {
     const dirs = directories(path).filter(({ label }) => !seen.has(label) && seen.add(label));
@@ -147,7 +165,9 @@ export function checkForbiddenWords(files: SourceText[]): Problem[] {
             : []),
         ];
       }),
-      ...lineRule(path, text, consumerName, 'do not mention integrator projects: Syncline is standalone; write general rules and examples'),
+      ...(integrator
+        ? lineRule(path, text, integrator, 'do not mention integrator projects: Syncline is standalone; write general rules and examples')
+        : []),
     ];
   });
 }
