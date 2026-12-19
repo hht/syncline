@@ -127,13 +127,13 @@ test('synced row receives incompatible cloud update: primary key exists in only 
  * Device workbook table does not yet have runs (id is primary key of type key): syncs from cloud (rows inserted),
  * storing runs in _extra; then alters table to add runs INTEGER as in app upgrade. Returns cloud space and device storage.
  */
-async function upgraded(key: 'TEXT' | 'INTEGER', rows: string) {
+async function upgraded(key: 'TEXT' | 'INTEGER', rows: string, options = 'STRICT') {
   const id = key === 'TEXT' ? text().primaryKey() : integer().primaryKey();
   const cloud = cloudStorage(`CREATE TABLE workbook (id ${key} PRIMARY KEY, note TEXT, runs INTEGER)`);
   const declared = sqliteTable('workbook', { id, note: text(), runs: integer() });
   const space = new Space(cloud, [declared]);
   cloud.sql.exec(`INSERT INTO workbook VALUES ${rows}`);
-  const storage = deviceStorage(`CREATE TABLE workbook (id ${key} PRIMARY KEY NOT NULL, note TEXT) STRICT`);
+  const storage = deviceStorage(`CREATE TABLE workbook (id ${key} PRIMARY KEY NOT NULL, note TEXT) ${options}`);
   const before = new Device(storage, [
     sqliteTable('workbook', { id: key === 'TEXT' ? text().primaryKey() : integer().primaryKey(), note: text() }),
   ]);
@@ -158,16 +158,38 @@ test('upgrade declares column previously stored in _extra with incompatible valu
   expect(await after.private.verify()).toBe(true);
 });
 
-test('migrating _extra row by row during upgrade: integer primary key rowid includes 0 and negative numbers (does not start after rowid 0)', async () => {
-  const { storage, declared } = await upgraded('INTEGER', "(-1, 'a', 5), (0, 'b', 6), (1, 'c', 'abc'), (2, 'd', 7)");
+test.for([
+  [
+    'an integer primary key, whose rowid includes 0 and negative numbers (does not start after rowid 0)',
+    'INTEGER',
+    "(-1, 'a', 5), (0, 'b', 6), (1, 'c', 'abc'), (2, 'd', 7)",
+    'STRICT',
+    [
+      { id: -1, runs: 5, _extra: null },
+      { id: 0, runs: 6, _extra: null },
+      { id: 1, runs: null, _extra: '{"runs":"abc"}' },
+      { id: 2, runs: 7, _extra: null },
+    ],
+  ],
+  [
+    'a table the app created WITHOUT ROWID, read by primary key',
+    'TEXT',
+    "('w1', 'a', 'abc'), ('w2', 'b', 4)",
+    'STRICT, WITHOUT ROWID',
+    [
+      { id: 'w1', runs: null, _extra: '{"runs":"abc"}' },
+      { id: 'w2', runs: 4, _extra: null },
+    ],
+  ],
+] as const)('migrating _extra row by row during upgrade: %s', async ([, key, values, options, expected]) => {
+  const { storage, declared } = await upgraded(key, values, options);
+  // A download small enough to land in place keeps the table the app created
+  expect(storage.sql.exec("SELECT sql FROM sqlite_master WHERE name = 'workbook'").toArray()).toEqual([
+    { sql: expect.stringMatching(new RegExp(`\\) ${options}$`)) },
+  ]);
   const reported = captureReported();
   new Device(storage, [declared]);
-  expect(storage.sql.exec('SELECT id, runs, _extra FROM workbook ORDER BY id').toArray()).toEqual([
-    { id: -1, runs: 5, _extra: null },
-    { id: 0, runs: 6, _extra: null },
-    { id: 1, runs: null, _extra: '{"runs":"abc"}' },
-    { id: 2, runs: 7, _extra: null },
-  ]);
+  expect(storage.sql.exec('SELECT id, runs, _extra FROM workbook ORDER BY id').toArray()).toEqual(expected);
   expect(reported).toEqual([expect.stringContaining('has 1 row(s)')]);
 });
 
