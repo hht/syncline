@@ -129,6 +129,7 @@ const stated = [
   `reconnects about every ${seconds(maxDelay / 2)} until the next UTC day`,
   // Downloads, storage, and shared spaces
   `closes its connection (${pullNeeded})`,
+  `and ${interval / 86_400_000} days after the previous round completed`,
   `requests at most ${count(rowsPerDay)} rows per day (\`checksumRowsPerDay\`)`,
   `the greater of roughly ${mib(commitFloor)} and 1/4 of the data`,
   `takes at most ${count(subscriptionBytes)} bytes encoded as JSON`,
@@ -194,6 +195,7 @@ const outside = [
   'needs about 2 times, plus about 64 MiB.',
   'folds it into the file each time it passes about 64 MiB.',
   'One space holds at most 10 GB.',
+  "must fit Cloudflare's 8 MB row limit",
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',
   'any point in the last 30 days',
@@ -259,11 +261,6 @@ test('every number the connection codes table of errors.md writes in digits stan
 
 test('every number limits.md and edge-cases.md write in digits stands in a statement tied to the code, or in one listed as given by no constant', () => {
   expect(unclaimed(limits, [...stated, ...outside])).toEqual([]);
-});
-
-test('checksum verification waits a full day after completing a round', () => {
-  expect(interval).toBe(24 * 3_600_000);
-  expect(limits).toContain('a full day after the previous round completed');
 });
 
 test.each(['limits.md', 'edge-cases.md', 'errors.md', 'api.md'])(

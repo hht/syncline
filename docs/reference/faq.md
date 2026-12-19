@@ -18,6 +18,8 @@ To reconnect at once, call `reconnect()` when your network listener reports that
 
 The cloud applies writes column by column, in the order they arrive. If both devices change the same column, the later write wins. Changes to different columns are both kept.
 
+A deleted row stays deleted: a change another device makes to it before hearing of the deletion is dropped, without an error.
+
 To keep columns whose values only make sense together from mixing, list them as a group in [`atomic`](api.md#opensynclineoptions): a device write changing any of them uploads them all, and the later write wins for the whole group.
 
 ### How do I know sync has finished?
@@ -49,7 +51,7 @@ See [`eraseSpace`](api.md#erasespacenamespace-name).
 Deploy the cloud first, then ship the app.
 
 - **Add a table or column:** declare it on both sides. Devices download that table again.
-- **Remove a table or column:** list it in `retired` on both sides. Never reuse a retired name.
+- **Remove a table or column:** list it in `retired` on both sides. Never reuse a retired name. If the app ships first, the cloud holds the rows it inserts without a column the cloud still declares `notNull` with no default.
 
 Apps that have not updated keep syncing after you add tables or columns. After you retire one they still use, they stop with `updateNeeded` until they update.
 

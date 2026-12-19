@@ -224,7 +224,7 @@ test('aborts and halves segment size when database mutates during verification, 
     expect(request).toMatchObject({ checksum: '', checksumRows: 200 });
     await other.private.receive(small.pull(request, 1_000_000));
     expect(await other.private.verify()).toBe(true);
-    vi.setSystemTime(Date.now() + 24 * 3600_000);
+    vi.setSystemTime(Date.now() + 7 * 24 * 3600_000);
     expect(other.private.pullRequest()).toMatchObject({ checksum: '', checksumRows: 20_000 });
   }, ['Date']));
 
