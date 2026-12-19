@@ -64,7 +64,7 @@ An index whose name, ignoring case, another index in the database already holds,
 
 ### Values
 
-- The synced columns of one row total at most 1,900,000 bytes. Cloud-only columns do not count. Every write checks it, so a row a server writes stays editable on devices: a local write past it throws, and the cloud holds an upload past it. A row stored past it before, such as by a server write of an earlier release or your own SQL, can only be deleted or brought within it; any other write that touches the row fails, in the cloud even one changing nothing. A device running an older release counts the columns only a newer release declares as JSON text, so near the limit it can refuse a local write the cloud would take.
+- The synced columns of one row total at most 1,900,000 bytes. Cloud-only columns do not count, but the whole row the cloud stores, cloud-only columns and the retired columns it keeps included, must fit Cloudflare's 8 MB row limit: past it, the cloud holds the upload. Every write checks the synced columns' limit, so a row a server writes stays editable on devices: a local write past it throws, and the cloud holds an upload past it. A row stored past it before, such as by a server write of an earlier release or your own SQL, can only be deleted or brought within it; any other write that touches the row fails, in the cloud even one changing nothing. A device running an older release counts the columns only a newer release declares as JSON text, so near the limit it can refuse a local write the cloud would take.
 - Text must be valid UTF-16. Lone surrogates are refused.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
@@ -103,6 +103,8 @@ Two optional limits protect a private space from runaway uploads:
 
 - `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
+
+Neither is set by default, so you are billed for every row a device stuck writing in a loop uploads. Set `dailyWrites` to a few times the most row writes one of your users makes in a day.
 
 Past either one, the cloud closes the connection with 1013. The device retries later, and `uploadError` is set. Past `dailyWrites`, a device with writes to upload reconnects about every 15 seconds until the next UTC day: each time it asks `token` again, downloads what changed, and is closed again on uploading. [`onEvent`](errors.md#events) receives `connection.closed` with reason `over quota` (`writeQuota`) or `daily writes` (`dailyWrites`); alert on these to catch a runaway device.
 

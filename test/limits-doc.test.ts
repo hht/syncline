@@ -195,6 +195,7 @@ const outside = [
   'needs about 2 times, plus about 64 MiB.',
   'folds it into the file each time it passes about 64 MiB.',
   'One space holds at most 10 GB.',
+  "must fit Cloudflare's 8 MB row limit",
   'Plan for about 1,000 devices online at once per shard',
   'a change reaching all 1,000 devices on one shard added about 70 ms',
   'any point in the last 30 days',
