@@ -9,8 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 syncline = { path = "../core" }
-# serialize: restore from whole-database export (used as system backup in tests); trace (with workspace hooks): inject storage faults for tests
-rusqlite = { workspace = true, features = ["serialize", "trace"] }
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
@@ -25,9 +24,11 @@ sqlite-wasm-vfs = { version = "0.3.0", features = ["sahpool"] }
 # Exported async functions (installing OPFS) convert to Promise via this crate, version matches wasm-bindgen
 wasm-bindgen-futures = "=0.4.80"
 
-# Enabled for test builds: inject storage faults, receive directly fed pull results and messages via client Probe
+# Enabled for test builds: inject storage faults, receive directly fed pull results and messages via client Probe, and the exports only
+# tests call; rusqlite's serialize restores a whole-database export (a system backup in tests) and its trace (with workspace hooks) injects
+# storage faults. The web build leaves them out.
 [features]
-testing = ["syncline/testing"]
+testing = ["syncline/testing", "rusqlite/serialize", "rusqlite/trace"]
 # Exports coverage counters; built only with -Cinstrument-coverage
 coverage = ["testing", "dep:minicov"]
 

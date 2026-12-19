@@ -12,13 +12,14 @@
 
 mod connect;
 
-use crate::host::Event;
+use crate::host::{Event, panic_message};
 use connect::{CONNECT_TIMEOUT, Stream, Unconnected, connect};
 use rustls::ClientConfig;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use syncline::client::Input;
@@ -146,6 +147,27 @@ fn run(
     let send = |input: Input| {
         let _ = events.send(Event::Network(input));
     };
+    // A panic (a bug in the WebSocket or TLS library) closes the connection abnormally, which the core reconnects after: it would otherwise
+    // notice only once the heartbeat times out, which a large upload postpones for as long as it is estimated to take.
+    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| connected(id, url, protocols, &send, tls, outgoing, woken))) {
+        send(Input::Closed {
+            socket: id,
+            code: 1006,
+            reason: format!("WebSocket thread panicked: {}", panic_message(panic.as_ref())),
+        });
+    }
+}
+
+/// Connects and pumps messages until the connection ends, delivering what happens through `send`.
+fn connected(
+    id: u32,
+    url: &str,
+    protocols: &[String],
+    send: &impl Fn(Input),
+    tls: &Arc<ClientConfig>,
+    outgoing: &Mutex<Outgoing>,
+    woken: &UnixStream,
+) {
     let mut ws = match connect(url, protocols, tls, CONNECT_TIMEOUT) {
         Ok(ws) => ws,
         Err(error) => {
@@ -160,7 +182,7 @@ fn run(
         }
     };
     send(Input::Opened { socket: id });
-    if let Some((code, reason)) = pump(&mut ws, id, &send, outgoing, woken) {
+    if let Some((code, reason)) = pump(&mut ws, id, send, outgoing, woken) {
         send(Input::Closed { socket: id, code, reason });
     }
 }

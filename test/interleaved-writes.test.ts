@@ -105,7 +105,7 @@ for (const pulling of [false, true]) {
     holds([device.storage], workbook, rows(cloud, workbook));
   });
 
-  test(`a server write from values.dropped before its write's own commit reaches a device ${during}`, async () => {
+  test(`a server write from values.dropped after a write's own commit, between two steps of a push, reaches a device ${during}`, async () => {
     const context = await setup('values.dropped', serverRow);
     const { cloud, server, pusher, device } = context;
     const batch = [put('a', 1, { id: 'a1', note: 'first' }), dropping('b', 1), put('c', 1, { id: 'c1', note: 'last' })];

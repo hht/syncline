@@ -11,11 +11,14 @@
 //! What this module should not know: sync rules implemented inside the core.
 
 use rusqlite::Connection;
+#[cfg(feature = "testing")]
 use serde_json::{Value as Json, json};
 use syncline::client::{Client, Failure, Unreadable, unreadable};
 use syncline::database::Database as Store;
 use syncline::error::Error;
+#[cfg(feature = "testing")]
 use syncline::tables::{self, Table};
+#[cfg(feature = "testing")]
 use syncline::{limits, values};
 use wasm_bindgen::prelude::*;
 
@@ -62,6 +65,7 @@ impl Database {
     ///
     /// # Errors
     /// Returns an error if SQLite cannot open the database.
+    #[cfg(feature = "testing")]
     #[wasm_bindgen(constructor)]
     pub fn new() -> Result<Database, JsError> {
         Database::of(Connection::open_in_memory().map_err(sql)?)
@@ -83,6 +87,7 @@ impl Database {
     /// # Errors
     /// Returns an error if SQLite cannot open the database or deserialize the image.
     /// @see <https://sqlite.org/c3ref/deserialize.html>
+    #[cfg(feature = "testing")]
     pub fn restored(image: &[u8]) -> Result<Database, JsError> {
         let mut connection = Connection::open_in_memory().map_err(sql)?;
         connection
@@ -130,6 +135,7 @@ impl Database {
     /// # Errors
     /// Returns an error if database pages cannot be read.
     /// @see <https://sqlite.org/dbpage.html>
+    #[cfg(feature = "testing")]
     pub fn image(&self) -> Result<Vec<u8>, JsError> {
         let db = self.store().connection();
         let mut statement = db.prepare("SELECT data FROM sqlite_dbpage ORDER BY pgno").map_err(sql)?;
@@ -141,6 +147,7 @@ impl Database {
         Ok(image)
     }
 
+    #[cfg(feature = "testing")]
     fn store(&self) -> &Store {
         self.client.as_ref().map_or_else(
             || self.store.as_ref().expect("database is always present"),
@@ -153,6 +160,7 @@ impl Database {
     /// # Errors
     /// Returns an error if bindings is not a valid JSON array or contains invalid types, if statement execution fails,
     /// or if an integer exceeds JS safe integer bounds.
+    #[cfg(feature = "testing")]
     pub fn exec(&self, sql: &str, bindings: &str) -> Result<String, JsError> {
         let bindings: Vec<Json> = parsed(bindings).map_err(failure)?;
         let values::Statement { columns, rows, written } = values::execute(self.store().connection(), sql, &bindings).map_err(failure)?;
@@ -163,11 +171,13 @@ impl Database {
     ///
     /// # Errors
     /// Returns an error if the declaration is invalid JSON, conflicts with existing tables, or fails execution.
+    #[cfg(feature = "testing")]
     pub fn define(&self, tables: &str) -> Result<(), JsError> {
         let tables: Vec<Table> = parsed(tables).map_err(failure)?;
         tables::define(self.store().connection(), &tables, &[]).map_err(failure)
     }
 
+    #[cfg(feature = "testing")]
     #[wasm_bindgen(js_name = inTransaction)]
     #[must_use]
     pub fn in_transaction(&self) -> bool {
@@ -240,6 +250,7 @@ impl Database {
 }
 
 /// Returns documented limits and durations (`limits::documented`) as JSON for verification against docs and cloud constants.
+#[cfg(feature = "testing")]
 #[wasm_bindgen]
 #[must_use]
 pub fn limits() -> String {

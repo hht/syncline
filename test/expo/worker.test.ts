@@ -57,6 +57,8 @@ const trapOn = vi.hoisted(() => (text: string) => {
       { type: 'status', channel: '', status: { connected: false } },
       { type: 'schedule', timer: 1, delay: 300 },
     ]);
+  // An error whose text only starts like JSON
+  if (text.includes('braced')) throw new Error('{ is not JSON');
   // The core reports an open failure as Failure JSON.
   if (text.includes('switched'))
     throw new Error(JSON.stringify({ message: 'previous user (a) still has 2 pending writes', pending: { owner: 'a', count: 2 } }));
@@ -124,6 +126,13 @@ test('an open the core refuses replies with its Failure as is and frees the data
     ],
   });
   expect(freed.count).toBe(before + 1);
+});
+
+test('an error whose text starts with a brace but is not Failure JSON is replied as an error, so the call settles', async () => {
+  expect(await call(6, { type: 'open', id: 1, name: 'worker-braced', options: { braced: true } })).toEqual({
+    instance: 6,
+    received: [{ type: 'reply', id: 1, error: expect.objectContaining({ message: '{ is not JSON' }) }],
+  });
 });
 
 test('calls from an instance other than the open one fail with "Local database is closed", and those without id get no reply', async () => {

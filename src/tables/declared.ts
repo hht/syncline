@@ -9,11 +9,14 @@ import { affinityOf, checkDefault, storageTypeOf } from './validation.ts';
 // What it must not know: which values a row may hold.
 
 /**
- * Throws unless every foreign key column of a table has the storage type of the column it references.
+ * Throws unless every foreign key lists each of its columns once, one for each column it references, and each has the storage type of
+ * the column it references. SQLite refuses another number of columns, and cascades pair columns by position: a column listed twice
+ * would match one parent column's value against both, deleting rows that reference another parent.
  * SQLite converts one side of a comparison to the type of the other side's column: the reference check turns a text column's value
  * into a number to find a number key ('05' finds 5), and the cascade turns that key into text to find the row ('5' misses '05'), which
  * it leaves behind. Durable Object SQL also binds every number as a real, so the cloud looks for the text key '5.0' where a device
  * looks for '5'.
+ * @see https://sqlite.org/foreignkeys.html#fk_indexes
  * @see https://sqlite.org/datatype3.html#type_conversions_prior_to_comparison
  * @see https://github.com/cloudflare/workerd/blob/v1.20261104.1/src/workerd/api/sql.h#L29
  */
@@ -22,6 +25,13 @@ function checkReferences(table: SQLiteTable) {
   for (const foreignKey of foreignKeys) {
     const { columns, foreignColumns, foreignTable } = foreignKey.reference();
     const parent = getTableConfig(foreignTable).name;
+    const from = `Foreign key ${name}.${columns.map((column) => column.name).join(',')}`;
+    if (columns.length !== foreignColumns.length)
+      throw new Error(
+        `${from} lists ${columns.length} column${columns.length === 1 ? '' : 's'} for the ${foreignColumns.length} it references in ${parent}; list one column for each column it references`,
+      );
+    const twice = columns.find((column, index) => columns.findIndex(({ name: other }) => other === column.name) !== index);
+    if (twice) throw new Error(`${from} lists column ${twice.name} twice; list each column once`);
     for (const [index, column] of columns.entries()) {
       const to = foreignColumns[index] as SQLiteColumn;
       const storage = storageTypeOf(name, column);

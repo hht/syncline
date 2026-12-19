@@ -67,3 +67,37 @@ test('a pushed patch left holding only its key once retired values are dropped i
   expect(space.push([{ client: 'd1', id: 1, changes: [patch] }])?.lmids).toEqual({ d1: 1 });
   expect(space.held()).toEqual([]);
 });
+
+test('values a pushed write running alone drops are reported once it commits: not for a write held, nor for each storage error retried', () => {
+  // A deletion keeps each write out of runs, so it runs alone
+  const dropping = (id: number): Mutation => ({
+    client: 'c1',
+    id,
+    changes: [
+      { op: 'put', table: 'workbook', row: { id: `w${id}`, note: 'stamp', runs: 5 } },
+      { op: 'del', table: 'workbook', key: { id: 'none' } },
+    ],
+  });
+  const opened = (readOnly: (typeof workbook)[]) => {
+    const storage = cloudStorage(createWorkbook);
+    const events: SynclineEvent[] = [];
+    const space = new Space(storage, [workbook], { events: (event) => events.push(event), retired: ['workbook.runs'], readOnly });
+    return { storage, space, events };
+  };
+  // Held whole, with the values it would have dropped
+  const held = opened([workbook]);
+  held.space.push([dropping(1)]);
+  expect(held.events.map(({ type }) => type)).toEqual(['write.held']);
+
+  const { storage, space, events } = opened([]);
+  const exec = storage.sql.exec;
+  storage.sql.exec = (sql: string, ...bindings: unknown[]) => {
+    if (sql.startsWith('INSERT INTO "workbook"')) throw new Error('SQLITE_IOERR: disk I/O error');
+    return exec(sql, ...bindings);
+  };
+  expect(() => space.push([dropping(1)])).toThrow('disk I/O error');
+  expect(events).toEqual([]);
+  storage.sql.exec = exec;
+  expect(space.push([dropping(1)])?.lmids).toEqual({ c1: 1 });
+  expect(events).toEqual([{ type: 'values.dropped', client: 'c1', id: 1, names: ['workbook.runs'] }]);
+});

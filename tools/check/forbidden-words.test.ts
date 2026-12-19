@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { checkForbiddenWords } from './forbidden-words.ts';
 
-const rules = (path: string, text: string) => checkForbiddenWords([{ path, text }]).map((p) => `${p.line} ${p.message}`);
+const rules = (path: string, text: string, integrators: string[] = []) =>
+  checkForbiddenWords([{ path, text }], integrators).map((p) => `${p.line} ${p.message}`);
 
 test('rejects declared names containing forbidden words', () => {
   expect(
@@ -51,10 +52,17 @@ test('rejects filenames containing forbidden words', () => {
 });
 
 test('product names, comments, and strings do not mention integrator projects; whole words only, tools/ skipped', () => {
-  const text = `// following neo style\nconst NeoSet = fc.oneof(a, b);\nconst label = 'Boostcamp';`;
+  const text = `// following zed style\nconst ZedSet = fc.oneof(a, b);\nconst label = 'Quillmark';\nconst zebra = 1;`;
   const message = 'do not mention integrator projects: Syncline is standalone; write general rules and examples';
-  expect(rules('src/a.ts', text)).toEqual([`1 ${message}`, `2 ${message}`, `3 ${message}`]);
-  expect(rules('tools/check/a.ts', text)).toEqual([]);
+  expect(rules('src/a.ts', text, ['zed', 'Quillmark'])).toEqual([`1 ${message}`, `2 ${message}`, `3 ${message}`]);
+  expect(rules('tools/check/a.ts', text, ['zed', 'Quillmark'])).toEqual([]);
+  // Without a local list of names, nothing is checked
+  expect(rules('src/a.ts', text)).toEqual([]);
+});
+
+test('integrator names are matched literally, not as patterns', () => {
+  const message = 'do not mention integrator projects: Syncline is standalone; write general rules and examples';
+  expect(rules('src/a.ts', 'const a = "x.y";\nconst b = "xzy";', ['x.y'])).toEqual([`1 ${message}`]);
 });
 
 test('rejects words indicating provenance or ambiguous actions (old, temp, migrate, apply, split); allows sync, hold, template', () => {
@@ -119,7 +127,7 @@ test('checks directory names as identifiers', () => {
 
 test('config files do not mention integrator projects; identifiers are not checked', () => {
   const message = 'do not mention integrator projects: Syncline is standalone; write general rules and examples';
-  expect(rules('src/cloudflare/wrangler.jsonc', '{\n  "name": "neo-sync",\n  "legacy": true\n}')).toEqual([`2 ${message}`]);
+  expect(rules('src/cloudflare/wrangler.jsonc', '{\n  "name": "zed-sync",\n  "legacy": true\n}', ['zed'])).toEqual([`2 ${message}`]);
 });
 
 test('checks Rust names converted to camelCase while reporting original names; checks enum variants, fields, parameters', () => {

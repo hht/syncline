@@ -125,7 +125,7 @@ export function lengthOf(table: string, column: SQLiteColumn) {
  * to SQLite.
  */
 export function checkDefault(table: string, column: SQLiteColumn) {
-  if (column.default === undefined || is(column.default, SQL)) return;
+  if (column.default === undefined || column.default === null || is(column.default, SQL)) return;
   const driven: unknown = column.mapToDriverValue(column.default);
   const value = typeof driven === 'bigint' || typeof driven === 'boolean' ? Number(driven) : driven;
   // A number SQL cannot write as a literal is refused, by name, where the default is formatted.

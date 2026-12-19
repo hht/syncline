@@ -3,11 +3,15 @@
 //! What it should not know: whether to trigger full resync, rollback, and replay.
 
 use super::{SyncedTables, unfit};
+use crate::change::Row;
 use crate::effects::Effects;
 use crate::error::Error;
-use crate::sql::{column_names, json_path, quote};
+use crate::keys::{in_range, key_values};
+use crate::protocol::KeyRange;
+use crate::sql::{column_names, json_path, quote, where_key};
 use crate::staged_write::SyncedTable;
-use rusqlite::{Connection, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, params, params_from_iter};
 use std::collections::HashMap;
 
 impl SyncedTables {
@@ -105,7 +109,7 @@ fn upgrade_table(db: &Connection, table: &SyncedTable, before: Option<&Vec<Strin
             if !error.is_constraint(db) {
                 return Err(error);
             }
-            move_each(db, &table.name, column, &mv, &path, effects)?;
+            move_each(db, table, column, &mv, &path, effects)?;
         }
     }
     if !added.is_empty() {
@@ -114,26 +118,46 @@ fn upgrade_table(db: &Connection, table: &SyncedTable, before: Option<&Vec<Strin
     Ok(())
 }
 
-/// Moves row-by-row in batches by rowid using `mv` (UPDATE moving path from `_extra` into column), leaving values that do not fit in `_extra` and reporting row count.
-/// First batch has no lower bound; subsequent batches advance past the last rowid (for INTEGER PRIMARY KEY tables, rowid is the primary key and can be 0 or negative).
-fn move_each(db: &Connection, name: &str, column: &str, mv: &str, path: &str, effects: &mut Effects) -> Result<(), Error> {
+/// Moves row-by-row in batches by primary key using `mv` (UPDATE moving path from `_extra` into column), leaving values that do not fit in
+/// `_extra` and reporting row count. Pages by key rather than rowid, which a table the app created `WITHOUT ROWID` has not; each page
+/// starts after the last key of the previous one, as rows that do not fit still match.
+fn move_each(db: &Connection, table: &SyncedTable, column: &str, mv: &str, path: &str, effects: &mut Effects) -> Result<(), Error> {
+    let name = &table.name;
+    let key: Vec<String> = table.key.iter().map(|column| quote(column)).collect();
     let mut kept = 0;
-    let rows = format!("SELECT rowid FROM {} WHERE json_type(_extra, ?1) IS NOT NULL", quote(name));
-    let mut last: Option<i64> = None;
+    let mut after: Option<Row> = None;
     loop {
-        let ids: Vec<i64> = match last {
-            None => db
-                .prepare(&format!("{rows} ORDER BY rowid LIMIT 1000"))?
-                .query_map([path], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?,
-            Some(after) => db
-                .prepare(&format!("{rows} AND rowid > ?2 ORDER BY rowid LIMIT 1000"))?
-                .query_map(params![path, after], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?,
+        let range = KeyRange {
+            key: table.key.clone(),
+            after: after.clone(),
+            until: None,
         };
-        let Some(&end) = ids.last() else { break };
-        for id in ids {
-            if let Err(error) = db.execute(&format!("{mv} AND rowid = ?"), params![path, path, path, id]) {
+        let (condition, bindings) = in_range(&key, &range);
+        let sql = format!(
+            "SELECT {} FROM {} WHERE json_type(_extra, ?) IS NOT NULL AND {condition} ORDER BY {} LIMIT 1000",
+            key.join(", "),
+            quote(name),
+            key.join(", ")
+        );
+        let mut values = vec![Value::Text(path.to_owned())];
+        values.extend(bindings);
+        let rows: Vec<Row> = db
+            .prepare(&sql)?
+            .query_map(params_from_iter(values), |row| {
+                Ok(Row(table
+                    .key
+                    .iter()
+                    .enumerate()
+                    .map(|(index, column)| Ok((column.clone(), row.get::<_, Value>(index)?)))
+                    .collect::<rusqlite::Result<_>>()?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(last) = rows.last().cloned() else { break };
+        let one = format!("{mv} AND {}", where_key(&table.key));
+        for row in rows {
+            let mut values = vec![Value::Text(path.to_owned()); 3];
+            values.extend(key_values(&table.key, &row));
+            if let Err(error) = db.execute(&one, params_from_iter(values)) {
                 let error = Error::from(error);
                 if !error.is_constraint(db) {
                     return Err(error);
@@ -141,10 +165,44 @@ fn move_each(db: &Connection, name: &str, column: &str, mv: &str, path: &str, ef
                 kept += 1;
             }
         }
-        last = Some(end);
+        after = Some(last);
     }
     effects.report(format!(
         "syncline: {name}.{column} has {kept} row(s) whose values do not fit the local column, kept in _extra"
     ));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_that_do_not_fit_stay_in_extra_across_batches_of_a_table_without_rowid() {
+        let db = crate::internal::prepared_in_memory();
+        // A key of two columns, compared as a row value; 1,001 rows that do not fit fill more than a page, and a row that fits follows them
+        db.execute_batch(
+            r#"CREATE TABLE workbook (a TEXT NOT NULL, b INTEGER NOT NULL, runs INTEGER, _extra TEXT, PRIMARY KEY (a, b)) STRICT, WITHOUT ROWID;
+               WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+               INSERT INTO workbook (a, b, _extra) SELECT 'w', i, '{"runs":"abc"}' FROM n;
+               INSERT INTO workbook (a, b, _extra) VALUES ('x', 0, '{"runs":4}');"#,
+        )
+        .unwrap();
+        let key = vec!["a".to_owned(), "b".to_owned()];
+        let table = SyncedTable::new("workbook", vec!["a".to_owned(), "b".to_owned(), "runs".to_owned()], key.clone());
+        let mut effects = Effects::default();
+        // Opening upgrades inside a transaction, where a constraint failure leaves the value in `_extra`
+        db.execute_batch("BEGIN").unwrap();
+        upgrade_table(&db, &table, Some(&key), &mut effects).unwrap();
+        let (kept, runs): (i64, i64) = db
+            .query_row("SELECT count(_extra), sum(runs) FROM workbook", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((kept, runs), (1001, 4));
+        assert_eq!(
+            effects.reports,
+            ["syncline: workbook.runs has 1001 row(s) whose values do not fit the local column, kept in _extra"]
+        );
+    }
 }

@@ -36,6 +36,21 @@ const read = (path: string) => ({ path, text: readFileSync(join(root, path), 'ut
 const trackedSet = new Set(trackedFiles());
 const tracked = (files ? files.filter((file) => trackedSet.has(file)) : [...trackedSet]).map(read);
 
+/**
+ * Integrator project names product code must not mention, one per line in the repository's git directory, which no commit carries and
+ * every worktree (the pre-commit hook's snapshot included) shares; none when the file is missing.
+ */
+function integrators() {
+  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim();
+  const list = join(common, 'info', 'integrators');
+  return existsSync(list)
+    ? readFileSync(list, 'utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : [];
+}
+
 // .cjs and .mjs are tool configurations and shims; their comments and names are checked as well; Rust comments and names follow the same rules.
 const sources = (files ?? workspaceFiles('*.ts', '*.tsx', '*.cjs', '*.mjs')).filter((file) => /\.([cm]js|tsx?)$/.test(file)).map(read);
 const rustSources = (files ?? workspaceFiles('*.rs')).filter((file) => file.endsWith('.rs')).map(read);
@@ -127,7 +142,7 @@ const gates: Gate[] = [
     first: true,
     run: async () => together([await wasm('node'), await wasm('web'), ...(changed ? [] : [await wasm('coverage')])]),
   },
-  inProcess('forbidden-words', '🏷️', () => checkForbiddenWords([...sources, ...rustSources, ...configs, ...jsons])),
+  inProcess('forbidden-words', '🏷️', () => checkForbiddenWords([...sources, ...rustSources, ...configs, ...jsons], integrators())),
   inProcess('comment-rules', '💬', () => checkCommentRules([...sources, ...rustSources, ...configs])),
   inProcess('english', '🔤', () => checkEnglish(tracked)),
   inProcess('docs', '📄', checkDocs),

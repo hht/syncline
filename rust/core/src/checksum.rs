@@ -11,7 +11,7 @@ use crate::change::{Row, text_json, value_json};
 use crate::error::Error;
 use crate::keys::{in_range, stored_columns};
 use crate::protocol::{ChecksumPart, KeyRange};
-use crate::sql::quote;
+use crate::sql::{column_names, quote};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -99,12 +99,15 @@ fn synced_step(
         },
     );
     bindings.push(Value::Integer(BATCH));
+    // Columns as `PRAGMA table_info` lists them, which leaves out generated columns: one the schema does not declare may stay in a table
+    // the app created, while the cloud has none to count.
+    let names = column_names(db, &part.table)?;
     let mut statement = db.prepare(&format!(
-        "SELECT * FROM {} WHERE {condition} ORDER BY {} LIMIT ?",
+        "SELECT {} FROM {} WHERE {condition} ORDER BY {} LIMIT ?",
+        names.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", "),
         quote(&part.table),
         columns.join(", ")
     ))?;
-    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let rows: Vec<Row> = statement
         .query_map(params_from_iter(bindings), |row| {
             Ok(Row(names
@@ -254,6 +257,25 @@ mod tests {
         assert!(matches!(next, Some(Position::Seq(0))), "{next:?}");
         let (_, next) = step(&db, &keys, &HashSet::new(), &part, next.as_ref()).unwrap();
         assert!(next.is_none(), "{next:?}");
+    }
+
+    #[test]
+    fn generated_columns_the_schema_does_not_declare_are_left_out_as_the_cloud_has_none() {
+        let generated = crate::internal::prepared_in_memory();
+        generated
+            .execute_batch(
+                "CREATE TABLE workbook (id TEXT PRIMARY KEY, _extra TEXT, loud TEXT AS (upper(id)) VIRTUAL, kept TEXT AS ('k') STORED);
+                 INSERT INTO workbook (id) VALUES ('w1'), ('w2'), ('w3')",
+            )
+            .unwrap();
+        let keys = HashMap::from([("workbook".to_owned(), vec!["id".to_owned()])]);
+        let part = whole("workbook", &["id"]);
+        let sum = |db: &Connection| step(db, &keys, &HashSet::new(), &part, None).unwrap().0;
+        let expected = ["w1", "w2", "w3"]
+            .iter()
+            .fold(0u32, |sum, row| sum.wrapping_add(row_hash("workbook", &id(row))));
+        assert_eq!(sum(&database()), expected);
+        assert_eq!(sum(&generated), expected);
     }
 
     #[test]

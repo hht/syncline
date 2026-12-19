@@ -96,12 +96,18 @@ export class PushedWrites {
     try {
       // Malformed changes (client bug or version mismatch): held without execution, advancing lmid.
       if ('malformed' in mutation) throw new Reject(mutation.malformed);
-      const kept = withoutRetired(mutation.changes, retired, declaration, (names) => events({ type: 'values.dropped', client, id, names }));
+      let dropped: string[] | undefined;
+      const kept = withoutRetired(mutation.changes, retired, declaration, (names) => {
+        dropped = names;
+      });
       const table = readOnlyIn(kept, readOnly);
       if (table) throw new Reject(`Table ${table} is read-only and cannot be modified by pushed client mutations.`);
-      return written.record((touched) =>
+      const head = written.record((touched) =>
         commitWrite(context, client, id, (changed) => context.rows.write(context.query, kept, changed), { used, touched }),
       );
+      // Reported once the write commits, as for a run: a write held keeps the values, and one a storage error stops is pushed again
+      if (dropped) events({ type: 'values.dropped', client, id, names: dropped });
+      return head;
     } catch (error) {
       // Transient storage errors propagate without advancing lmid; client retries with backoff. Permanent errors advance lmid and hold the write.
       if (isTransient(error)) throw error;

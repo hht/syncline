@@ -75,10 +75,19 @@ async function load() {
 /** Open database state. */
 type Opened = { instance: number; name: string; db: Database; shell: Shell };
 
-/** Formats core errors: wasm initialization errors serialize core failure JSON. */
+/**
+ * Formats core errors: wasm initialization errors serialize core failure JSON. Other text may start with a brace too, and is serialized as
+ * any other error: a parse error thrown here would leave the call without a reply.
+ */
 const failureOf = (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
-  return message.startsWith('{') ? JSON.parse(message) : serializeError(error);
+  if (message.startsWith('{'))
+    try {
+      return JSON.parse(message);
+    } catch {
+      return serializeError(error);
+    }
+  return serializeError(error);
 };
 
 forwardErrors();
