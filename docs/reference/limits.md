@@ -36,6 +36,7 @@ Breaking a rule throws when the app opens the database, except a table or column
 - A foreign key can point only at the primary key of a synced table in the same space.
 - Deleting a row of a synced table deletes the rows of synced tables referencing it. So does changing its primary key, which deletes the row and inserts another; rows the same `write` points at the new key stay. A foreign key of a synced table declaring an `onDelete` or `onUpdate` other than `'cascade'` throws when the app opens the database, and in the cloud the object throws when it starts. A foreign key of a local-only or cloud-only table does nothing: deleting the row it references leaves its rows. Neither does one a cloud table replacing a synced table declares, whatever its action: the synced table's foreign keys cascade.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
+- A foreign key lists one column for each column it points at, and each column once, local-only tables included.
 - The primary key of a synced row takes at most 512 bytes encoded as JSON (UTF-8).
 - A composite key takes the order `primaryKey()` lists its columns in, each column once. The order is stored with the table and cannot change.
 - Devices and the cloud compare the keys of synced tables byte for byte. In an existing synced table, such as one you created yourself, a `COLLATE` other than `BINARY` on a key column fails opening the same way as a changed storage type, and in the cloud the object throws when it starts. A cascading delete matches foreign key columns byte for byte too, and a bucket its columns, whatever their `COLLATE`; on a column whose `COLLATE` is not `BINARY`, either reads the whole table.
@@ -44,7 +45,7 @@ On a device, an insert that leaves out a primary key column of a synced table fa
 
 A foreign key to another column fails opening the space: `downloadError` is set, and for the private space `waitForReady()` and `sync()` reject too. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
-A foreign key column of another storage type throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
+A foreign key column of another storage type, or a foreign key listing another number of columns than it points at or a column twice, throws when the app opens the database. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw.
 
 A column listed twice in `primaryKey()` throws when the app opens the database. Key columns listed in an order other than the stored one fail opening the same way as a changed storage type; list them in the stored order. In the cloud, `SynclineSpace` and `SynclineSharedSpace` throw for both.
 

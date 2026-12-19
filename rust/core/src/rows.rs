@@ -78,7 +78,8 @@ pub struct Rows {
 
 mod foreign_keys;
 
-/// Refuses a foreign key of the synced tables of a space unless it references the primary key of one of them: a parent outside the space
+/// Refuses a foreign key of the synced tables of a space unless it lists each of its columns once, one for each column it references,
+/// and references the primary key of one of them: a parent outside the space
 /// is missing on the remote side, so every write would reject for its missing parent row, and offline devices cannot keep any other column
 /// unique, so a row referencing one by value would have no single parent. Called before tables are created too: a column added for a
 /// refused reference would refuse the corrected declaration as a changed storage type.
@@ -89,6 +90,23 @@ pub fn refuse_parents(tables: &[Table]) -> Result<(), Error> {
     for table in tables {
         for foreign_key in &table.foreign_keys {
             let from = format!("{}.{}", table.name, foreign_key.columns.join(","));
+            // Cascades pair columns by position (`children`): another number of columns, or one listed twice, would match rows of other parents
+            if foreign_key.columns.len() != foreign_key.to.len() {
+                return Err(Error::Failed(format!(
+                    "{from} lists {} column(s) for the {} it references in {}: list one column for each column it references",
+                    foreign_key.columns.len(),
+                    foreign_key.to.len(),
+                    foreign_key.parent
+                )));
+            }
+            if let Some(twice) = foreign_key
+                .columns
+                .iter()
+                .enumerate()
+                .find_map(|(index, column)| foreign_key.columns[..index].contains(column).then_some(column))
+            {
+                return Err(Error::Failed(format!("{from} lists column {twice} twice: list each column once")));
+            }
             let Some(target) = tables.iter().find(|target| target.name == foreign_key.parent) else {
                 return Err(Error::Failed(format!(
                     "{from} references {}, which is not a synced table in this space: foreign keys can only reference synced tables in the same space",
@@ -317,6 +335,32 @@ mod tests {
             Err(Error::Reject(message)) => message,
             other => panic!("expected reject, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn foreign_keys_listing_another_number_of_columns_or_one_twice_are_refused() {
+        let column =
+            |name: &str| json!({ "name": name, "field": name, "storage": "text", "notNull": false, "boolean": false, "json": false });
+        let pair =
+            json!({ "name": "pair", "columns": [column("id"), column("code")], "key": ["id", "code"], "indexes": [], "foreignKeys": [] });
+        let refused = |columns: serde_json::Value| {
+            let child = json!({ "name": "child", "columns": [column("id"), column("a"), column("b")], "key": ["id"], "indexes": [],
+                "foreignKeys": [{ "columns": columns, "parent": "pair", "to": ["id", "code"] }] });
+            let tables: Vec<Table> = serde_json::from_value(json!([pair, child])).unwrap();
+            match refuse_parents(&tables) {
+                Err(Error::Failed(message)) => message,
+                other => panic!("expected refusal, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            refused(json!(["a"])),
+            "child.a lists 1 column(s) for the 2 it references in pair: list one column for each column it references"
+        );
+        assert_eq!(
+            refused(json!(["a", "b", "a"])),
+            "child.a,b,a lists 3 column(s) for the 2 it references in pair: list one column for each column it references"
+        );
+        assert_eq!(refused(json!(["a", "a"])), "child.a,a lists column a twice: list each column once");
     }
 
     #[test]

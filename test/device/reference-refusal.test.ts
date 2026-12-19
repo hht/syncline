@@ -1,4 +1,4 @@
-import { integer, type SQLiteColumnBuilder, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { foreignKey, integer, primaryKey, type SQLiteColumnBuilder, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { Device } from '../support/test-device.ts';
@@ -33,4 +33,37 @@ test('a shared space declaring a foreign key to another column fails opening bef
   );
   device.close();
   await new Device(storage, []).shared('cabinet', [parent, child(integer())], 'admin').opened();
+});
+
+// SQLite refuses a foreign key listing another number of columns than it references, and a column listed twice would match one parent
+// column's value against both: cascades pairing them by position would delete rows referencing other parents.
+const pair = sqliteTable('pair', { id: text(), code: text() }, (table) => [primaryKey({ columns: [table.id, table.code] })]);
+
+test.for([
+  [
+    'fewer columns than it references',
+    sqliteTable('child', { id: text().primaryKey(), pair_id: text(), pair_code: text() }, (table) => [
+      // Drizzle's types refuse it, but a cast or JavaScript does not
+      foreignKey({ columns: [table.pair_id], foreignColumns: [pair.id, pair.code] as never }),
+    ]),
+    'Foreign key child.pair_id lists 1 column for the 2 it references in pair',
+  ],
+  [
+    'more columns than it references',
+    sqliteTable('child', { id: text().primaryKey(), pair_id: text(), pair_code: text() }, (table) => [
+      foreignKey({ columns: [table.pair_id, table.pair_code], foreignColumns: [pair.id] as never }),
+    ]),
+    'Foreign key child.pair_id,pair_code lists 2 columns for the 1 it references in pair',
+  ],
+  [
+    'a column twice',
+    sqliteTable('child', { id: text().primaryKey(), pair_id: text(), pair_code: text() }, (table) => [
+      foreignKey({ columns: [table.pair_id, table.pair_id], foreignColumns: [pair.id, pair.code] }),
+    ]),
+    'Foreign key child.pair_id,pair_id lists column pair_id twice',
+  ],
+] as const)('a foreign key listing %s: cloud and device both refuse it when defining tables', ([, child, message]) => {
+  expect(() => defineTables(cloudStorage(), [pair, child])).toThrow(message);
+  expect(() => new Device(deviceStorage(), [pair, child])).toThrow(message);
+  expect(() => new Device(deviceStorage(), [], { localOnly: [pair, child] })).toThrow(message);
 });
