@@ -13,7 +13,7 @@ import { cloudTables } from '../tables/cloud-tables.ts';
 import { schemaConflict, tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
-import { expiresHeader, numberHeader, spaceHeader } from './forward.ts';
+import { expiresHeader, numberHeader, spaceHeader, versionRejected } from './forward.ts';
 import { isSocket, schemaFingerprintOf } from './requests.ts';
 import { type Chore, reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
@@ -161,6 +161,8 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     const expires = numberHeader(request, expiresHeader);
     const space = request.headers.get(spaceHeader);
     if (expires === undefined || space === null) throw new Error('Request was not forwarded through forward');
+    const rejected = versionRejected(request);
+    if (rejected) return rejected;
     if (isSocket(request)) {
       const { 0: client, 1: server } = new WebSocketPair();
       this.#server.accept(server, parsePullRequest(new URL(request.url)).cookie, expires, fingerprint, space);

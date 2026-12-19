@@ -18,7 +18,7 @@ import { cloudTables } from '../tables/cloud-tables.ts';
 import { tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
-import { expiresHeader, numberHeader } from './forward.ts';
+import { expiresHeader, numberHeader, versionRejected } from './forward.ts';
 import { isSocket } from './requests.ts';
 import { reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
@@ -177,6 +177,8 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
     if (request.method !== 'GET') return new Response(null, { status: 405 });
     const subscribed = subscribedOf(request);
     if (!subscribed) throw new Error('Pull request was not forwarded through the entry Worker');
+    const rejected = versionRejected(request);
+    if (rejected) return rejected;
     const pull = parsePullRequest(new URL(request.url));
     const chunk = this.#space.pullShared(pull, subscribed);
     // Only an intermediate chunk leads to a pull that follows: a final one's next resumes a device whose staged chunks it fell behind. A
@@ -260,6 +262,8 @@ export class SynclineBroadcast<Env = unknown> extends DurableObject<Env> {
     const expiresAt = numberHeader(request, expiresHeader);
     const subscribed = subscribedOf(request);
     if (expiresAt === undefined || !subscribed) throw new Error('WebSocket connection was not forwarded through the entry Worker');
+    const rejected = versionRejected(request);
+    if (rejected) return rejected;
     const { 0: client, 1: server } = new WebSocketPair();
     await this.#broadcast.accept(server, parsePullRequest(new URL(request.url)).cookie, expiresAt, subscribed);
     // Accepted first, so an alarm firing meanwhile finds the connection; failing to store its alarm, it closes rather than outliving

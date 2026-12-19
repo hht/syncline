@@ -23,9 +23,17 @@ export function numberHeader(request: Request, name: string) {
   return Number.isFinite(value) ? value : undefined;
 }
 
-/** Rejects requests with mismatched protocol versions: returns 409 for HTTP pulls; accepts and closes WebSockets with versionMismatch. */
-function versionRejected(request: Request) {
-  if (!isSocket(request)) return new Response(String(protocolVersion), { status: versionConflict });
+/**
+ * Rejects a request of another protocol version than this release's: returns 409 for an HTTP pull, and accepts and closes a WebSocket
+ * with versionMismatch; returns undefined for this release's version. Entry Workers and Durable Objects each check it, as a gradual
+ * deployment can route a request through an entry Worker of one release to an object of another.
+ * @see https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/with-durable-objects/
+ */
+export function versionRejected(request: Request) {
+  if (new URL(request.url).searchParams.get(versionParam) === String(protocolVersion)) return undefined;
+  // Not stored by the cache in front of a shared space, which would keep answering it after the object is upgraded.
+  if (!isSocket(request))
+    return new Response(String(protocolVersion), { status: versionConflict, headers: { 'Cache-Control': 'no-store' } });
   const { 0: client, 1: server } = new WebSocketPair();
   server.accept();
   server.close(versionMismatch, String(protocolVersion));
@@ -78,8 +86,9 @@ async function identify<T extends { expiresAt: number }>(
   request: Request,
   verify: (token: string) => Promise<T | undefined>,
 ): Promise<T | Response> {
+  const rejected = versionRejected(request);
+  if (rejected) return rejected;
   const url = new URL(request.url);
-  if (url.searchParams.get(versionParam) !== String(protocolVersion)) return versionRejected(request);
   const token = tokenOf(request);
   const identity = token ? await verify(token) : undefined;
   // Handle null returns from JavaScript verify callbacks as unauthenticated.
