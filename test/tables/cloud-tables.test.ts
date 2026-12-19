@@ -47,6 +47,14 @@ test('rejects a cloud table that stores a synced table differently from the sche
   );
   const stored = () => storage.sql.exec("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").toArray();
   expect(stored()).toEqual([]);
+  // A default mapped to undefined, as JSON maps a function, is none, like a null default.
+  const computed = text({ mode: 'json' }).default((() => []) as never);
+  expect(() =>
+    cloudTables(
+      [tag, note],
+      [sqliteTable('note', { id: text().primaryKey(), body: computed, rank: integer().default(0), done: integer().default(0) })],
+    ),
+  ).not.toThrow();
   // Storage is what must agree: columns in another order, a text column of another length, a column without the schema's NOT NULL, a
   // default declared another way that is stored the same, a null default for a column without one, and cloud-only columns of any type pass.
   withNote(

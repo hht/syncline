@@ -30,17 +30,17 @@ export const tableName = (table: SQLiteTable) => getTableConfig(table).name;
 const strictTypes = new Set(['int', 'integer', 'real', 'text', 'blob', 'any']);
 
 /**
- * Formats a static column default value as a SQL literal, or undefined without one; SQL expression defaults throw. A default of null is
- * no default for every column, as SQLite stores both alike: mapped as a value, it would become 0 for a boolean, the text null for JSON,
- * and fail for a timestamp.
+ * Formats a static column default value as a SQL literal, or undefined without one; SQL expressions, numbers that are not finite, and text
+ * holding a NUL or a lone surrogate throw. A default of null is no default for every column, as SQLite stores both alike: mapped as a
+ * value, it would become 0 for a boolean, the text null for JSON, and fail for a timestamp. So is one mapped to undefined, which holds no
+ * value: written out, it would be the text undefined.
  */
 export function defaultOf(column: SQLiteColumn) {
-  if (!column.hasDefault || column.default === undefined) return undefined;
+  if (!column.hasDefault || column.default === undefined || column.default === null) return undefined;
   if (is(column.default, SQL))
     throw new Error(`Default value for column ${column.name} is a SQL expression, which is not supported; use a static literal value`);
-  if (column.default === null) return undefined;
   const value: unknown = column.mapToDriverValue(column.default);
-  if (value === null) return undefined;
+  if (value === null || value === undefined) return undefined;
   if (typeof value === 'bigint') return String(value);
   // NaN and the infinities would print as words, which SQLite reads as a string or cannot parse.
   if (typeof value === 'number') {
