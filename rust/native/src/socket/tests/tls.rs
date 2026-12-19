@@ -3,8 +3,9 @@
 
 use super::{next, open_at, server_over};
 use crate::socket::Network;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use rustls::{ClientConfig, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig, ServerConnection, SignatureScheme, StreamOwned};
 use std::io::Write;
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -107,4 +108,60 @@ fn over_tls_flushing_reports_records_the_socket_cannot_take_yet_so_the_thread_wa
     });
     assert_eq!(flushed.map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
     release.send(()).unwrap();
+}
+
+/// Stands in for a bug in the TLS library: panics verifying the server's certificate, on the socket's thread.
+#[derive(Debug)]
+struct Panicking;
+
+impl ServerCertVerifier for Panicking {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        panic!("verifier bug");
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        panic!("the certificate is never verified");
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        ring().signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[test]
+fn a_panic_on_the_socket_thread_closes_the_connection_abnormally_instead_of_waiting_for_the_heartbeat() {
+    let (port, _) = server_over(tls, |_| panic!("handshake must fail"));
+    let mut config = ClientConfig::builder_with_provider(ring())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(RootCertStore::empty())
+        .with_no_client_auth();
+    config.dangerous().set_certificate_verifier(Arc::new(Panicking));
+    let (sender, events) = channel();
+    let _socket = open_at(&format!("wss://127.0.0.1:{port}/sync"), sender, &Network { tls: Arc::new(config) });
+    assert!(matches!(
+        next(&events),
+        Input::Closed { socket: 7, code: 1006, reason } if reason == "WebSocket thread panicked: verifier bug"
+    ));
 }
