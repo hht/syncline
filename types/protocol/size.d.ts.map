@@ -1,1 +1,0 @@
-{"version":3,"file":"size.d.ts","sourceRoot":"","sources":["../../src/protocol/size.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAE,EAAE,EAAE,MAAM,eAAe,CAAC;AAQxC,iDAAiD;AACjD,eAAO,MAAM,SAAS,GAAI,MAAM,MAAM,WAAgC,CAAC;AAEvE,gHAAgH;AAChH,eAAO,MAAM,SAAS,GAAI,MAAM,MAAM,EAAE,OAAO,MAAM,YAAqD,CAAC;AAE3G,sEAAsE;AACtE,eAAO,MAAM,OAAO,GAAI,IAAI,EAAE,WAA8B,CAAC"}
