@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -70,6 +71,16 @@ test('a release asset replaced by another binary, whose digest differs from the 
   await expect(download(server.base, {}, [['two.so', join(out, 'two.so')]])).rejects.toThrow(
     /two\.so\.gz has SHA-256 \w+, but this package records undefined/,
   );
+  expect(readdirSync(out)).toEqual([]);
+});
+
+test('an asset that fails to write leaves no file behind, so a later install downloads it again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'syncline-release-'));
+  writeFileSync(join(dir, 'one.a.gz'), 'not gzip');
+  await using server = await serve(dir);
+  const out = mkdtempSync(join(tmpdir(), 'syncline-install-'));
+  const digests = { 'one.a.gz': createHash('sha256').update('not gzip').digest('hex') };
+  await expect(download(server.base, digests, [['one.a', join(out, 'one.a')]])).rejects.toThrow('incorrect header check');
   expect(readdirSync(out)).toEqual([]);
 });
 

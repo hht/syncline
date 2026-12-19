@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -48,8 +59,16 @@ export async function download(base, digests, binaries) {
     // process so concurrent builds never write into the file another is renaming.
     const partial = `${destination}.${process.pid}.partial`;
     const file = openSync(partial, 'w');
-    writeSync(file, gunzipSync(body));
-    fsyncSync(file);
+    try {
+      // writeFileSync writes until every byte is written, while a single writeSync may write fewer, as when the disk fills
+      writeFileSync(file, gunzipSync(body));
+      fsyncSync(file);
+    } catch (error) {
+      // Each run names its own file, so one a failed write leaves would stay beside the destination for good
+      closeSync(file);
+      rmSync(partial, { force: true });
+      throw error;
+    }
     closeSync(file);
     renameSync(partial, destination);
   }
