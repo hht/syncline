@@ -7,7 +7,7 @@ Every export, by package entrypoint.
 | Entrypoint | Runs in | Exports |
 |---|---|---|
 | [`syncline/expo`](#synclineexpo) | The app | `openSyncline`, `syncOnce` |
-| [`syncline/react`](#synclinereact) | The app | `SynclineProvider`, `useQuery`, `useSyncline`, `useSyncStatus` |
+| [`syncline/react`](#synclinereact) | The app | `SynclineProvider`, `useQuery`, `SynclinePause`, `useSyncline`, `useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | The app, on iOS and Android | `defineBackgroundSync`, `startBackgroundSync`, `stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | Your Metro configuration | `withSyncline` |
 | [`syncline/cloudflare`](#synclinecloudflare) | Your Worker | `SynclineSpace`, `forward`, `restoreSpace`, `eraseSpace`, `d1Exporter`, and the [shared space](#shared-spaces) exports |
@@ -264,6 +264,16 @@ function useNotes() {
 ```
 
 The query runs again only when a table it reads changes. A query that reads only a virtual table, such as an FTS5 index, never runs again: join it to the synced table it indexes, or select from that table `WHERE rowid IN` the index's matches. A changed SQL text, parameter, or result field name, such as a captured variable, makes it a new query. Queries alike in all three share one cached result, so two that decode a column differently, as with `mapWith`, need different field names.
+
+`build` runs again only when it is a different function from the last render, or the database changes. An inline arrow is a new function each render unless React Compiler compiles the component. A `build` that stays the same function while it reads a value that changes, such as a ref or `Date.now()`, does not see the change: capture the value in the arrow instead.
+
+The hook sets TanStack Query's `enabled` itself, so an `enabled` default in your `QueryClient` does not apply to it.
+
+### `SynclinePause`
+
+`<SynclinePause paused={covered}>` pauses the `useQuery` hooks below it while `paused` is `true`, such as on a screen another screen covers. A paused query keeps its result. Writes do not run it or re-render it, unless an unpaused `useQuery` elsewhere runs the same query.
+
+When `paused` turns `false`, each query whose tables changed while paused runs once. The others do not run. A query with no result yet runs once even while paused. A query mounted while paused shows its cached result as it is until `paused` turns `false`. Inside a paused `SynclinePause`, every nested one is paused too.
 
 ### `useSyncline()`
 

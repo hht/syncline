@@ -1,7 +1,10 @@
-import { type QueryClient, QueryObserver } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { createElement, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
 import { offline, type SyncStatus } from '../../src/expo/status.ts';
 import { syncline } from '../../src/expo/syncline.ts';
+import { SynclineProvider } from '../../src/react/index.ts';
 import { queryOptions } from '../../src/react/query-cache.ts';
 import { Device } from '../support/test-device.ts';
 import { createWorkbook, tables, workbook } from '../support/test-schema.ts';
@@ -92,4 +95,15 @@ export function holder() {
         };
       }),
   };
+}
+
+/** Renders children under a query client and a provider of database (none if undefined), collecting errors React could not render past; show renders again with another database or children. */
+export function render(client: QueryClient, database: ReturnType<typeof open> | undefined, children: ReactNode) {
+  const container = document.createElement('div');
+  const errors: unknown[] = [];
+  const root = createRoot(container, { onUncaughtError: (error) => errors.push(error) });
+  const show = (shown: ReturnType<typeof open> | undefined, content: ReactNode = children) =>
+    root.render(createElement(QueryClientProvider, { client }, createElement(SynclineProvider, { value: shown }, content)));
+  show(database);
+  return { text: () => container.textContent, errors, show, unmount: () => root.unmount() };
 }
