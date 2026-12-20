@@ -9,7 +9,7 @@
 | 入口 | 运行在 | 导出 |
 |---|---|---|
 | [`syncline/expo`](#synclineexpo) | 应用 | `openSyncline`、`syncOnce` |
-| [`syncline/react`](#synclinereact) | 应用 | `SynclineProvider`、`useQuery`、`useSyncline`、`useSyncStatus` |
+| [`syncline/react`](#synclinereact) | 应用 | `SynclineProvider`、`useQuery`、`SynclinePause`、`useSyncline`、`useSyncStatus` |
 | [`syncline/expo/background`](#synclineexpobackground) | 应用，iOS 和 Android | `defineBackgroundSync`、`startBackgroundSync`、`stopBackgroundSync` |
 | [`syncline/metro`](#synclinemetro) | 你的 Metro 配置 | `withSyncline` |
 | [`syncline/cloudflare`](#synclinecloudflare) | 你的 Worker | `SynclineSpace`、`forward`、`restoreSpace`、`eraseSpace`、`d1Exporter`，以及[共享空间](#共享空间)的导出 |
@@ -266,6 +266,16 @@ function useNotes() {
 ```
 
 只有它读取的表改变时，查询才会重新执行。只读虚拟表（比如 FTS5 索引）的查询永远不会重新执行：把它和它索引的同步表连接起来，或者从那张同步表里用 `WHERE rowid IN` 选出索引匹配的行。SQL 文本、参数或结果字段名改变（比如捕获的变量）就是一个新的查询。三者都相同的查询共用一份缓存结果，所以对同一列解码方式不同的两个查询（比如用了 `mapWith`）要用不同的字段名。
+
+只有 `build` 和上次渲染时不是同一个函数，或者数据库换了，它才会重新执行。内联箭头函数每次渲染都是新函数，除非组件经过 React Compiler 编译。如果 `build` 一直是同一个函数，却读取一个会变的值（比如 ref 或 `Date.now()`），它看不到这个变化：改为在箭头函数里捕获这个值。
+
+这个 hook 自己设置 TanStack Query 的 `enabled`，所以 `QueryClient` 里 `enabled` 的默认值对它不起作用。
+
+### `SynclinePause`
+
+`<SynclinePause paused={covered}>` 在 `paused` 为 `true` 时暂停它下面的 `useQuery`，比如被另一个页面盖住的页面。暂停的查询保留它的结果。写入不会让它重新执行，也不会让它重新渲染，除非别处有未暂停的 `useQuery` 执行同一个查询。
+
+`paused` 变回 `false` 时，它读的表在暂停期间改动过的查询各执行一次，其余的不执行。还没有结果的查询即使在暂停中也会执行一次。在暂停中挂载的查询按原样显示缓存的结果，直到 `paused` 变回 `false`。在暂停的 `SynclinePause` 里面，嵌套的每一个都处于暂停。
 
 ### `useSyncline()`
 

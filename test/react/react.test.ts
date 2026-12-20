@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
-import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { count, eq, sql } from 'drizzle-orm';
-import { createElement, type ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createElement } from 'react';
 import { expect, test, vi } from 'vitest';
-import { SynclineProvider, useQuery, useSyncStatus } from '../../src/react/index.ts';
+import { useQuery, useSyncStatus } from '../../src/react/index.ts';
 import { queryOptions } from '../../src/react/query-cache.ts';
 import { workbook } from '../support/test-schema.ts';
-import { holder, observe, open } from './test-react.ts';
+import { holder, observe, open, render } from './test-react.ts';
 
 // Verifies TanStack Query integration: query keys and removal of cached queries, and the hooks rendered by React DOM as Expo web renders
 // them.
@@ -57,17 +56,6 @@ test('queries with the same SQL but other column names or parameters that JSON c
   expect(await firstResult(client, sync, isNull(null))).toEqual([{ id: 'w1' }]);
   expect(await firstResult(client, sync, isNull('null'))).toEqual([]);
 });
-
-/** Renders children under a query client and a provider of database (none if undefined), collecting errors React could not render past; show renders again with another database or children. */
-function render(client: QueryClient, database: ReturnType<typeof open> | undefined, children: ReactNode) {
-  const container = document.createElement('div');
-  const errors: unknown[] = [];
-  const root = createRoot(container, { onUncaughtError: (error) => errors.push(error) });
-  const show = (shown: ReturnType<typeof open> | undefined, content: ReactNode = children) =>
-    root.render(createElement(QueryClientProvider, { client }, createElement(SynclineProvider, { value: shown }, content)));
-  show(database);
-  return { text: () => container.textContent, errors, show, unmount: () => root.unmount() };
-}
 
 /** Lists the workbooks useQuery reads, or "loading" before its first result. */
 function Workbooks() {
