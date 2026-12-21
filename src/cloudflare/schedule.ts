@@ -5,6 +5,8 @@ import { report } from '../listeners.ts';
  * Multiplexes chores and integrator callbacks onto a single Durable Object alarm:
  * rows in _syncline_schedule track execution times and failure counts; the alarm is always set for the earliest due time, or a millisecond
  * after the latest alarm run's time if that is later.
+ * Times are stored truncated to whole milliseconds, as Cloudflare holds the alarm: a fraction would never equal the alarm, rewriting it on
+ * every arm.
  * Chores execute one step per alarm: incomplete chores reschedule immediately, while errors trigger exponential backoff until success.
  * Integrator callbacks run via scheduled, with errors logged without blocking other tasks.
  * @see https://developers.cloudflare.com/durable-objects/api/alarms/
@@ -45,7 +47,7 @@ export class Schedule {
       // Avoid updating unchanged rows to minimize billed SQLite row writes on opens and writes.
       'INSERT INTO _syncline_schedule (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at, failures = 0 WHERE (failures = ? AND ?) OR (failures = 0 AND excluded.at < at)',
       name,
-      at,
+      Math.trunc(at),
       leased,
       release ? 1 : 0,
     );
@@ -57,7 +59,7 @@ export class Schedule {
       // Writes nothing when the entry already holds this time with no backoff: replacing the row would bill it and its index row again.
       'INSERT INTO _syncline_schedule (name, at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at, failures = 0, resets = 0 WHERE at <> excluded.at OR failures <> 0 OR resets <> 0',
       name,
-      at,
+      Math.trunc(at),
     );
   }
 
@@ -166,7 +168,7 @@ export class Schedule {
       this.#storage.sql.exec(
         'INSERT OR REPLACE INTO _syncline_schedule (name, at, failures) VALUES (?, ?, ?)',
         name,
-        Date.now() + doubling(chore.retry, failures + 1),
+        Math.trunc(Date.now() + doubling(chore.retry, failures + 1)),
         failures + 1,
       );
     }

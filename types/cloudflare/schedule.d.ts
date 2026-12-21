@@ -2,6 +2,8 @@
  * Multiplexes chores and integrator callbacks onto a single Durable Object alarm:
  * rows in _syncline_schedule track execution times and failure counts; the alarm is always set for the earliest due time, or a millisecond
  * after the latest alarm run's time if that is later.
+ * Times are stored truncated to whole milliseconds, as Cloudflare holds the alarm: a fraction would never equal the alarm, rewriting it on
+ * every arm.
  * Chores execute one step per alarm: incomplete chores reschedule immediately, while errors trigger exponential backoff until success.
  * Integrator callbacks run via scheduled, with errors logged without blocking other tasks.
  * @see https://developers.cloudflare.com/durable-objects/api/alarms/

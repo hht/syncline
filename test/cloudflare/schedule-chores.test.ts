@@ -273,3 +273,20 @@ test.for([
   expect(sql.exec('SELECT min(at) AS at FROM _syncline_schedule').toArray()[0]?.at).toBeLessThanOrEqual(time);
   expect(alarm.pending).toBe(time + 1);
 });
+
+test('a time with a fraction, given or from a backoff base such as an exportDelay with one, is stored in whole milliseconds as the alarm holds it', async () => {
+  const { schedule, entries } = choreSchedule();
+  const later = Date.now() + 3_600_000 + 0.5;
+  await schedule.own('timer', later);
+  schedule.by(`${reserved}by`, later);
+  schedule.ensure(`${reserved}ensure`, later);
+  schedule.at(`${reserved}at`, later);
+  schedule.by(`${reserved}failing`, Date.now());
+  const failing = { run: () => Promise.reject(new Error('down')), retry: { base: 1.5, max: 10 }, failed: () => undefined };
+  await schedule.run(
+    () => failing,
+    () => undefined,
+  );
+  expect(entries()).toHaveLength(5);
+  expect(entries().filter(({ at }) => !Number.isInteger(at))).toEqual([]);
+});
