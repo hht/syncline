@@ -258,12 +258,12 @@ const scheduling = (name: unknown, at: unknown) =>
       instance.remind(name as string, at as number);
       stored = { entries: entries() };
       await state.blockConcurrencyWhile(async () => undefined);
-      // Read in one turn after the alarm: armed for the earliest entry, truncated to whole milliseconds, or, for a time already past,
-      // stored by Cloudflare as the moment it was set
+      // Read in one turn after the alarm: armed for the earliest entry or, for a time already past, stored by Cloudflare as the moment
+      // it was set
       const alarm = await state.storage.getAlarm();
       const { earliest } = state.storage.sql.exec('SELECT min(at) AS earliest FROM _syncline_schedule').one();
       if (earliest === null) expect(alarm).toBeNull();
-      else if (Number(earliest) > Date.now()) expect(alarm).toBe(Math.trunc(Number(earliest)));
+      else if (Number(earliest) > Date.now()) expect(alarm).toBe(Number(earliest));
       else expect(alarm).toBeLessThanOrEqual(Date.now());
     });
     await state.storage.deleteAlarm();
@@ -283,10 +283,11 @@ test('schedule stores a task under the name given, or throws naming the name', a
 
 test('schedule stores and arms a task at the time given, or throws naming the time', async () => {
   // Cloudflare truncates to whole milliseconds and refuses 0 and before, and refuses past 2262 (9,223,372,036,854 ms, in nanoseconds
-  // the largest signed 64-bit integer).
-  await eachHostile([later, 0.5, 1, 1.5, 9_223_372_036_854, 9_223_372_036_855, 8.64e15], async (at) => {
+  // the largest signed 64-bit integer): a fraction is stored truncated, as the alarm holds it.
+  await eachHostile([later, later + 0.5, 0.5, 1, 1.5, 9_223_372_036_854, 9_223_372_036_855, 8.64e15], async (at) => {
     const outcome = await scheduling('weekly', at);
-    if (typeof at === 'number' && at >= 1 && at <= 9_223_372_036_854) expect(outcome).toMatchObject({ entries: [{ name: 'weekly', at }] });
+    if (typeof at === 'number' && at >= 1 && at <= 9_223_372_036_854)
+      expect(outcome).toMatchObject({ entries: [{ name: 'weekly', at: Math.trunc(at) }] });
     else expect(outcome).toMatch(/schedule time/i);
   });
 });
