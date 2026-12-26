@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { framesType, unframe } from '../../src/protocol/frames.ts';
-import { bearer, type Chunk, type Op, type Poke, subprotocol } from '../../src/protocol/messages.ts';
+import { bearer, type Chunk, type Cookie, type Op, type Poke, subprotocol } from '../../src/protocol/messages.ts';
 import { pullURL } from '../../src/protocol/pull-url.ts';
 import { wranglerBin } from './deploy.ts';
 
@@ -11,27 +11,35 @@ import { wranglerBin } from './deploy.ts';
  */
 
 /** Requests a pull answer, as a body of frames: a freshly deployed Worker answers otherwise until its route is live. */
-async function answer(url: string, token: string, cursor: string | undefined) {
+async function answer(
+  url: string,
+  token: string,
+  asked: { cookie: Cookie | null; clients?: string[] | undefined; cursor: string | undefined },
+) {
   for (let tries = 1; ; tries += 1) {
     const response = await fetch(pullURL(url), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cookie: null, ...(cursor !== undefined && { cursor }) }),
+      body: JSON.stringify(asked),
     });
     if (response.headers.get('Content-Type') === framesType && response.body !== null) return response.body;
     const text = await response.text();
     if (tries === 30) throw new Error(`Expected a pull answer: ${response.status} ${text.slice(0, 200)}`);
+    console.error(`Pull answered ${response.status}, asking again in 2 seconds: a time measured over it is too long`);
     await sleep(2000);
   }
 }
 
-/** Performs a full HTTP pull, chaining chunks to the final poke with combined patches, using POST with request body for private spaces. */
-export async function pull(url: string, token: string): Promise<Poke> {
+/**
+ * Performs an HTTP pull from `cookie`, a full one by default, chaining chunks to the final poke with combined patches, using POST with
+ * request body for private spaces; the poke confirms the writes of `clients`.
+ */
+export async function pull(url: string, token: string, cookie: Cookie | null = null, clients?: string[]): Promise<Poke> {
   const patch: Op[] = [];
   let cursor: string | undefined;
   for (;;) {
     const before = cursor;
-    for await (const text of unframe(await answer(url, token, cursor))) {
+    for await (const text of unframe(await answer(url, token, { cookie, clients, cursor }))) {
       const result = JSON.parse(text) as Poke | Chunk;
       patch.push(...result.patch);
       if ('cookie' in result) return { ...result, patch };

@@ -59,16 +59,21 @@ const database = `syncline-probe-${randomUUID().slice(0, 8)}`;
 const config = join(here, 'd1-wrangler.generated.jsonc');
 const { result } = await cloudflare(`/accounts/${account()}/d1/database`, { name: database });
 const id = (result as { uuid: string }).uuid;
-try {
-  writeFileSync(
-    config,
-    JSON.stringify({
-      main: 'd1-worker.ts',
-      compatibility_date: '2026-09-30',
-      d1_databases: [{ binding: 'DB', database_name: database, database_id: id }],
-    }),
-  );
-  await withWorker('d1-wrangler.generated.jsonc', async ({ secret, url }) => {
+const deleteDatabase = () => {
+  rmSync(config, { force: true });
+  execFileSync(wranglerBin, ['d1', 'delete', database, '-y'], { cwd: here, stdio: 'inherit' });
+};
+writeFileSync(
+  config,
+  JSON.stringify({
+    main: 'd1-worker.ts',
+    compatibility_date: '2026-09-30',
+    d1_databases: [{ binding: 'DB', database_name: database, database_id: id }],
+  }),
+);
+await withWorker(
+  'd1-wrangler.generated.jsonc',
+  async ({ secret, url }) => {
     if (process.argv[2] === 'rowid') {
       const call: Call = (params) =>
         untilJson(
@@ -96,8 +101,6 @@ try {
     console.log(`filled 1,000,000 rows in ${Math.round((Date.now() - started) / 1000)} s`);
     console.log('null a column of 1,000,000 rows', JSON.stringify(await write('big', 0, 0, 'null')));
     console.log('clear 1,000,000 rows', JSON.stringify(await write('big', 0, 0, 'clear')));
-  });
-} finally {
-  rmSync(config, { force: true });
-  execFileSync(wranglerBin, ['d1', 'delete', database, '-y'], { cwd: here, stdio: 'inherit' });
-}
+  },
+  deleteDatabase,
+);

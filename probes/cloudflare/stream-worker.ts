@@ -1,7 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 
 // Ephemeral Worker for stream.ts (deployed by deploy.ts, deleted when finished): a Durable Object holding rows of about 700 bytes of
-// JSON each, read in primary-key chunks of about 1,000,000 characters, served one chunk per request (as pulls are today), as one
+// JSON each, read in primary-key chunks of about 1,000,000 characters, served one chunk per request (as pulls were before they streamed), as one
 // streamed response from the object, or as one streamed response the entry Worker chains from chunks Workers Cache holds.
 // Requests carry ?secret=<SECRET>.
 
@@ -62,7 +62,7 @@ export class StreamProbe extends DurableObject<Env> {
     return (this.ctx.storage.sql.exec('SELECT count(*) AS n FROM r').one() as { n: number }).n;
   }
 
-  /** One chunk after key `after` (exclusive): ops in the shape of today's pull chunks, and the key it stopped at. */
+  /** One chunk after key `after` (exclusive): ops in the shape of a pull chunk's, and the key it stopped at. */
   #chunk(after: string) {
     const ops: string[] = [];
     let chars = 0;

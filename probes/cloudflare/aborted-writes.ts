@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { account, cloudflare, untilJson, withWorker } from './deploy.ts';
+import { account, cloudflare, namespaceOf, untilJson, withWorker } from './deploy.ts';
 import { sleep, tailCalls } from './device.ts';
 
 /**
@@ -62,18 +62,12 @@ await withWorker('shared-wrangler.jsonc', async ({ name, secret, url, onCleanUp 
   console.log(`ended copy: ${response.status} ${(await response.text()).slice(0, 120)}`);
   const after = (await untilJson(target('/sink', ended, 0))) as { id: string; held: number };
   console.log('ended object after:', after);
-  const namespaces = (await cloudflare(`/accounts/${accountId}/workers/durable_objects/namespaces`)).result as {
-    id: string;
-    script: string;
-    class: string;
-  }[];
-  const namespace = namespaces.find((each) => each.script === name && each.class === 'ProbeShared');
-  if (!namespace) throw new Error(`No ProbeShared namespace found for ${name}`);
+  const namespace = await namespaceOf(accountId, name, 'ProbeShared');
   // Analytics take from 7 to over 25 minutes to record a run: poll until both objects show and two readings match.
   let last = '';
   for (let minute = 0; minute < 45; minute += 1) {
     await sleep(60_000);
-    const per = await billed(accountId, namespace.id, since);
+    const per = await billed(accountId, namespace, since);
     const reading = JSON.stringify([...per].sort());
     console.log(`  analytics after ${minute + 1} min: ${reading}`);
     if (per.size >= 2 && reading === last) break;

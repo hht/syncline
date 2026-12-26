@@ -33,11 +33,23 @@ export async function cloudflare(path: string, body?: object) {
   return (await response.json()) as { result?: unknown; data?: unknown; errors?: unknown };
 }
 
+/** ID of the namespace of Durable Object class `name` in the Worker named `script`, by which analytics tell its objects from the account's others. */
+export async function namespaceOf(accountId: string, script: string, name: string) {
+  type Namespace = { id: string; script: string; class: string };
+  const namespaces = (await cloudflare(`/accounts/${accountId}/workers/durable_objects/namespaces?per_page=1000`)).result as Namespace[];
+  const namespace = namespaces.find((each) => each.script === script && each.class === name);
+  if (!namespace) throw new Error(`No namespace of ${name} found for ${script}`);
+  return namespace.id;
+}
+
 /** Deployed Worker handle, with onCleanUp registering teardown steps such as stopping wrangler tail before Worker deletion. */
 type Deployed = { name: string; secret: string; url: string; onCleanUp: (stop: () => void) => void };
 
-/** Deploys a Worker from a wrangler configuration in this directory for measure, deleting it when finished. */
-export async function withWorker(config: string, measure: (worker: Deployed) => Promise<void>) {
+/**
+ * Deploys a Worker from a wrangler configuration in this directory for measure, deleting it when finished, then calling `after`, which
+ * deletes what the caller created for it: on success, error, or a signal alike.
+ */
+export async function withWorker(config: string, measure: (worker: Deployed) => Promise<void>, after: () => void = () => undefined) {
   const name = `syncline-probe-${randomUUID().slice(0, 8)}`;
   const secret = randomUUID();
   const stops: (() => void)[] = [];
@@ -46,11 +58,13 @@ export async function withWorker(config: string, measure: (worker: Deployed) => 
   const cleanUp = () => {
     if (cleaned) return;
     cleaned = true;
-    for (const stop of stops) stop();
     try {
+      for (const stop of stops) stop();
       wrangler('delete', '--name', name, '--force');
     } catch (error) {
       console.error(`Failed to delete Worker ${name}, delete manually in the Cloudflare dashboard: ${error}`);
+    } finally {
+      after();
     }
     rmSync(join(here, '.wrangler'), { recursive: true, force: true });
   };
