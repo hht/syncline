@@ -2,7 +2,7 @@ import { bearer, bearerToken } from '../protocol/messages.ts';
 import { schemaHeader, schemaPrefix } from '../tables/declaration.ts';
 
 /**
- * Extracts tokens and schema fingerprints from client requests:
+ * Extracts tokens, schema fingerprints, and bodies from client requests:
  * WebSocket connections pass them via subprotocols (browsers cannot set WebSocket headers); HTTP pulls pass them via headers.
  */
 
@@ -49,3 +49,17 @@ export function tokenOf(request: Request) {
 /** Extracts the schema fingerprint from WebSocket subprotocols or HTTP headers, or undefined if omitted. */
 export const schemaFingerprintOf = (request: Request) =>
   isSocket(request) ? protocolOf(request, schemaPrefix) : (request.headers.get(schemaHeader) ?? undefined);
+
+/** Reads request body up to limit bytes, returning undefined if limit is exceeded. */
+export async function textWithin(request: Request, limit: number) {
+  if (!request.body) return '';
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = '';
+  for await (const chunk of request.body) {
+    bytes += chunk.byteLength;
+    if (bytes > limit) return undefined;
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}

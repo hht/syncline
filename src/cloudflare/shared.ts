@@ -15,10 +15,11 @@ import { utf8Bytes } from '../protocol/size.ts';
 import { tryIndex } from '../sqlite/sql.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
 import { cloudTables } from '../tables/cloud-tables.ts';
-import { tablesOf } from '../tables/declaration.ts';
+import { retiredOf, tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader, versionRejected } from './forward.ts';
+import { ignoreNativeReferences } from './native-references.ts';
 import { isSocket } from './requests.ts';
 import { reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
@@ -143,6 +144,7 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
     const storage = ctx.storage as unknown as CloudStorage;
     const buckets = new Buckets(tables, rules);
     const query = queryOf(storage);
+    ignoreNativeReferences(ctx, [...tables.map(tableName), ...retiredOf(retired ?? [])]);
     const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, ruleIndexes(storage, buckets));
     this.#space = new Space(storage, tables, { shared: { buckets: rules, chunkRows }, events, validation, retired });
     this.#upkeep = new Upkeep(query, indexes, cloudDeclared.map(tableName), this.timetable, this.#events, {
