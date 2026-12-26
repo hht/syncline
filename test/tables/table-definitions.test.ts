@@ -258,6 +258,7 @@ test('cloud: a declaration must use the case its table is stored under, as table
   expect(() => defineTables(storage, [Workbook])).toThrow('Workbook is stored as workbook: table names ignore case');
   const fresh = cloud();
   expect(() => defineTables(fresh, [workbook, Workbook])).toThrow('Table names workbook and Workbook differ only by case');
+  expect(() => defineTables(fresh, [workbook, workbook])).toThrow('Table workbook is declared twice');
   expect(schemaOf(fresh)).toEqual([]);
 });
 

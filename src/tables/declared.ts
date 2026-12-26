@@ -170,6 +170,7 @@ export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {})
     checkName(name);
     if (name.length > tableNameChars) throw new Error(`Table name ${name}: names hold at most ${tableNameChars} characters`);
     const same = seen.get(foldCase(name));
+    if (same === name) throw new Error(`Table ${name} is declared twice`);
     if (same !== undefined) throw new Error(`Table names ${same} and ${name} differ only by case; table names ignore case, as in SQLite`);
     seen.set(foldCase(name), name);
     checkPrimaryKey(table, 'synced and local-only tables must declare a primary key');
