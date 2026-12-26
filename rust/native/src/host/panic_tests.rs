@@ -9,13 +9,13 @@ fn a_sync_thread_that_panics_while_setting_up_delivers_broken_and_ends_leaving_t
     let _watchdog = crate::watchdog();
     let directory = crate::scratch("host-setup");
     let path = directory.join("test.db");
-    let broken = Handle::prepared(path.clone(), || panic!("no TLS provider"));
+    let broken = Handle::prepared(path.clone(), || panic!("no TLS provider")).unwrap();
     broken.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
     let batch: Json = serde_json::from_str(&broken.next().unwrap()).unwrap();
     let message = "Syncline sync thread panicked: no TLS provider";
     assert_eq!(batch, json!([{ "type": "broken", "message": message }]));
     assert_eq!(broken.next(), None);
-    let next = Handle::start(path);
+    let next = Handle::start(path).unwrap();
     next.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
     let batch: Json = serde_json::from_str(&next.next().unwrap()).unwrap();
     assert_eq!(batch[0].get("error"), None, "{batch}");

@@ -30,7 +30,9 @@ public class SynclineModule: Module {
     Events("message")
 
     Function("start") { (name: String) -> Int in
-      let handle = syncline_start(try Self.path(name))
+      guard let handle = syncline_start(try Self.path(name)) else {
+        throw Exception(name: "SynclineStart", description: "cannot start the sync thread: the system refused it")
+      }
       let id = lock.withLock {
         next += 1
         handles[next] = handle

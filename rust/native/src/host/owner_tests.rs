@@ -55,7 +55,7 @@ fn owner_switch_after_the_app_was_killed_leaves_no_wiped_row_in_the_database_fil
     }
     assert!(holding(&killed).contains(&"test.db-wal".to_owned()));
 
-    let bob = Handle::start(killed.join("test.db"));
+    let bob = Handle::start(killed.join("test.db")).unwrap();
     bob.send(json!({ "type": "open", "id": 1, "options": options("bob", true) }).to_string());
     assert_eq!(replies(&bob, 1)[0].get("error"), None);
     // The database is in WAL mode, so its WAL is among the files read
