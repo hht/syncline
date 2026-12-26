@@ -65,7 +65,7 @@ An index whose name, ignoring case, another index in the database already holds,
 
 ### Values
 
-- The synced columns of one row total at most 1,900,000 bytes. Cloud-only columns do not count, but the whole row the cloud stores, cloud-only columns and the retired columns it keeps included, must fit Cloudflare's 8 MB row limit: past it, the cloud holds the upload. Every write checks the synced columns' limit, so a row a server writes stays editable on devices: a local write past it throws, and the cloud holds an upload past it. A row stored past it before, such as by a server write of an earlier release or your own SQL, can only be deleted or brought within it; any other write that touches the row fails, in the cloud even one changing nothing. A device running an older release counts the columns only a newer release declares as JSON text, so near the limit it can refuse a local write the cloud would take.
+- The synced columns of one row total at most 1,900,000 bytes. Cloud-only columns do not count, but the whole row the cloud stores, cloud-only columns and the retired columns it keeps included, must fit Cloudflare's 8 MB row limit: past it, the cloud holds the upload. Every write checks the synced columns' limit, so a row a server writes stays editable on devices: a local write past it throws, and the cloud holds an upload past it. A row stored past it before, such as by a server write of an earlier release or your own SQL, can only be deleted or brought within it; any other write that changes the row fails. So do a server `update` of the row, an `upsert` giving only its key, and an uploaded insert of it, even when they change nothing. A device running an older release counts the columns only a newer release declares as JSON text, so near the limit it can refuse a local write the cloud would take.
 - Text must be valid UTF-16. Lone surrogates are refused.
 - Numbers must be finite. NaN is refused, and so is an invalid `Date`, which becomes NaN. A query given a NaN parameter throws too.
 - Integer columns hold values within ±9,007,199,254,740,991, the range JavaScript numbers hold exactly.
@@ -81,7 +81,7 @@ A local write breaking a rule throws and rolls back. A server write breaking a r
 ### Size
 
 - One local write holds at most 8 MiB (UTF-8).
-- One write changes at most 100,000 rows. Rows removed by cascading deletes count too.
+- One write changes at most 100,000 rows. Rows removed by cascading deletes count too, and a row a server write changes several times counts each time.
 - The primary keys of one write total at most 16 MB encoded as JSON.
 
 A local write past a limit throws and rolls back. A server write throws and rolls back, even if it catches the error and goes on.
@@ -102,7 +102,7 @@ For scale: inserting 10,000 rows into one bucket of a shared space took about 2 
 
 Two optional limits protect a private space from runaway uploads:
 
-- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write changes, before consecutive writes are billed as one. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
+- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write itself changes, before consecutive writes are billed as one: a deleted row counts once, however many rows its deletion cascades to. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
 
 Neither is set by default, so you are billed for every row a device stuck writing in a loop uploads. Set `dailyWrites` to a few times the most billed row writes one of your users makes in a day.
@@ -148,9 +148,9 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 
 ## Shared spaces
 
-- A device's subscription takes at most 8,192 bytes encoded as JSON, sorted bucket names included, and at most 256 bytes per bucket. That is about 150 buckets when rules have one UUID parameter.
-- The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8).
-- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000 shards. Every server write sends one billed request to each shard and waits for all of them: while a shard does not answer, each write waits up to 10 seconds for it, and a write arriving meanwhile up to 20 seconds. The write itself is committed before it waits.
+- A device's subscription takes at most 8,192 bytes encoded as JSON, sorted bucket names included, and at most 256 bytes per bucket. That is about 150 buckets when rules have one UUID parameter. Past either, `forwardShared` throws and the device's request fails.
+- The space name, with the suffix of its last shard (`#15` with the default 16 shards), fits in 1,024 bytes (UTF-8). A space with a longer name throws when it starts.
+- Live connections are spread over 16 broadcast shards by default (`shards`), and at most 10,000 shards. Another count throws when a request reaches it. Every server write sends one billed request to each shard and waits for all of them: while a shard does not answer, each write waits up to 10 seconds for it, and a write arriving meanwhile up to 20 seconds. The write itself is committed before it waits.
 - Unlike a private space, a shared space does not limit connections: every device `verify` accepts can connect, and every download the cache misses reaches the one shared space object, and one download request fetches up to 32 chunks. Limit the requests of each user on the route to `forwardShared`, for example with [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 - Plan for about 1,000 devices online at once per shard, and raise `shards` beyond that. Measured on Cloudflare, a change reaching all 1,000 devices on one shard added about 70 ms to the server write.
 - Each rule with a filter or bucket columns adds 1 billed row write per insert, and per update of the columns it uses. A rule whose only condition is bucket columns leading the primary key, in any order, adds none.
@@ -165,7 +165,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 - **Live updates.** Changes reach connected devices directly when a message fits in 24,000 bytes (UTF-8). Larger changes make devices download them instead.
 - **Stalled connection.** If no data is received for 30 seconds, the device gives up on the attempt and retries.
 - **Heartbeat.** The device sends a ping after being idle for 25 seconds, and if no message arrives within 30 seconds, it reconnects. Pings pause while a large upload is sending, for as long as its bytes take at 1 KB/s.
-- **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). A download that fails before connecting, after storing at least one part of it, waits as the first retry does and is not counted in n. Shared spaces spread reconnects at 500 devices per second.
+- **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). A download that fails before connecting, after storing at least one part of it, waits as the first retry does and is not counted in n. Shared spaces spread reconnects at 500 devices per second on each shard.
 - **Exports.** Exports run 60 seconds after a write (`exportDelay`), back off up to 1 hour on failure, and run exports for at most 10 minutes per alarm (`exportBudget`). Each exporter also bills a few row writes to schedule its export after a quiet spell, and a few more when the alarm runs it.
 - **Point-in-time recovery.** Private spaces can restore any point in the last 30 days (`restoreSpace`). Shared spaces cannot.
 

@@ -53,7 +53,7 @@ type Attachment = { expiresAt: number; acceptedAt: number };
 /** Durable Object context methods for accepting and querying hibernatable WebSockets. */
 export type Sockets<S extends Socket> = { acceptWebSocket(socket: S): void; getWebSockets(): S[] };
 
-/** Counts touched rows across mutations for write quota accounting (malformed mutations count as 1 row for hold recording). */
+/** Counts the changes mutations carry for write quota accounting, a delete as 1 whatever it cascades to (malformed mutations count as 1, for hold recording). */
 const rowsOf = (mutations: Pushed[]) =>
   mutations.reduce((rows, mutation) => rows + ('malformed' in mutation ? 1 : mutation.changes.length), 0);
 

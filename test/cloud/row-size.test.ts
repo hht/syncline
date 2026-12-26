@@ -89,6 +89,13 @@ test('a row already past the size, as stored before the limit, can be deleted or
   const space = new Space(cloud, [note]);
   expect(refused(space, cloud, (tx) => tx.upsert(note, { id: 'n1' }))).toEqual(issue(limit + 10));
   expect(refused(space, cloud, (tx) => tx.update(note, { id: 'n1', extra: null }))).toEqual(issue(limit + 10));
+  // An upsert or an uploaded patch giving what the row holds changes nothing, so nothing is reported.
+  expect(space.mutate((tx) => tx.upsert(note, { id: 'n1', extra: null })).patch).toEqual([]);
+  space.push([{ client: 'c', id: 1, changes: [{ op: 'patch', table: 'note', row: { id: 'n1', extra: null } }] }]);
+  expect(space.held()).toEqual([]);
+  // An uploaded insert writes the row it finds, whatever it holds.
+  space.push([put(2, { id: 'n1', body: body(limit + 10) })]);
+  expect(space.held().map(({ id }) => id)).toEqual([2]);
   space.mutate((tx) => tx.update(note, { id: 'n1', body: body(limit) }));
   space.mutate((tx) => tx.delete(note, { id: 'n1' }));
   expect(rowsOf(cloud)).toEqual([]);
