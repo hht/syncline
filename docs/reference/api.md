@@ -253,6 +253,8 @@ Use these inside TanStack Query's `QueryClientProvider`.
 
 When `value` changes or the provider unmounts, it clears the cached queries of the previous database. The [Quick start](../../README.md#4-use-it-in-your-app) shows it in an app.
 
+Mount one provider per database and `QueryClient`. When one of two unmounts, it clears the queries the other still shows, which then stop updating until their components render again.
+
 ### `useQuery(build)`
 
 Runs a Drizzle query and keeps its result current. `build(db)` returns the query; the hook returns what TanStack Query's `useQuery` returns.
@@ -267,13 +269,17 @@ The query runs again only when a table it reads changes. A query that reads only
 
 `build` runs again only when it is a different function from the last render, or the database changes. An inline arrow is a new function each render unless React Compiler compiles the component. A `build` that stays the same function while it reads a value that changes, such as a ref or `Date.now()`, does not see the change: capture the value in the arrow instead.
 
-The hook sets TanStack Query's `enabled` itself, so an `enabled` default in your `QueryClient` does not apply to it.
+While its tables change faster than it runs, a query keeps its last result, or has none yet. It shows the newest rows once the changes pause.
+
+The hook sets TanStack Query's `enabled`, `staleTime`, `networkMode`, `refetchOnMount`, `refetchOnWindowFocus`, `refetchOnReconnect`, `refetchInterval`, `retryOnMount`, and `persister` itself, so defaults for them in your `QueryClient` do not apply to it.
+
+If your app saves the `QueryClient`'s cache, leave out the queries whose key starts with `'syncline'`: have `shouldDehydrateQuery` return `false` for them, and what `defaultShouldDehydrateQuery` returns for the others. The rows are already in the local database, a restarted app never reads the saved copy, and it would keep a user's rows after they sign out.
 
 ### `SynclinePause`
 
 `<SynclinePause paused={covered}>` pauses the `useQuery` hooks below it while `paused` is `true`, such as on a screen another screen covers. A paused query keeps its result. Writes do not run it or re-render it, unless an unpaused `useQuery` elsewhere runs the same query.
 
-When `paused` turns `false`, each query whose tables changed while paused runs once. The others do not run. A query with no result yet runs once even while paused. A query mounted while paused shows its cached result as it is until `paused` turns `false`. Inside a paused `SynclinePause`, every nested one is paused too.
+When `paused` turns `false`, each query whose tables changed while paused runs once. The others do not run. A query with no result yet runs once even while paused; if it fails, it runs again on each write to its tables. A query mounted while paused shows its cached result as it is until `paused` turns `false`. Inside a paused `SynclinePause`, every nested one is paused too. Changing `paused` does not re-render the hooks by itself. The result's `isEnabled` turns `false` only at the first write while paused, which re-renders a component that reads it, spreads the whole result, or reads nothing from it.
 
 ### `useSyncline()`
 
@@ -396,7 +402,7 @@ A server write: runs `write(tx)` synchronously in one transaction. `write` must 
 
 - `insert` of a row that exists changes nothing.
 - `upsert` of a row that exists changes it only when a column you give differs from what it holds, letter case included. Otherwise nothing changes: no version, no download, no export, and `$onUpdateFn` columns keep their values. SQLite compares numbers by value, so `1.0` in place of `1` counts as no change.
-- `update`, and `upsert` given only the primary key, always change the row, so devices download it again.
+- `update`, and `upsert` given only the primary key, always change the row, so devices download it again. Give an `update` only the columns that change: the index entries of every column given are billed (see [Server writes](limits.md#server-writes)).
 
 #### `truncate(options?)`
 

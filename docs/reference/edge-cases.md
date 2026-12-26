@@ -195,7 +195,7 @@ After a shared space is rebuilt, devices may first get old data from cache. The 
 
 ### A download resumed later can briefly show rows deleted since it started
 
-A download that stops partway, for example when the app closes, resumes where it stopped. For up to 1 day, its remaining pieces can come from cache as they were when it started, or shortly before, including rows deleted or moved out of the device's buckets since then. The device removes them once the download finishes and it catches up.
+A download that stops partway, for example when the app closes, resumes where it stopped. For up to 1 day, its remaining pieces can come from cache as they were when it started, or shortly before, including rows deleted or moved out of the device's buckets since then. A new download, such as on another device with the same subscription, can get the same pieces. The device removes such rows once the download finishes and it catches up.
 
 ### Shards past the subrequest limit get a change late
 

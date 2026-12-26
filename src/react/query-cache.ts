@@ -1,4 +1,4 @@
-import { hashKey, type Query, type QueryClient } from '@tanstack/react-query';
+import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
 
 /**
@@ -14,15 +14,16 @@ import type { Syncline } from '../expo/syncline.ts';
 /** Root cache key prefix for local database queries, followed by database instance ID. */
 const scope = 'syncline';
 
-/** Unique numeric ID per opened database instance to isolate cache keys across account switches. */
+/**
+ * ID per opened database instance to isolate cache keys across account switches. Random rather than counted, as an app may save its
+ * query cache: a count starts over with the app, giving another user's database the key, and so the saved rows, of the one before.
+ */
 const ids = new WeakMap<Syncline, number>();
-let lastId = 0;
 
 const idOf = (sync: Syncline) => {
   let id = ids.get(sync);
   if (id === undefined) {
-    lastId += 1;
-    id = lastId;
+    id = Math.random();
     ids.set(sync, id);
   }
   return id;
@@ -133,7 +134,10 @@ function gated(key: string, run: () => Promise<unknown>): Promise<unknown> {
   return start(run);
 }
 
-/** Builds TanStack query options (cache key, fetcher, networkMode) for a local database query. */
+/**
+ * Builds TanStack query options for a local database query: cache key, fetcher, and every option a default of the app's QueryClient
+ * could set so that the query misses a change or runs without one.
+ */
 export function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & { toSQL(): { sql: string; params: unknown[] } }) {
   const { sql, params } = query.toSQL();
   const queryKey = [scope, idOf(sync), sql, params.map(keyed), selectionOf(query)];
@@ -147,9 +151,32 @@ export function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & { toSQL(
         return await query;
       }) as Promise<T>,
     staleTime: Number.POSITIVE_INFINITY,
+    // A change invalidates a query no one observes without running it, so mounting runs it, as it does a query that failed. True runs
+    // only a query that is out of date, 'always' any.
+    refetchOnMount: true,
+    retryOnMount: true,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchInterval: false as const,
+    // One would answer a query dropped from the cache with rows from before the changes since.
+    // @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-persist-client-core/src/createPersister.ts (persisterFn)
+    // Spread as an empty type: with exactOptionalPropertyTypes, TanStack's options take no explicit undefined.
+    ...({ persister: undefined } as Record<never, never>),
     // Queries run locally without network dependency; networkMode always avoids stalling when offline.
     networkMode: 'always' as const,
   };
+}
+
+/**
+ * Runs the cached query of options if its rows are invalidated, by a change while its observers were disabled or by its last run
+ * failing, joining its run in flight, if any. A query without rows is left alone: it is never disabled, so the change itself ran it.
+ */
+export function runIfChanged(client: QueryClient, options: { queryKey: QueryKey }) {
+  const query = client.getQueryCache().get(client.defaultQueryOptions(options).queryHash);
+  // Not query.isStale(), which reads the result each observer computed while disabled: never stale. Not client.fetchQuery(), which turns
+  // off the query's retries.
+  // @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-core/src/query.ts (isStale)
+  if (query?.state.isInvalidated && query.state.data !== undefined) query.fetch().catch(() => undefined); // Its observers hold the error
 }
 
 /** Removes a database's cached queries, as when it is no longer provided. */

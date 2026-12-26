@@ -1,7 +1,7 @@
 //! Host tests syncing through a network that breaks between devices and the cloud: refusing, stalling, closing, and blocking connections.
 
-use super::cloud_tests::{Device, cloud};
-use serde_json::json;
+use super::cloud_tests::{Device, cloud, synced};
+use serde_json::{Value as Json, json};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -168,6 +168,21 @@ fn reconnecting_opens_a_new_connection_that_keeps_syncing() {
     link.until(|wire| wire.sockets >= 2);
     writer.write("INSERT INTO note (id, text) VALUES ('n1', 'after')");
     reader.until("SELECT id FROM note", &json!([["n1"]]));
+}
+
+#[test]
+fn a_device_the_system_refuses_a_thread_for_its_pull_and_then_its_websocket_retries_each_and_syncs() {
+    let device = Device::open_prepared("refused", "refused", &synced(), || {
+        crate::REFUSED.set(vec!["syncline-socket", "syncline-fetch"]);
+    });
+    device.connect(cloud());
+    for refused in ["an HTTP thread", "a WebSocket"] {
+        let reports = |status: &Json| status["downloadError"].to_string().contains(&format!("cannot start {refused}"));
+        while !reports(&device.status("")) {
+            device.next();
+        }
+    }
+    device.until_live("");
 }
 
 #[test]

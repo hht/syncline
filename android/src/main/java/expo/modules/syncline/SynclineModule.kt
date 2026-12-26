@@ -32,13 +32,23 @@ class SynclineModule : Module() {
         handles[next] = handle
         next
       }
-      thread(name = "syncline-reader") {
-        while (true) {
-          val data = SynclineNative.next(handle) ?: break
-          sendEvent("message", mapOf("handle" to id, "data" to data))
-        }
+      val release = {
         synchronized(handles) { handles.remove(id) }
         SynclineNative.free(handle)
+      }
+      try {
+        thread(name = "syncline-reader") {
+          while (true) {
+            val data = SynclineNative.next(handle) ?: break
+            sendEvent("message", mapOf("handle" to id, "data" to data))
+          }
+          release()
+        }
+      } catch (refused: Throwable) {
+        // Out of threads or memory (an OutOfMemoryError): a handle no one reads would hold the database file, and every later open
+        // of it, until the process ends.
+        release()
+        throw refused
       }
       id
     }

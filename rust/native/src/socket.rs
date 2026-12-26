@@ -71,38 +71,26 @@ impl Socket {
     /// Spawns a dedicated thread connecting to `url` with `protocols`; events deliver to sync thread with `id`.
     pub fn open(id: u32, url: String, protocols: Vec<String>, events: Sender<Event>, network: &Network) -> Socket {
         let outgoing = Arc::new(Mutex::new(Outgoing::default()));
-        let pair = UnixStream::pair().and_then(|(wake, woken)| {
+        let refused = events.clone();
+        let started = UnixStream::pair().and_then(|(wake, woken)| {
             // Non-blocking wakeup pipe: drops write if pipe buffer is full, drains reads completely.
             wake.set_nonblocking(true)?;
             woken.set_nonblocking(true)?;
+            let woken = Arc::new(woken);
+            let thread = {
+                let (outgoing, woken) = (outgoing.clone(), woken.clone());
+                let tls = network.tls.clone();
+                move || run(id, &url, &protocols, &events, &tls, &outgoing, &woken)
+            };
+            crate::spawn("syncline-socket", thread)?;
             Ok((wake, woken))
         });
-        let (wake, woken) = match pair {
-            Ok(pair) => pair,
-            // Only when the process or system is out of descriptors or memory; the core retries a failed socket after backoff.
-            Err(error) => {
-                let _ = events.send(Event::Network(Input::Failed {
-                    id,
-                    error: format!("failed to create wakeup pipe: {error}"),
-                }));
-                return Socket { outgoing, wake: None };
-            }
-        };
-        let woken = Arc::new(woken);
-        let thread = {
-            let outgoing = outgoing.clone();
-            let tls = network.tls.clone();
-            let woken = woken.clone();
-            move || run(id, &url, &protocols, &events, &tls, &outgoing, &woken)
-        };
-        std::thread::Builder::new()
-            .name("syncline-socket".to_owned())
-            .spawn(thread)
-            .expect("failed to spawn WebSocket thread");
-        Socket {
-            outgoing,
-            wake: Some((wake, woken)),
-        }
+        // Only when the process or system is out of descriptors, threads, or memory; the core retries a failed socket after backoff.
+        let wake = started.map_err(|error| {
+            let error = format!("cannot start a WebSocket: {error}");
+            let _ = refused.send(Event::Network(Input::Failed { id, error }));
+        });
+        Socket { outgoing, wake: wake.ok() }
     }
 
     pub fn send(&self, data: String) {

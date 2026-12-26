@@ -255,6 +255,8 @@ Syncline 在每次连接尝试前调用 `token`，除每次尝试的第一个下
 
 `value` 改变或 provider 卸载时，它会清除上一个数据库的缓存查询。[快速上手](../../../README.zh-CN.md#4-在应用中使用)展示了它在应用中的用法。
 
+每个数据库在一个 `QueryClient` 上只挂一个 provider。挂了两个时，卸载其中一个会清除另一个仍在显示的查询，它们会停止更新，直到所在的组件重新渲染。
+
 ### `useQuery(build)`
 
 执行一个 Drizzle 查询，并让结果保持最新。`build(db)` 返回查询；这个 hook 返回 TanStack Query 的 `useQuery` 的返回值。
@@ -269,13 +271,17 @@ function useNotes() {
 
 只有 `build` 和上次渲染时不是同一个函数，或者数据库换了，它才会重新执行。内联箭头函数每次渲染都是新函数，除非组件经过 React Compiler 编译。如果 `build` 一直是同一个函数，却读取一个会变的值（比如 ref 或 `Date.now()`），它看不到这个变化：改为在箭头函数里捕获这个值。
 
-这个 hook 自己设置 TanStack Query 的 `enabled`，所以 `QueryClient` 里 `enabled` 的默认值对它不起作用。
+它读的表改动得比它执行得还快时，查询保持上一次的结果，还没有结果的就一直没有。改动停下后，它会显示最新的行。
+
+这个 hook 自己设置 TanStack Query 的 `enabled`、`staleTime`、`networkMode`、`refetchOnMount`、`refetchOnWindowFocus`、`refetchOnReconnect`、`refetchInterval`、`retryOnMount` 和 `persister`，所以 `QueryClient` 里它们的默认值对它不起作用。
+
+如果应用会保存 `QueryClient` 的缓存，要排除键以 `'syncline'` 开头的查询：让 `shouldDehydrateQuery` 对它们返回 `false`，对其他查询返回 `defaultShouldDehydrateQuery` 的结果。这些行已经在本地数据库里，重启后的应用也不会读取保存的那份，而且用户退出登录后它还会留着该用户的行。
 
 ### `SynclinePause`
 
 `<SynclinePause paused={covered}>` 在 `paused` 为 `true` 时暂停它下面的 `useQuery`，比如被另一个页面盖住的页面。暂停的查询保留它的结果。写入不会让它重新执行，也不会让它重新渲染，除非别处有未暂停的 `useQuery` 执行同一个查询。
 
-`paused` 变回 `false` 时，它读的表在暂停期间改动过的查询各执行一次，其余的不执行。还没有结果的查询即使在暂停中也会执行一次。在暂停中挂载的查询按原样显示缓存的结果，直到 `paused` 变回 `false`。在暂停的 `SynclinePause` 里面，嵌套的每一个都处于暂停。
+`paused` 变回 `false` 时，它读的表在暂停期间改动过的查询各执行一次，其余的不执行。还没有结果的查询即使在暂停中也会执行一次；如果失败，它读的表每次写入都会让它再执行。在暂停中挂载的查询按原样显示缓存的结果，直到 `paused` 变回 `false`。在暂停的 `SynclinePause` 里面，嵌套的每一个都处于暂停。切换 `paused` 本身不会让这些 hook 重新渲染。结果里的 `isEnabled` 要到暂停中的第一次写入才变成 `false`，读取它、展开整个结果、或完全不读结果的组件这时会重新渲染一次。
 
 ### `useSyncline()`
 
@@ -398,7 +404,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 - `insert` 已存在的行，什么都不改。
 - `upsert` 已存在的行，只有你给出的某一列与现值不同（包括字母大小写）时才修改。否则什么都不改：不产生版本、下载和导出，`$onUpdateFn` 列保持原值。SQLite 按数值比较数字，所以用 `1.0` 代替 `1` 算作没有变化。
-- `update`，以及只给主键的 `upsert`，总会修改这一行，设备会重新下载它。
+- `update`，以及只给主键的 `upsert`，总会修改这一行，设备会重新下载它。`update` 只给要改的列：给出的每一列的索引条目都计费（见[服务端写入](limits.md#服务端写入)）。
 
 #### `truncate(options?)`
 

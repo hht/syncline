@@ -97,12 +97,11 @@ impl Host {
         }
     }
 
-    /// Serves events and fires timers until close or handle drop; delivers `broken` on panic.
-    pub fn run(mut self, events: &Receiver<Event>) {
-        let outbox = self.outbox.clone();
-        let served = catch_unwind(AssertUnwindSafe(|| self.serve(events)));
-        // Close database and release ticket before delivering broken, ensuring immediate deletion succeeds.
-        drop(self);
+    /// Serves events and fires timers with the host `set_up` makes, until close or handle drop. A panic anywhere in it, setting up and
+    /// closing the database included, delivers `broken`, and `outbox` always finishes: JS otherwise waits for its replies for ever.
+    pub fn run(set_up: impl FnOnce() -> Host, outbox: &Outbox, events: &Receiver<Event>) {
+        // The host drops inside, closing the database and releasing the ticket before `broken`: the app may delete the file at once.
+        let served = catch_unwind(AssertUnwindSafe(|| set_up().serve(events)));
         if let Err(panic) = served {
             let message = panic_message(panic.as_ref());
             outbox.push([json!({ "type": "broken", "message": format!("Syncline sync thread panicked: {message}") }).to_string()]);
@@ -295,5 +294,7 @@ mod cloud_tests;
 mod network_tests;
 #[cfg(test)]
 mod owner_tests;
+#[cfg(test)]
+mod panic_tests;
 #[cfg(test)]
 mod tests;

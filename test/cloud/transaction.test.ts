@@ -1,5 +1,4 @@
-import { sql } from 'drizzle-orm';
-import { blob, customType, getTableConfig, integer, numeric, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { blob, getTableConfig, integer, numeric, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
@@ -9,6 +8,7 @@ import type { Chunk } from '../../src/protocol/messages.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { ValidationError } from '../../src/tables/validation.ts';
 import { cabinet, contents, doc, landedRequest, project, pullAll, rules, schema, viewer } from '../support/test-cabinet.ts';
+import { lowered } from '../support/test-schema.ts';
 import { cloudStorage } from '../support/test-storage.ts';
 
 // Server writes report stored primary key values (matching pushed writes from devices), so each touched row has a single representation
@@ -177,8 +177,6 @@ test('a server write of a number an integer column cannot hold exactly throws Va
     for (const table of [counter, loose]) expect(write(table, n)).toThrow(invalid);
 });
 
-// A custom type may bind an SQL expression, which server writes do not inspect.
-const lowered = customType<{ data: string }>({ dataType: () => 'text', toDriver: (value) => sql`lower(${value})` });
 const shape = sqliteTable('shape', {
   id: text().primaryKey(),
   done: integer({ mode: 'boolean' }),
@@ -187,6 +185,7 @@ const shape = sqliteTable('shape', {
   label: text(),
   count: integer(),
   ratio: real(),
+  // Bound as an SQL expression, which server writes do not inspect.
   name: lowered(),
 });
 // Cloud-only: columns of types synced tables refuse take any value; a real column still takes only finite numbers.

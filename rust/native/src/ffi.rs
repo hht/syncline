@@ -1,5 +1,6 @@
 //! C interface called by iOS Swift (declared in native C header). Handle and string ownership: handles returned by `syncline_start`
-//! must be freed by caller using `syncline_free` once `syncline_next` returns null (freed exactly once, never used after);
+//! must be freed by caller using `syncline_free` once `syncline_next` returns null, or when no thread will read it (exactly once,
+//! never used after);
 //! strings returned by `syncline_next` and `syncline_remove` must be freed with `syncline_string_free`.
 //! Incoming strings must be null-terminated UTF-8, valid for the duration of the call.
 //! What this module should not know: database contents or internal state machine rules.

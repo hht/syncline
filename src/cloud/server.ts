@@ -53,7 +53,7 @@ type Attachment = { expiresAt: number; acceptedAt: number };
 /** Durable Object context methods for accepting and querying hibernatable WebSockets. */
 export type Sockets<S extends Socket> = { acceptWebSocket(socket: S): void; getWebSockets(): S[] };
 
-/** Counts touched rows across mutations for write quota accounting (malformed mutations count as 1 row for hold recording). */
+/** Counts the changes mutations carry for write quota accounting, a delete as 1 whatever it cascades to (malformed mutations count as 1, for hold recording). */
 const rowsOf = (mutations: Pushed[]) =>
   mutations.reduce((rows, mutation) => rows + ('malformed' in mutation ? 1 : mutation.changes.length), 0);
 
@@ -162,6 +162,10 @@ export class Server<S extends Socket> {
     // Rejects expired auth forwarded by ingress without sending catch-up.
     if (this.#closeExpired(socket)) return;
     if (this.schemaConflict(fingerprint)) return closeSocket(this.#events, socket, schemaMismatch, 'schema');
+    // Refused before the limit applies, so a socket that never opens closes no other.
+    if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
+    // Cookie is off current history: incremental catch-up cannot chain; client must full-pull over HTTP (Connect in TLA+ models).
+    if (!this.#space.onHistory(cookie)) return closeSocket(this.#events, socket, pullNeeded, 'not on history');
     // Enforces connections limit: excess connections usually stem from unclean disconnects; closes oldest accepted sockets.
     // getWebSockets in workerd returns newest-to-oldest, so reversing preserves FIFO order when timestamps match.
     // @see https://github.com/cloudflare/workerd/blob/v1.20261012.1/src/workerd/io/legacy-hibernation-manager.c%2B%2B
@@ -174,9 +178,6 @@ export class Server<S extends Socket> {
         .sort((a, b) => a.at - b.at)
         .slice(0, excess))
         closeSocket(this.#events, stale, tooManyConnections, 'too many connections');
-    if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
-    // Cookie is off current history: incremental catch-up cannot chain; client must full-pull over HTTP (Connect in TLA+ models).
-    if (!this.#space.onHistory(cookie)) return closeSocket(this.#events, socket, pullNeeded, 'not on history');
     // Catch-up confirms clients with commits after cookie and reports writes held in that range.
     // JSON.stringify leaves space out when undefined.
     const text = this.#space.catchUp(cookie, this.#socketLimit, (poke) =>

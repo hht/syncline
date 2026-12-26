@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/durable-sqlite';
-import { type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { customType, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { Server } from '../../src/cloud/server.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { remoteDatabase } from '../../src/expo/remote-database.ts';
@@ -15,6 +15,9 @@ import { cloudStorage, deviceStorage } from './test-storage.ts';
 
 export const workbook = sqliteTable('workbook', { id: text().primaryKey(), note: text() });
 export const tables = [workbook];
+
+/** A text column whose type maps each value to an SQL expression, its lower case. */
+export const lowered = customType<{ data: string }>({ dataType: () => 'text', toDriver: (value) => sql`lower(${value})` });
 export const createWorkbook = 'CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT)';
 
 /** Unchunked character limit large enough to avoid chunking in single-step tests. */

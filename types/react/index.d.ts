@@ -52,14 +52,31 @@ export declare function SynclineProvider({ value, children }: {
     onHeld: (listener: (writes: import("../expo/syncline.ts").Held[]) => void) => () => void;
 } | undefined>>;
 /**
+ * One SynclinePause, as the hooks below it read it. The context provides this one object for as long as the component is mounted, so
+ * changing paused renders none of them.
+ */
+declare class Pause {
+    #private;
+    constructor(outer: Pause | undefined, own: boolean);
+    /** Whether this pause or one around it is paused. */
+    get paused(): boolean;
+    /** Sets whether this pause is paused itself. */
+    set(paused: boolean): void;
+    /** Calls the onResumed listeners if set has resumed this pause since the last call. */
+    settle(): void;
+    /** Calls listener whenever this pause or one around it resumes, leaving none of them paused; returns the unsubscribe function. */
+    onResumed(listener: () => void): () => void;
+}
+/**
  * Pauses the useQuery hooks below it while paused is true, as for a screen another one covers: they keep their result and neither run
  * nor re-render on writes, unless an unpaused useQuery shares their query, and on resuming each runs once if a table it reads changed
- * meanwhile. A query with no result yet still runs once. A pause inside a paused one stays paused.
+ * meanwhile. A query with no result yet still runs once. A pause inside a paused one stays paused. Changing paused re-renders none of
+ * them by itself.
  */
 export declare function SynclinePause({ paused, children }: {
     paused: boolean;
     children?: ReactNode;
-}): import("react").FunctionComponentElement<import("react").ProviderProps<boolean>>;
+}): import("react").FunctionComponentElement<import("react").ProviderProps<Pause | undefined>>;
 /** Returns the active Syncline instance from context; throws if missing. */
 export declare function useSyncline(): {
     openShared: (sharedName: string, options: {
@@ -111,7 +128,8 @@ export declare function useSyncline(): {
  * names build returns change (such as a captured variable), which makes it a new query; queries alike in all three share one result.
  * build runs again only when it is another function than on the last render or the database changes, so a build that keeps its
  * identity across renders while reading a value that changes, such as a ref or Date.now(), must capture that value instead. It sets
- * TanStack's enabled itself, overriding any default the QueryClient sets.
+ * TanStack's enabled, staleTime, networkMode, retryOnMount, persister, and refetch options itself, overriding any default the
+ * QueryClient sets.
  */
 export declare function useQuery<T>(build: (db: Database) => PromiseLike<T> & {
     toSQL(): {
@@ -121,4 +139,5 @@ export declare function useQuery<T>(build: (db: Database) => PromiseLike<T> & {
 }): import("@tanstack/react-query").UseQueryResult<T, Error>;
 /** Returns the current synchronization status snapshot, re-rendering on change. */
 export declare function useSyncStatus(): import("../expo/status.ts").SyncStatus;
+export {};
 //# sourceMappingURL=index.d.ts.map

@@ -1,4 +1,4 @@
-import { type QueryClient } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.
@@ -10,18 +10,33 @@ import type { Syncline } from '../expo/syncline.ts';
  * @see https://github.com/TanStack/query/blob/v5.104.0/packages/query-core/src/queryClient.ts
  */
 export declare function invalidateOnChange(client: QueryClient, sync: Syncline): () => void;
-/** Builds TanStack query options (cache key, fetcher, networkMode) for a local database query. */
+/**
+ * Builds TanStack query options for a local database query: cache key, fetcher, and every option a default of the app's QueryClient
+ * could set so that the query misses a change or runs without one.
+ */
 export declare function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & {
     toSQL(): {
         sql: string;
         params: unknown[];
     };
 }): {
+    networkMode: "always";
     queryKey: unknown[];
     queryFn: () => Promise<T>;
     staleTime: number;
-    networkMode: "always";
+    refetchOnMount: boolean;
+    retryOnMount: boolean;
+    refetchOnWindowFocus: boolean;
+    refetchOnReconnect: boolean;
+    refetchInterval: false;
 };
+/**
+ * Runs the cached query of options if its rows are invalidated, by a change while its observers were disabled or by its last run
+ * failing, joining its run in flight, if any. A query without rows is left alone: it is never disabled, so the change itself ran it.
+ */
+export declare function runIfChanged(client: QueryClient, options: {
+    queryKey: QueryKey;
+}): void;
 /** Removes a database's cached queries, as when it is no longer provided. */
 export declare const removeQueries: (client: QueryClient, sync: Syncline) => void;
 //# sourceMappingURL=query-cache.d.ts.map

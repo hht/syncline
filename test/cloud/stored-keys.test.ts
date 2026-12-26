@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm';
-import { customType, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import type { Poke } from '../../src/protocol/messages.ts';
 import { ValidationError } from '../../src/tables/validation.ts';
 import { subscribed } from '../support/test-cabinet.ts';
-import { unchunked } from '../support/test-schema.ts';
+import { lowered, unchunked } from '../support/test-schema.ts';
 import { cloudStorage } from '../support/test-storage.ts';
 
 // A written row is recorded under the key the write gave, which synced keys, compared byte for byte, store as given; a write that changes
@@ -108,11 +108,83 @@ test('a server write whose key is an SQL expression on a mapped column records t
 });
 
 test('a server write whose key column maps it to an SQL expression records the row it wrote', () => {
-  const lowered = customType<{ data: string }>({ dataType: () => 'text', toDriver: (value) => sql`lower(${value})` });
   const named = sqliteTable('named', { id: lowered().primaryKey(), label: text() });
   const space = new Space(cloudStorage('CREATE TABLE named (id TEXT PRIMARY KEY, label TEXT)'), [named]);
   expect(space.mutate((tx) => tx.upsert(named, { id: 'ABC', label: 'x' })).patch).toEqual([
     { op: 'put', table: 'named', key: { id: 'abc' }, row: { id: 'abc', label: 'x' } },
+  ]);
+});
+
+test('a server delete whose key column maps it to an SQL expression deletes the row stored under it, with the rows referencing it', () => {
+  const named = sqliteTable('named', { id: lowered().primaryKey() });
+  const child = sqliteTable('child', { id: text().primaryKey(), name: text().references(() => named.id) });
+  const create = ['CREATE TABLE named (id TEXT PRIMARY KEY)', 'CREATE TABLE child (id TEXT PRIMARY KEY, name TEXT)'];
+  const space = new Space(cloudStorage(...create), [named, child]);
+  space.mutate((tx) => {
+    for (const id of ['ABC', 'DEF']) tx.insert(named, { id });
+    tx.insert(child, { id: 'c1', name: 'abc' });
+  });
+  expect(space.mutate((tx) => tx.delete(named, { id: 'ABC' })).patch).toEqual([
+    { op: 'del', table: 'named', key: { id: 'abc' } },
+    { op: 'del', table: 'child', key: { id: 'c1' } },
+  ]);
+  expect(space.mutate((tx) => tx.delete(named, { id: 'XYZ' })).patch).toEqual([]);
+});
+
+test('a server delete whose key is an SQL expression deletes the row it names, as it reads when called', () => {
+  const flagged = sqliteTable('flagged', { flag: integer({ mode: 'boolean' }).primaryKey() });
+  const flags = new Space(cloudStorage('CREATE TABLE flagged (flag INTEGER PRIMARY KEY)'), [flagged]);
+  flags.mutate((tx) => {
+    for (const flag of [false, true]) tx.insert(flagged, { flag });
+  });
+  // Mapping the expression through the boolean column gives 1, the key of the other row.
+  expect(flags.mutate((tx) => tx.delete(flagged, { flag: sql`0` as never })).patch).toEqual([
+    { op: 'del', table: 'flagged', key: { flag: 0 } },
+  ]);
+  const counted = sqliteTable('counted', { id: integer().primaryKey() });
+  const counts = new Space(cloudStorage('CREATE TABLE counted (id INTEGER PRIMARY KEY)'), [counted]);
+  counts.mutate((tx) => {
+    for (const id of [1, 2, 3, 4]) tx.insert(counted, { id });
+  });
+  const last = { id: sql`(SELECT max(id) FROM counted)` as never };
+  const { patch } = counts.mutate((tx) => {
+    tx.delete(counted, { id: 4 });
+    tx.delete(counted, last);
+    tx.delete(counted, last);
+  });
+  expect(patch).toEqual([4, 3, 2].map((id) => ({ op: 'del', table: 'counted', key: { id } })));
+});
+
+test('a server delete giving one of its key columns as an SQL expression deletes only the row under the whole key', () => {
+  const pair = sqliteTable('pair', { a: lowered(), b: integer() }, (table) => [primaryKey({ columns: [table.a, table.b] })]);
+  const space = new Space(cloudStorage('CREATE TABLE pair (a TEXT, b INTEGER, PRIMARY KEY (a, b))'), [pair]);
+  space.mutate((tx) => {
+    for (const b of [1, 2]) tx.insert(pair, { a: 'X', b });
+  });
+  expect(space.mutate((tx) => tx.delete(pair, { a: 'X', b: 2 })).patch).toEqual([{ op: 'del', table: 'pair', key: { a: 'x', b: 2 } }]);
+});
+
+test('server deletes from a table only the cloud has take an SQL expression and a plain key alike', () => {
+  const own = sqliteTable('own', { id: integer().primaryKey() });
+  const storage = cloudStorage('CREATE TABLE own (id INTEGER PRIMARY KEY)', 'CREATE TABLE tag (id TEXT PRIMARY KEY, label TEXT)');
+  storage.sql.exec('INSERT INTO own VALUES (1), (2), (3)');
+  new Space(storage, [tag]).mutate((tx) => {
+    tx.delete(own, { id: sql`(SELECT max(id) FROM own)` as never });
+    tx.delete(own, { id: 1 });
+  });
+  expect(storage.sql.exec('SELECT id FROM own').toArray()).toEqual([{ id: 2 }]);
+});
+
+test('a shared space sends the deletion of a row whose key is an SQL expression to the devices holding it', () => {
+  const named = sqliteTable('named', { id: lowered().primaryKey() });
+  const space = new Space(cloudStorage('CREATE TABLE named (id TEXT PRIMARY KEY)'), [named], {
+    shared: { buckets: { all: { named: {} } } },
+  });
+  space.mutate((tx) => tx.insert(named, { id: 'ABC' }));
+  const cookie = space.head();
+  space.mutate((tx) => tx.delete(named, { id: 'ABC' }));
+  expect(space.pull({ cookie, subscription: subscribed(['all']) } as never, unchunked).patch).toEqual([
+    { op: 'del', table: 'named', key: { id: 'abc' } },
   ]);
 });
 

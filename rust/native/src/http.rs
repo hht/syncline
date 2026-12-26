@@ -135,6 +135,7 @@ impl<In: Transport> Connector<In> for Racing {
 pub fn fetch(agent: &ureq::Agent, request: Request, reads: Receiver<()>, events: Sender<Event>) {
     let agent = agent.clone();
     let id = request.id;
+    let refused = events.clone();
     let thread = move || {
         let deliver = |input| events.send(Event::Network(input)).is_ok();
         // A panic (a bug in the HTTP or TLS library) fails the pull: no core deadline covers it, so it would otherwise wait for ever
@@ -146,10 +147,11 @@ pub fn fetch(agent: &ureq::Agent, request: Request, reads: Receiver<()>, events:
         };
         deliver(Input::Failed { id, error: failed });
     };
-    std::thread::Builder::new()
-        .name("syncline-fetch".to_owned())
-        .spawn(thread)
-        .expect("failed to spawn HTTP fetch thread");
+    // As a request that fails on its thread: the core retries it after backoff.
+    if let Err(error) = crate::spawn("syncline-fetch", thread) {
+        let error = format!("cannot start an HTTP thread: {error}");
+        let _ = refused.send(Event::Network(Input::Failed { id, error }));
+    }
 }
 
 /// Sends `request` and delivers each answer of a response of frames as `reads` asks for it, then its end, or any other response's status
