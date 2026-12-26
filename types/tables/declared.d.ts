@@ -21,6 +21,8 @@ export declare function checkCreatable(table: SQLiteTable): void;
  * @see https://github.com/drizzle-team/drizzle-orm/blob/v1.0.0-rc.6/drizzle-orm/src/sqlite-core/dialect.ts (buildUpdateSet)
  */
 export declare function checkUpdated(table: SQLiteTable): void;
+/** Throws, naming where they are declared, unless the tables have different names, ignoring case, as SQLite matches table names. */
+export declare function checkDistinct(tables: SQLiteTable[], where?: string): void;
 /**
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage

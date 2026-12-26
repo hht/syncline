@@ -62,7 +62,12 @@ function open<S extends Schema>(options: OpenOptions<S>) {
   let handle: number | undefined;
   const client: Client = new Client((call) => {
     if (handle === undefined) {
-      handle = module.start(name);
+      try {
+        handle = module.start(name);
+      } catch (error) {
+        // The system refused a thread or the directory. Nothing runs: later calls fail, and closing has nothing to wait for, as after a crash.
+        return client.broken(error as Error);
+      }
       clients.set(handle, client);
     }
     module.send(handle, JSON.stringify(call));

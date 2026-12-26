@@ -87,7 +87,7 @@ impl Device {
         // Every test opening a device syncs through the local cloud: started first, its startup does not count against the watchdog.
         cloud();
         let directory = crate::scratch(&format!("cloud-{name}"));
-        let handle = Arc::new(Handle::prepared(directory.join("test.db"), prepare));
+        let handle = Arc::new(Handle::prepared(directory.join("test.db"), prepare).unwrap());
         let (deliver, delivered) = channel();
         let reader = {
             let (handle, space) = (handle.clone(), space.to_owned());

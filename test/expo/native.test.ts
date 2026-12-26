@@ -63,11 +63,16 @@ test('deleting database after core thread panic succeeds without failing on pani
   expect(removed).toEqual(['native-broken']);
 });
 
-test('a database the system refuses a thread for rejects with the reason, and the name can be opened again', async () => {
+test('a database the system refuses a thread for rejects with the reason, closes without starting another, and its name can be opened again', async () => {
+  const before = started.length;
   refusal = new Error('cannot start a thread');
   const refused = open('native-refused');
   await expect(refused.waitForReady()).rejects.toThrow('cannot start a thread');
-  const before = started.length;
+  expect(refused.status().downloadError).toMatchObject({ message: 'cannot start a thread' });
+  await expect(refused.tablesOf('SELECT 1')).rejects.toThrow();
+  await refused.delete();
+  expect(started.slice(before)).toEqual([]);
+  expect(removed.at(-1)).toBe('native-refused');
   open('native-refused');
   expect(started.slice(before)).toEqual(['native-refused']);
 });

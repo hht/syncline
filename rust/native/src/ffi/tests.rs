@@ -50,3 +50,18 @@ fn a_database_opens_answers_and_closes_through_the_c_interface_and_its_files_are
     assert!(!directory.join("test.db").exists());
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn a_database_the_system_refuses_its_sync_thread_starts_as_null_leaving_the_file_to_the_next() {
+    let _watchdog = crate::watchdog();
+    let directory = crate::scratch("ffi-refused");
+    let path = CString::new(directory.join("test.db").to_str().unwrap()).unwrap();
+    crate::REFUSED.set(vec!["syncline"]);
+    assert!(unsafe { syncline_start(path.as_ptr()) }.is_null());
+    let handle = unsafe { syncline_start(path.as_ptr()) };
+    let config = json!({ "synced": [], "localOnly": [], "readOnly": [], "retired": [], "schemas": [] });
+    let opened = reply(handle, &json!({ "type": "open", "id": 1, "options": { "config": config } }));
+    assert_eq!(opened.get("error"), None);
+    unsafe { syncline_free(handle) };
+    std::fs::remove_dir_all(&directory).unwrap();
+}

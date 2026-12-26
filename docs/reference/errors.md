@@ -76,6 +76,7 @@ The database could not open. `downloadError` shows the same error, and `sync()` 
 - A declaration that does not match the stored database, such as a changed column type. See [Schema](limits.md#schema).
 - `PendingWritesError` or another tab, below.
 - An invalid `url`.
+- On iOS and Android, the system refused the database a thread. Open it again.
 
 A failed open closes the database, except after an invalid `url`: call `close()` before opening it again.
 

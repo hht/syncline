@@ -41,15 +41,14 @@ pub struct Handle {
 impl Handle {
     /// Spawns a dedicated sync thread for `path`: database opens upon receiving `open` (queued in FIFO order per file path).
     ///
-    /// # Panics
-    /// Panics if the OS cannot spawn the thread.
-    #[must_use]
-    pub fn start(path: PathBuf) -> Handle {
+    /// # Errors
+    /// The system refuses the thread, which leaves the file to the next handle.
+    pub fn start(path: PathBuf) -> std::io::Result<Handle> {
         Handle::prepared(path, || {})
     }
 
     /// Like [`Handle::start`], running `prepare` on the sync thread before it sets up: tests make setting up or starting threads fail.
-    fn prepared(path: PathBuf, prepare: impl FnOnce() + Send + 'static) -> Handle {
+    fn prepared(path: PathBuf, prepare: impl FnOnce() + Send + 'static) -> std::io::Result<Handle> {
         let (events, receiver) = channel();
         let outbox = Arc::new(Outbox::default());
         // Enqueue ticket on JS thread: serializes concurrent opens on the same path in FIFO order.
@@ -72,12 +71,12 @@ impl Handle {
                 Host::run(set_up, &delivered, &receiver);
             }
         };
-        let thread = spawn("syncline", thread).expect("failed to spawn Syncline sync thread");
-        Handle {
+        let thread = spawn("syncline", thread)?;
+        Ok(Handle {
             events,
             outbox,
             thread: Some(thread),
-        }
+        })
     }
 
     /// Sends a call from JS (JSON string); ignored if sync thread has exited (JS handles post-close errors).

@@ -35,7 +35,10 @@ pub extern "system" fn Java_expo_modules_syncline_SynclineNative_start<'local>(
 ) -> jlong {
     guarded(&mut env, |env| {
         let path = PathBuf::from(path.try_to_string(env)?);
-        Ok(Box::into_raw(Box::new(Handle::start(path))) as jlong)
+        match Handle::start(path) {
+            Ok(handle) => Ok(Box::into_raw(Box::new(handle)) as jlong),
+            Err(refused) => env.throw(format!("cannot start the sync thread: {refused}")).map(|()| 0),
+        }
     })
 }
 

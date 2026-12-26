@@ -3,7 +3,7 @@
 
 typedef struct SynclineHandle SynclineHandle;
 
-SynclineHandle *_Nonnull syncline_start(const char *_Nonnull path);
+SynclineHandle *_Nullable syncline_start(const char *_Nonnull path);
 void syncline_send(const SynclineHandle *_Nonnull handle, const char *_Nonnull call);
 char *_Nullable syncline_next(const SynclineHandle *_Nonnull handle);
 void syncline_shutdown(const SynclineHandle *_Nonnull handle);

@@ -11,14 +11,14 @@ use crate::{Handle, remove};
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 
-/// Spawns the sync thread for a database (database opens upon receiving the first open call).
+/// Spawns the sync thread for a database (database opens upon receiving the first open call); returns null when the system refuses it.
 ///
 /// # Safety
 /// `path` must point to a valid null-terminated C string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn syncline_start(path: *const c_char) -> *mut Handle {
     let path = PathBuf::from(unsafe { text(path) });
-    Box::into_raw(Box::new(Handle::start(path)))
+    Handle::start(path).map_or(std::ptr::null_mut(), |handle| Box::into_raw(Box::new(handle)))
 }
 
 /// Delivers a call from JS (JSON string).

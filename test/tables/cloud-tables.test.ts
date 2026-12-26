@@ -139,3 +139,15 @@ test('rejects a key column taking $onUpdate in a cloud table replacing a synced 
   });
   defineTables(cloudStorage(), cloudTables([parent, note], [acting]), [parent, note]);
 });
+
+test('a cloud table declared twice, or under names differing only by case, is refused rather than the last one taking the name', () => {
+  const synced = sqliteTable('note', { id: text().primaryKey() });
+  const plain = sqliteTable('note', { id: text().primaryKey(), hidden: text() });
+  const other = sqliteTable('note', { id: text().primaryKey(), secret: text() });
+  const audit = sqliteTable('audit', { id: text().primaryKey() });
+  const Audit = sqliteTable('Audit', { id: text().primaryKey(), at: text() });
+  expect(() => cloudTables([synced], [plain, other])).toThrow('Table note is declared twice in cloud');
+  expect(() => cloudTables([synced], [audit, audit])).toThrow('Table audit is declared twice in cloud');
+  expect(() => cloudTables([synced], [audit, Audit])).toThrow('Table names audit and Audit in cloud differ only by case');
+  expect(cloudTables([synced], [plain, audit])).toEqual([plain, audit]);
+});

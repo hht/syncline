@@ -16,7 +16,7 @@ impl Library {
     pub(super) fn start(name: &str) -> Library {
         let directory = crate::scratch(&format!("host-{name}"));
         Library {
-            handle: Handle::start(directory.join("test.db")),
+            handle: Handle::start(directory.join("test.db")).unwrap(),
             directory,
             _watchdog: crate::watchdog(),
         }
@@ -155,7 +155,7 @@ fn queued_handles_on_same_file_run_sequentially_after_preceding_closes() {
     first.open(1);
     let later: Vec<_> = (0..2)
         .map(|n| {
-            let handle = Handle::start(first.directory.join("test.db"));
+            let handle = Handle::start(first.directory.join("test.db")).unwrap();
             handle.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
             handle.send(json!({ "type": "query", "id": 2, "sql": format!("SELECT {n}"), "params": [] }).to_string());
             handle
@@ -177,7 +177,7 @@ fn queued_handles_on_same_file_run_sequentially_after_preceding_closes() {
 fn database_reaching_the_head_of_the_queue_before_asking_to_open_opens_once_it_asks() {
     let first = Library::start("early-turn");
     first.open(1);
-    let second = Handle::start(first.directory.join("test.db"));
+    let second = Handle::start(first.directory.join("test.db")).unwrap();
     first.send(&json!({ "type": "close", "id": 2 }));
     first.reply(2);
     second.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
@@ -210,7 +210,7 @@ fn opening_a_file_that_is_not_a_database_replies_why_and_releases_the_file_witho
 fn close_while_queued_to_open_fails_buffered_calls_as_closed_without_waiting() {
     let first = Library::start("cancel");
     first.open(1);
-    let second = Handle::start(first.directory.join("test.db"));
+    let second = Handle::start(first.directory.join("test.db")).unwrap();
     second.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
     second.send(json!({ "type": "query", "id": 2, "sql": "SELECT 1", "params": [] }).to_string());
     second.send(json!({ "type": "close", "id": 3 }).to_string());
@@ -240,9 +240,9 @@ fn dropping_handle_while_queued_exits_immediately_and_next_turn_runs() {
     let first = Library::start("shutdown");
     first.open(1);
     let path = first.directory.join("test.db");
-    let second = Handle::start(path.clone());
+    let second = Handle::start(path.clone()).unwrap();
     second.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
-    let third = Handle::start(path);
+    let third = Handle::start(path).unwrap();
     third.send(json!({ "type": "open", "id": 1, "options": opening() }).to_string());
     // Dropping handle waits for sync thread to exit; test fails if it hangs.
     let (done, dropped) = std::sync::mpsc::channel();

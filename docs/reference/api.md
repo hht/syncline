@@ -374,7 +374,7 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 
 #### Cloud tables
 
-- A cloud-side definition declares every column of the synced table with the same storage type and default, and the same primary key, with no `$onUpdate` on a key column. Otherwise the object throws when it starts.
+- A cloud-side definition declares every column of the synced table with the same storage type and default, and the same primary key, with no `$onUpdate` on a key column. Otherwise the object throws when it starts, as it does when `cloud` lists a table twice, even one definition under two keys, or two tables whose names differ only by case.
 - The foreign keys a cloud-side definition declares are not enforced, whatever they declare: deleting the row one references leaves its rows. Those of the synced table cascade.
 - Key columns take the order `primaryKey()` lists them in, so list them as the schema does.
 - Devices never receive cloud-only columns. A server write that changes only cloud-only columns still sends the row to devices again, so keep values that change often in a table only the cloud has.
