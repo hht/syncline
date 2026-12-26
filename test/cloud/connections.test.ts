@@ -123,6 +123,19 @@ test('past the connection limit, sockets accepted in the same millisecond close 
   expect([first, second, third].map(({ closed }) => closed)).toEqual([[tooManyConnections], [tooManyConnections], []]);
 });
 
+test('a socket refused for its cookie at the connection limit closes no other', () => {
+  const [older, newer] = [acceptedAt(1000), acceptedAt(2000)];
+  const { space, server } = serving([newer, older], 2);
+  for (const cookie of [null, { version: 7, nonce: 1 }]) {
+    const refused = new RecordingSocket();
+    server.accept(refused, cookie, Number.POSITIVE_INFINITY);
+    refused.readyState = WebSocket.CLOSED;
+    expect([refused, older, newer].map(({ closed }) => closed)).toEqual([[pullNeeded], [], []]);
+  }
+  server.accept(new RecordingSocket(), space.head(), Number.POSITIVE_INFINITY);
+  expect([older, newer].map(({ closed }) => closed)).toEqual([[tooManyConnections], []]);
+});
+
 test('a socket without a cookie closes with 4000, and one declaring another schema with 4003, each before any catch-up', () => {
   const { space, events, server } = serving();
   const [bare, other] = [new RecordingSocket(), new RecordingSocket()];
