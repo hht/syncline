@@ -121,11 +121,10 @@ function cloudIndexesOf(
 
 // Throws if a table or one of its `info` columns is stored under another case: names are case-insensitive, while Syncline records and
 // compares them as given, so a table name differing only by case would fail to match its own table, and a column would be added again.
-function checkCase(query: (sql: string) => Record<string, unknown>[], table: SQLiteTable, info: Record<string, unknown>[]) {
+function checkCase(table: SQLiteTable, stored: string | undefined, info: Record<string, unknown>[]) {
   const { name, columns } = getTableConfig(table);
-  const [stored] = query(`SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ${literal(name)} COLLATE NOCASE`);
-  if (stored && stored.name !== name)
-    throw new Error(`${name} is stored as ${String(stored.name)}: table names ignore case, so declare the stored name or choose another`);
+  if (stored !== undefined && stored !== name)
+    throw new Error(`${name} is stored as ${stored}: table names ignore case, so declare the stored name or choose another`);
   for (const column of columns.map(({ name }) => name)) {
     const other = info.map(({ name }) => String(name)).find((name) => name !== column && foldCase(name) === foldCase(column));
     if (other)
@@ -238,21 +237,24 @@ function addColumns(
   }
 }
 
-// Defines a table in SQLite, creating it if missing or adding new columns if existing; returns true if created. `declared` is the synced
-// table it stores, if any.
+// Defines a table in SQLite, creating it or adding its new columns; returns true if created. `declared` is the synced table it stores, if
+// any; `stored` holds each stored table and view under its name ignoring case, read once as a lookup bills every row of sqlite_schema.
 function defineTable(
   query: (sql: string) => Record<string, unknown>[],
   table: SQLiteTable,
   declared: SQLiteTable | undefined,
   synced: Synced,
+  stored: Map<string, string>,
 ) {
-  const info = tableColumns(query, getTableConfig(table).name);
+  const { name } = getTableConfig(table);
+  const info = tableColumns(query, name);
   const existing = new Set(info.map((column) => String(column.name)));
   if (existing.size === 0) {
     query(createTable(table, synced));
+    stored.set(foldCase(name), name);
     return true;
   }
-  checkCase(query, table, info);
+  checkCase(table, stored.get(foldCase(name)), info);
   checkGenerated(query, table);
   checkKey(table, info);
   if (declared) checkKeyCollation(query, table);
@@ -302,12 +304,14 @@ export function defineTables(
   );
   const schema = new Map(syncedTables.map((table) => [getTableConfig(table).name, table]));
   const query = (sql: string) => storage.sql.exec(sql).toArray();
-  const indexes = new Set(query("SELECT name FROM sqlite_schema WHERE type = 'index'").map(({ name }) => String(name)));
+  const schemaRows = query('SELECT type, name FROM sqlite_schema').map(({ type, name }) => [String(type), String(name)] as const);
+  const indexes = new Set(schemaRows.flatMap(([type, name]) => (type === 'index' ? [name] : [])));
+  const stored = new Map(schemaRows.flatMap(([type, name]) => (type === 'table' || type === 'view' ? [[foldCase(name), name]] : [])));
   const deferred: string[] = [];
   storage.transactionSync(() => {
     for (const table of tables) {
       const declared = schema.get(getTableConfig(table).name);
-      const created = defineTable(query, table, declared, synced);
+      const created = defineTable(query, table, declared, synced, stored);
       const missing = cloudIndexesOf(table, declared, indexes, bucketIndexes);
       if (created) for (const sql of missing) query(sql);
       else deferred.push(...missing);

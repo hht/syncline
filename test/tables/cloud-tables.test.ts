@@ -150,4 +150,20 @@ test('a cloud table declared twice, or under names differing only by case, is re
   expect(() => cloudTables([synced], [audit, audit])).toThrow('Table audit is declared twice in cloud');
   expect(() => cloudTables([synced], [audit, Audit])).toThrow('Table names audit and Audit in cloud differ only by case');
   expect(cloudTables([synced], [plain, audit])).toEqual([plain, audit]);
+  // A cloud table replaces only the synced table of exactly its name; another case is the same table, just created
+  const Note = sqliteTable('Note', { id: text().primaryKey(), hidden: text() });
+  expect(() => defineTables(cloudStorage(), cloudTables([synced], [Note]), [synced])).toThrow('Note is stored as note');
+});
+
+test('a start reads the stored names once, however many tables it declares', () => {
+  const storage = cloudStorage();
+  const tables = ['t1', 't2', 't3'].map((name) => sqliteTable(name, { id: text().primaryKey() }));
+  defineTables(storage, tables);
+  const statements: string[] = [];
+  const exec = (sql: string, ...bindings: unknown[]) => {
+    statements.push(sql);
+    return storage.sql.exec(sql, ...bindings);
+  };
+  defineTables({ ...storage, sql: { ...storage.sql, exec } }, tables);
+  expect(statements.filter((sql) => sql.includes('sqlite_schema'))).toHaveLength(1);
 });
