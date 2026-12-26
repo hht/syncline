@@ -43,7 +43,7 @@ fn text(name: &str) -> Json {
 }
 
 /// Synced tables of the test Worker's private space (`TestSpace`), as the JS side compiles them.
-fn synced() -> Json {
+pub(super) fn synced() -> Json {
     let table = |name: &str, column: &str, foreign: Json| json!({ "name": name, "columns": [text("id"), text(column)], "key": ["id"], "indexes": [], "foreignKeys": foreign });
     let synced = [
         table("note", "text", json!([])),
@@ -79,10 +79,15 @@ impl Device {
 
     /// Like [`Device::open`], with the opening options `options`.
     fn open_with(name: &str, space: &str, options: &Json) -> Device {
+        Device::open_prepared(name, space, options, || {})
+    }
+
+    /// Like [`Device::open_with`], running `prepare` on the sync thread first.
+    pub(super) fn open_prepared(name: &str, space: &str, options: &Json, prepare: impl FnOnce() + Send + 'static) -> Device {
         // Every test opening a device syncs through the local cloud: started first, its startup does not count against the watchdog.
         cloud();
         let directory = crate::scratch(&format!("cloud-{name}"));
-        let handle = Arc::new(Handle::start(directory.join("test.db")));
+        let handle = Arc::new(Handle::prepared(directory.join("test.db"), prepare));
         let (deliver, delivered) = channel();
         let reader = {
             let (handle, space) = (handle.clone(), space.to_owned());
@@ -181,7 +186,7 @@ impl Device {
     }
 
     /// Takes the next delivered instruction, recording sync statuses, failing as a hang without one.
-    fn next(&self) -> Json {
+    pub(super) fn next(&self) -> Json {
         let instruction = self.delivered.recv_timeout(crate::HANG).expect("no instruction came");
         if instruction["type"] == "status" {
             let channel = instruction["channel"].as_str().unwrap().to_owned();

@@ -5,7 +5,7 @@
 //! core instructions (replies, modified tables, held writes, sync status, issues, token requests, verification requests),
 //! or `broken` on abnormal sync thread termination.
 //! Native modules (Swift/Kotlin) call `start` per database, looping on `next` from a dedicated thread to forward instructions
-//! to JS, and dropping the handle once `next` returns None.
+//! to JS, and dropping the handle once `next` returns None, or when that thread cannot start.
 //! What this module should not know: sync protocol rules (internal to core) or how JS uses instructions.
 
 mod ffi;
@@ -45,6 +45,11 @@ impl Handle {
     /// Panics if the OS cannot spawn the thread.
     #[must_use]
     pub fn start(path: PathBuf) -> Handle {
+        Handle::prepared(path, || {})
+    }
+
+    /// Like [`Handle::start`], running `prepare` on the sync thread before it sets up: tests make setting up or starting threads fail.
+    fn prepared(path: PathBuf, prepare: impl FnOnce() + Send + 'static) -> Handle {
         let (events, receiver) = channel();
         let outbox = Arc::new(Outbox::default());
         // Enqueue ticket on JS thread: serializes concurrent opens on the same path in FIFO order.
@@ -58,12 +63,16 @@ impl Handle {
         // Client is constructed and accessed exclusively on this thread, never crossing threads.
         let thread = {
             let (events, outbox) = (events.clone(), outbox.clone());
-            move || Host::new(path, ticket, events, outbox).run(&receiver)
+            move || {
+                let delivered = outbox.clone();
+                let set_up = || {
+                    prepare();
+                    Host::new(path, ticket, events, outbox)
+                };
+                Host::run(set_up, &delivered, &receiver);
+            }
         };
-        let thread = std::thread::Builder::new()
-            .name("syncline".to_owned())
-            .spawn(thread)
-            .expect("failed to spawn Syncline sync thread");
+        let thread = spawn("syncline", thread).expect("failed to spawn Syncline sync thread");
         Handle {
             events,
             outbox,
@@ -96,6 +105,24 @@ impl Drop for Handle {
             let _ = thread.join();
         }
     }
+}
+
+/// Starts a thread named `name` running `body`.
+///
+/// # Errors
+/// The system refuses a thread, as when the process is out of threads or memory.
+fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
+    #[cfg(test)]
+    if REFUSED.with_borrow_mut(|refused| refused.pop_if(|next| *next == name).is_some()) {
+        return Err(std::io::ErrorKind::WouldBlock.into());
+    }
+    std::thread::Builder::new().name(name.to_owned()).spawn(body)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Names of the threads the system refuses the current thread when it next starts them, one attempt each, the last first.
+    static REFUSED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// How long a test waits for what must happen before failing it as a hang. Never a speed bound, which machine load and the

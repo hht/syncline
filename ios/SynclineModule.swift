@@ -36,18 +36,25 @@ public class SynclineModule: Module {
         handles[next] = handle
         return next
       }
-      let reader = Thread { [weak self] in
-        while let text = syncline_next(handle) {
-          let data = String(cString: text)
-          syncline_string_free(text)
-          self?.sendEvent("message", ["handle": id, "data": data])
-        }
+      let release = { [weak self] in
         self?.lock.withLock { _ = self?.handles.removeValue(forKey: id) }
         syncline_free(handle)
         DispatchQueue.main.async { self?.hold(id, false) }
       }
-      reader.name = "syncline-reader"
-      reader.start()
+      do {
+        try Self.spawn("syncline-reader") { [weak self] in
+          while let text = syncline_next(handle) {
+            let data = String(cString: text)
+            syncline_string_free(text)
+            self?.sendEvent("message", ["handle": id, "data": data])
+          }
+          release()
+        }
+      } catch {
+        // A handle no one reads would hold the database file, and every later open of it, until the process ends.
+        release()
+        throw error
+      }
       return id
     }
 
@@ -104,11 +111,40 @@ public class SynclineModule: Module {
     }
   }
 
+  /// Runs `body` on a thread named `name`, or throws when the system refuses one (out of threads or memory): `Thread.start` then returns
+  /// as if it had started, and its body never runs.
+  private static func spawn(_ name: String, _ body: @escaping () -> Void) throws {
+    let retained = Unmanaged.passRetained(Body(name: name, run: body))
+    var id: pthread_t?
+    let refused = pthread_create(&id, nil, { context in
+      let body = Unmanaged<Body>.fromOpaque(context).takeRetainedValue()
+      pthread_setname_np(body.name)
+      body.run()
+      return nil
+    }, retained.toOpaque())
+    guard refused == 0, let id else {
+      retained.release()
+      throw Exception(name: "SynclineStart", description: "cannot start a thread: \(String(cString: strerror(refused)))")
+    }
+    pthread_detach(id)
+  }
+
   private static func path(_ name: String) throws -> String {
     let directory = try FileManager.default
       .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
       .appendingPathComponent("Syncline", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     return directory.appendingPathComponent("\(name).db").path
+  }
+}
+
+/// What a thread runs, as an object C can carry to it.
+private final class Body {
+  let name: String
+  let run: () -> Void
+
+  init(name: String, run: @escaping () -> Void) {
+    self.name = name
+    self.run = run
   }
 }

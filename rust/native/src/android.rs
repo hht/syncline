@@ -1,6 +1,6 @@
 //! JNI interface called from Android Kotlin (`expo.modules.syncline.SynclineNative` static methods), matching the iOS C interface (`ffi`).
-//! Handles are stored as `jlong` and freed with `free` once `next` returns null. Errors and panics are caught and converted to Kotlin
-//! `RuntimeException` without unwinding across the JNI boundary.
+//! Handles are stored as `jlong` and freed with `free` once `next` returns null, or when no thread will read them. Errors and panics
+//! are caught and converted to Kotlin `RuntimeException` without unwinding across the JNI boundary.
 //! What this module should not know: database contents or internal state machine rules.
 //! @see <https://docs.rs/jni/0.22.4/jni/>
 //! @see <https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#resolving-native-method-names>

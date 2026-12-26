@@ -9,9 +9,16 @@ const removed: string[] = [];
 const sent: Record<string, unknown>[] = [];
 /** Whether each handle has pending writes, in the order the native module was told. */
 const holds: [number, boolean][] = [];
+/** What the next start throws, as the native module does when the system refuses it a thread. */
+let refusal: Error | undefined;
 const native = await vi.hoisted(async () =>
   (await import('../support/test-native.ts')).fakeNative({
-    start: (name: string) => started.push(name),
+    start: (name: string) => {
+      const refused = refusal;
+      refusal = undefined;
+      if (refused) throw refused;
+      return started.push(name);
+    },
     send: (_: number, call: string) => sent.push(JSON.parse(call)),
     remove: async (name: string) => void removed.push(name),
     hold: (handle: number, pending: boolean) => holds.push([handle, pending]),
@@ -54,6 +61,15 @@ test('deleting database after core thread panic succeeds without failing on pani
   native.deliver({ handle: started.length, data: JSON.stringify([{ type: 'broken', message: 'Syncline core thread crashed: ' }]) });
   await space.delete();
   expect(removed).toEqual(['native-broken']);
+});
+
+test('a database the system refuses a thread for rejects with the reason, and the name can be opened again', async () => {
+  refusal = new Error('cannot start a thread');
+  const refused = open('native-refused');
+  await expect(refused.waitForReady()).rejects.toThrow('cannot start a thread');
+  const before = started.length;
+  open('native-refused');
+  expect(started.slice(before)).toEqual(['native-refused']);
 });
 
 test('opening blocked by PendingWritesError: sync() rejects with PendingWritesError and the name can be opened again with discardPending', async () => {
