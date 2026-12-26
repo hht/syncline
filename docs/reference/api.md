@@ -267,7 +267,11 @@ The query runs again only when a table it reads changes. A query that reads only
 
 `build` runs again only when it is a different function from the last render, or the database changes. An inline arrow is a new function each render unless React Compiler compiles the component. A `build` that stays the same function while it reads a value that changes, such as a ref or `Date.now()`, does not see the change: capture the value in the arrow instead.
 
-The hook sets TanStack Query's `enabled` itself, so an `enabled` default in your `QueryClient` does not apply to it.
+While its tables change faster than it runs, a query keeps its last result, or has none yet. It shows the newest rows once the changes pause.
+
+The hook sets TanStack Query's `enabled`, `staleTime`, `networkMode`, `refetchOnMount`, `refetchOnWindowFocus`, `refetchOnReconnect`, `refetchInterval`, `retryOnMount`, and `persister` itself, so defaults for them in your `QueryClient` do not apply to it.
+
+If your app saves the `QueryClient`'s cache, leave out the queries whose key starts with `'syncline'`: have `shouldDehydrateQuery` return `false` for them, and what `defaultShouldDehydrateQuery` returns for the others. The rows are already in the local database, a restarted app never reads the saved copy, and it would keep a user's rows after they sign out.
 
 ### `SynclinePause`
 

@@ -269,7 +269,11 @@ function useNotes() {
 
 只有 `build` 和上次渲染时不是同一个函数，或者数据库换了，它才会重新执行。内联箭头函数每次渲染都是新函数，除非组件经过 React Compiler 编译。如果 `build` 一直是同一个函数，却读取一个会变的值（比如 ref 或 `Date.now()`），它看不到这个变化：改为在箭头函数里捕获这个值。
 
-这个 hook 自己设置 TanStack Query 的 `enabled`，所以 `QueryClient` 里 `enabled` 的默认值对它不起作用。
+它读的表改动得比它执行得还快时，查询保持上一次的结果，还没有结果的就一直没有。改动停下后，它会显示最新的行。
+
+这个 hook 自己设置 TanStack Query 的 `enabled`、`staleTime`、`networkMode`、`refetchOnMount`、`refetchOnWindowFocus`、`refetchOnReconnect`、`refetchInterval`、`retryOnMount` 和 `persister`，所以 `QueryClient` 里它们的默认值对它不起作用。
+
+如果应用会保存 `QueryClient` 的缓存，要排除键以 `'syncline'` 开头的查询：让 `shouldDehydrateQuery` 对它们返回 `false`，对其他查询返回 `defaultShouldDehydrateQuery` 的结果。这些行已经在本地数据库里，重启后的应用也不会读取保存的那份，而且用户退出登录后它还会留着该用户的行。
 
 ### `SynclinePause`
 

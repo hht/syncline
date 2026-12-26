@@ -123,7 +123,8 @@ export function useSyncline() {
  * names build returns change (such as a captured variable), which makes it a new query; queries alike in all three share one result.
  * build runs again only when it is another function than on the last render or the database changes, so a build that keeps its
  * identity across renders while reading a value that changes, such as a ref or Date.now(), must capture that value instead. It sets
- * TanStack's enabled itself, overriding any default the QueryClient sets.
+ * TanStack's enabled, staleTime, networkMode, retryOnMount, persister, and refetch options itself, overriding any default the
+ * QueryClient sets.
  */
 export function useQuery<T>(build: (db: Database) => PromiseLike<T> & { toSQL(): { sql: string; params: unknown[] } }) {
   const sync = useSyncline();
