@@ -8,7 +8,7 @@ import { subscribed } from '../support/test-cabinet.ts';
 import { cloudStorage } from '../support/test-storage.ts';
 
 // How a pull is cut into chunks: cutting changes only where the ops are cut, never which ops are sent or their order, and a chunk takes
-// no step once its characters reach the limit, except its first, drops included; a chunk also ends where a round starts.
+// no step sending anything once its characters reach the limit, except its first, drops included; a chunk also ends where a round starts.
 
 const tableOf = (name: string) => sqliteTable(name, { id: text().primaryKey(), n: text() });
 const createOf = (name: string) => `CREATE TABLE "${name}" (id TEXT PRIMARY KEY, n TEXT)`;
@@ -224,4 +224,37 @@ test('a shared incremental pull adding a bucket sends its rows once, though a ta
   const { next } = first;
   const patches = [first.patch, ...chunksOf((cursor, limit) => after.pullShared({ ...request, cursor: cursor ?? next }, both, limit), 1)];
   expect(patches.flat().filter((op) => op.op === 'put' && op.table === 'u')).toEqual([put('u', 'u1'), put('u', 'u2')]);
+});
+
+/** Writes row `id` of `a` `times` times over, each a commit of its own; the last value is `v${times - 1}` padded to `length` characters. */
+const rewrite = (space: Space, id: string, times: number, length = 1) => {
+  for (let n = 0; n < times; n += 1) space.mutate((tx) => tx.upsert(a, { id, n: `v${n}`.padEnd(length, 'x') }));
+};
+
+test('a row as large as a chunk, rewritten again and again, is sent once, and a device behind it reaches the head though each chunk finds it rewritten', () => {
+  const buckets = { all: { a: {} } };
+  for (const shared of [undefined, { buckets }]) {
+    const space = new Space(cloudStorage(createOf('a')), [a], shared ? { shared } : {});
+    const base = space.head();
+    const pull: Pull = (cursor, limit) => {
+      const request = { cookie: base, landed: btoa('["[\\"all\\"]"]').replace(/=+$/, ''), ...(cursor !== undefined && { cursor }) };
+      const chunk = shared ? space.pullShared(request as PullRequest, subscribed(['all']), limit) : space.pull(request, limit);
+      rewrite(space, 'hot', 1, 100);
+      return chunk;
+    };
+    rewrite(space, 'hot', 5, 100);
+    expect(chunksOf(pull, 100).map((ops) => ops.map(({ op }) => op))).toEqual([['put']]);
+  }
+});
+
+test('a full chunk goes on past changes sending nothing new, and stops before a row or a drop it has yet to send', () => {
+  const space = holdingA(cloudStorage(createOf('a')));
+  const base = space.head();
+  rewrite(space, 'a1', 3);
+  space.push([{ client: 'c', id: 1, changes: [{ op: 'put', table: 'gone', row: { id: 'x' } }] }]);
+  rewrite(space, 'a1', 2);
+  rewrite(space, 'a2', 2);
+  rewrite(space, 'a1', 1);
+  const pull: Pull = (cursor, limit) => space.pull({ cookie: base, ...(cursor !== undefined && { cursor }) }, limit);
+  expect(chunksOf(pull, 1)).toEqual([[put('a', 'a1', 'v0')], [put('a', 'a2', 'v1')], [put('a', 'a1', 'v0')]]);
 });
