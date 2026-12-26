@@ -153,6 +153,18 @@ export function checkUpdated(table: SQLiteTable) {
       throw new Error(`Key column ${name}.${column.name} takes $onUpdate: a synced key identifies its row, so it cannot change on update`);
 }
 
+/** Throws, naming where they are declared, unless the tables have different names, ignoring case, as SQLite matches table names. */
+export function checkDistinct(tables: SQLiteTable[], where = '') {
+  const seen = new Map<string, string>();
+  for (const { name } of tables.map(getTableConfig)) {
+    const same = seen.get(foldCase(name));
+    if (same === name) throw new Error(`Table ${name} is declared twice${where}`);
+    if (same !== undefined)
+      throw new Error(`Table names ${same} and ${name}${where} differ only by case; table names ignore case, as in SQLite`);
+    seen.set(foldCase(name), name);
+  }
+}
+
 /**
  * Validates declared schema tables before database initialization.
  * Verifies identifier naming rules, table names unique ignoring case, primary key presence, storage
@@ -164,15 +176,11 @@ export function checkUpdated(table: SQLiteTable) {
  * @see https://sqlite.org/sessionintro.html
  */
 export function checkDeclared(tables: SQLiteTable[], { localOnly = false } = {}) {
-  const seen = new Map<string, string>();
+  checkDistinct(tables);
   for (const table of tables) {
     const { name, columns } = getTableConfig(table);
     checkName(name);
     if (name.length > tableNameChars) throw new Error(`Table name ${name}: names hold at most ${tableNameChars} characters`);
-    const same = seen.get(foldCase(name));
-    if (same === name) throw new Error(`Table ${name} is declared twice`);
-    if (same !== undefined) throw new Error(`Table names ${same} and ${name} differ only by case; table names ignore case, as in SQLite`);
-    seen.set(foldCase(name), name);
     checkPrimaryKey(table, 'synced and local-only tables must declare a primary key');
     for (const column of columns) {
       checkColumnName(name, column.name);

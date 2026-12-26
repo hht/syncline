@@ -80,9 +80,9 @@ A trigger on a synced table that raises an error when Syncline changes rows can 
 
 ### Names that differ only by case are one name
 
-Table names ignore case, as in SQLite. That holds across `schema`, `localOnly`, the schemas of shared spaces, and `retired`, on devices and in the cloud:
+Table names ignore case, as in SQLite. That holds across `schema`, `localOnly`, `cloud`, the schemas of shared spaces, and `retired`, on devices and in the cloud:
 
-- Two tables whose names differ only by case cannot both be declared.
+- Two tables whose names differ only by case cannot both be declared. A definition in `cloud` replaces the synced table of exactly its name.
 - A name that differs from a retired name only by case is that retired name, so it cannot be declared.
 - A table must be declared under the case it is stored as. Otherwise opening fails on a device, a shared space shows the failure in its `downloadError`, and the object throws in the cloud.
 - A name in `retired` matches the stored table or column whatever its case.
