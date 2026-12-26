@@ -50,6 +50,7 @@ Then pass it in `exporters`, beside the example's exporter of [requests from dev
 ## Timing
 
 - The first export runs about 60 seconds after a write (`exportDelay`). When checking by hand, wait at least that long before querying the destination.
+- Every write to a synced table of the space sets off every exporter, whichever tables it exports, and `d1Exporter` writes at least two rows to D1 on each run even when none of its tables changed. A longer `exportDelay` puts more writes in one run, so it costs less and the destination lags more.
 - A failed export retries with backoff, up to 1 hour apart.
 - One alarm starts exports for at most 10 minutes (`exportBudget`), then continues in the next. A write still running then finishes first, if it ends within 14 minutes of the alarm's start.
 - An exporter added by a deploy gets the space's full snapshot the next time that space's object starts, or on its next write.
