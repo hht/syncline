@@ -273,6 +273,8 @@ While its tables change faster than it runs, a query keeps its last result, or h
 
 The hook sets TanStack Query's `enabled`, `staleTime`, `networkMode`, `refetchOnMount`, `refetchOnWindowFocus`, `refetchOnReconnect`, `refetchInterval`, `retryOnMount`, and `persister` itself, so defaults for them in your `QueryClient` do not apply to it.
 
+A query that fails runs again as the `retry` and `retryDelay` defaults of your `QueryClient` say, 3 times unless you set them, then shows its error. A write to its tables while it waits to retry runs it at once and uses one of those retries, so writes do not put off the error. After the error, each run has every retry again.
+
 If your app saves the `QueryClient`'s cache, leave out the queries whose key starts with `'syncline'`: have `shouldDehydrateQuery` return `false` for them, and what `defaultShouldDehydrateQuery` returns for the others. The rows are already in the local database, a restarted app never reads the saved copy, and it would keep a user's rows after they sign out.
 
 ### `SynclinePause`

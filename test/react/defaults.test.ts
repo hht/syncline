@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { type DefaultOptions, dehydrate, hydrate, QueryClient } from '@tanstack/react-query';
+import { type DefaultOptions, dehydrate, hashKey, hydrate, QueryClient } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { expect, test, vi } from 'vitest';
 import { useQuery } from '../../src/react/index.ts';
@@ -12,6 +12,12 @@ import { open, render } from './test-react.ts';
 function Workbooks() {
   const { data, status } = useQuery((db) => db.select().from(workbook));
   return data ? `rows:${data.map(({ id }) => id).join()}` : status;
+}
+
+/** Shows the query's status, and runs it again when clicked. */
+function Status() {
+  const { status, refetch } = useQuery((db) => db.select().from(workbook));
+  return createElement('button', { onClick: () => void refetch(), type: 'button' }, status);
 }
 
 /** Renders Workbooks over sync under a client defaulting its queries to queries, resolving once it shows first. */
@@ -100,4 +106,81 @@ test('rows an app saved with its query cache are never shown for a database open
   hydrate(restored, JSON.parse(JSON.stringify(dehydrate(client))) as ReturnType<typeof dehydrate>);
   expect(restored.getQueryCache().getAll()).toHaveLength(1);
   expect(await restored.fetchQuery(await started('second'))).toEqual([{ id: 'second' }]);
+});
+
+test.for([
+  { retry: undefined, runs: 4 },
+  { retry: 1, runs: 2 },
+  { retry: false, runs: 1 },
+  { retry: (failures: number) => failures < 2, runs: 3 },
+] as const)(
+  'a useQuery that keeps failing while writes keep coming shows its error after as many runs as retry $retry gives it',
+  async ({ retry, runs }) => {
+    let ran = 0;
+    const sync = open('app', () => {
+      ran += 1;
+      throw new Error('engine failed');
+    });
+    const queryKeyHashFn = (key: readonly unknown[]) => `app ${hashKey(key)}`;
+    const queries = { ...(retry !== undefined && { retry }), retryDelay: 60_000, queryKeyHashFn };
+    const client = new QueryClient({ defaultOptions: { queries } });
+    const { text, unmount } = render(client, sync, createElement(Workbooks));
+    await vi.waitFor(() => expect(ran).toBe(1));
+    // Each write runs the query again before TanStack retries it
+    for (let written = 1; written < runs; written += 1) {
+      await quiet();
+      expect(text()).toBe('pending');
+      await sync.write((tx) => tx.insert(workbook).values({ id: `w${written}` }));
+      await vi.waitFor(() => expect(ran).toBe(written + 1));
+    }
+    await vi.waitFor(() => expect(text()).toBe('error'));
+    // Reset, as an app trying again does, it has every retry again
+    void client.resetQueries();
+    await vi.waitFor(() => expect(ran).toBe(runs + 1));
+    await quiet();
+    expect(text()).toBe(runs === 1 ? 'error' : 'pending');
+    unmount();
+  },
+);
+
+test('a useQuery has every retry again once it ran, or once it showed its error and is run again', async () => {
+  let failures = 0;
+  let ran = 0;
+  const sync = open('app', () => {
+    ran += 1;
+    if (failures === 0) return;
+    failures -= 1;
+    throw new Error('engine failed');
+  });
+  const client = new QueryClient();
+  client.setQueryDefaults([], { retry: 1, retryDelay: 100 });
+  const rendered = render(client, sync, createElement(Status));
+  await vi.waitFor(() => expect(rendered.text()).toBe('success'));
+  /** Writes, cutting the retry the run before waits for, if it failed; resolves once the run it causes ended. */
+  const write = async (id: string) => {
+    const before = ran;
+    await sync.write((tx) => tx.insert(workbook).values({ id }));
+    await vi.waitFor(() => expect(ran).toBe(before + 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  failures = 1;
+  await write('w1');
+  await write('w2');
+  // Counting the failure before w2 ran, this one would show
+  failures = 1;
+  await write('w3');
+  expect(rendered.text()).toBe('success');
+  await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+  for (const again of [() => rendered.click(), () => write('later')]) {
+    failures = 2;
+    await write(`${again} 1`);
+    await write(`${again} 2`);
+    await vi.waitFor(() => expect(rendered.text()).toBe('error'));
+    failures = 1;
+    const before = ran;
+    await again();
+    await vi.waitFor(() => expect(ran).toBe(before + 2));
+    await vi.waitFor(() => expect(rendered.text()).toBe('success'));
+  }
+  rendered.unmount();
 });

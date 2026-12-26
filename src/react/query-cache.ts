@@ -1,4 +1,4 @@
-import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { type DefaultError, hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
 
 /**
@@ -42,6 +42,35 @@ const known = (sync: Syncline) => {
 const isAffected = (tables: ReadonlySet<string> | undefined, changed: ReadonlySet<string>) =>
   !tables || [...tables].some((table) => changed.has(table));
 
+/** Per query a change cut the retries of: the failures of the fetches cut in a row, and how often it had landed by then. */
+const cut = new WeakMap<Query, { failures: number; landed: number }>();
+
+/** How often a fetch of the query ended, with rows or with an error. */
+const landings = ({ state }: Query) => state.dataUpdateCount + state.errorUpdateCount;
+
+/** Failures of the fetches changes cut since the query last landed. */
+const cutFailures = (query: Query) => {
+  const last = cut.get(query);
+  return last?.landed === landings(query) ? last.failures : 0;
+};
+
+/**
+ * The `retry` of the app's QueryClient for the query of `queryKey`, counting the failures of the fetches changes cut too: TanStack counts
+ * from the start of a fetch, and each change starts another, so a query that fails while writes keep coming would never show its error.
+ * @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-core/src/retryer.ts
+ */
+export function retryAcrossChanges(client: QueryClient, queryKey: QueryKey) {
+  return (count: number, error: DefaultError) => {
+    const { retry = 3, queryHash } = client.defaultQueryOptions({ queryKey });
+    const query = client.getQueryCache().get(queryHash);
+    const failures = count + (query ? cutFailures(query) : 0);
+    const again = typeof retry === 'function' ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
+    // The error shows now, and a run after it, such as the user trying again, has every retry
+    if (!again && query) cut.delete(query);
+    return again;
+  };
+}
+
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.
  *
@@ -60,6 +89,9 @@ export function invalidateOnChange(client: QueryClient, sync: Syncline) {
         .getQueryCache()
         .findAll({ queryKey, predicate: ({ queryKey: [, , sql] }) => isAffected(known(sync).get(String(sql)), changed) }),
     );
+    for (const query of affected)
+      if (query.state.fetchStatus !== 'idle')
+        cut.set(query, { failures: cutFailures(query) + query.state.fetchFailureCount, landed: landings(query) });
     const predicate = (query: Query) => affected.has(query);
     void client.cancelQueries({ predicate }).then(() => client.invalidateQueries({ predicate }));
   });
