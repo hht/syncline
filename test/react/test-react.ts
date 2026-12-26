@@ -1,6 +1,6 @@
 import { type QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactNode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { offline, type SyncStatus } from '../../src/expo/status.ts';
 import { syncline } from '../../src/expo/syncline.ts';
@@ -106,4 +106,10 @@ export function render(client: QueryClient, database: ReturnType<typeof open> | 
     root.render(createElement(QueryClientProvider, { client }, createElement(SynclineProvider, { value: shown }, content)));
   show(database);
   return { text: () => container.textContent, errors, show, unmount: () => root.unmount() };
+}
+
+/** Calls settled once the effects of the render it is part of have run, those of the siblings before it included. */
+export function Settled({ settled }: { settled?: (() => void) | undefined }) {
+  useEffect(() => settled?.(), [settled]);
+  return null;
 }

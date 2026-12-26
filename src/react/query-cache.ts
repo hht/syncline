@@ -1,4 +1,4 @@
-import { hashKey, type Query, type QueryClient } from '@tanstack/react-query';
+import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
 
 /**
@@ -150,6 +150,18 @@ export function queryOptions<T>(sync: Syncline, query: PromiseLike<T> & { toSQL(
     // Queries run locally without network dependency; networkMode always avoids stalling when offline.
     networkMode: 'always' as const,
   };
+}
+
+/**
+ * Runs the cached query of options if its rows are invalidated, by a change while its observers were disabled or by its last run
+ * failing, joining its run in flight, if any. A query without rows is left alone: it is never disabled, so the change itself ran it.
+ */
+export function runIfChanged(client: QueryClient, options: { queryKey: QueryKey }) {
+  const query = client.getQueryCache().get(client.defaultQueryOptions(options).queryHash);
+  // Not query.isStale(), which reads the result each observer computed while disabled: never stale. Not client.fetchQuery(), which turns
+  // off the query's retries.
+  // @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-core/src/query.ts (isStale)
+  if (query?.state.isInvalidated && query.state.data !== undefined) query.fetch().catch(() => undefined); // Its observers hold the error
 }
 
 /** Removes a database's cached queries, as when it is no longer provided. */

@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest';
 import type { Database } from '../../src/expo/syncline.ts';
 import { SynclinePause, useQuery } from '../../src/react/index.ts';
 import { workbook } from '../support/test-schema.ts';
-import { holder, open, render } from './test-react.ts';
+import { holder, open, render, Settled } from './test-react.ts';
 
 // Verifies SynclinePause: the queries below a paused one keep their rows and wait, and on resuming run only if a write reached them.
 
@@ -20,7 +20,7 @@ function Workbooks({ shown }: { shown: string[] }) {
 /**
  * Renders Workbooks under an outer and an inner pause, paused as outer and inner say, over a database holding the workbook w1 and
  * counting the queries it runs and invoking queried once each has read its rows; show renders again with the pauses given, resolving
- * once Workbooks has rendered again.
+ * once their effects have run.
  */
 async function mount(outer: boolean, inner: boolean, queried: () => void | Promise<void> = () => undefined) {
   const ran = { runs: 0 };
@@ -31,15 +31,17 @@ async function mount(outer: boolean, inner: boolean, queried: () => void | Promi
   await sync.write((tx) => tx.insert(workbook).values({ id: 'w1' }));
   const client = new QueryClient();
   const shown: string[] = [];
-  const content = (paused: boolean, nested: boolean) =>
-    createElement(SynclinePause, { paused }, createElement(SynclinePause, { paused: nested }, createElement(Workbooks, { shown })));
+  const content = (paused: boolean, nested: boolean, settled?: () => void) => [
+    createElement(
+      SynclinePause,
+      { key: 'pause', paused },
+      createElement(SynclinePause, { paused: nested }, createElement(Workbooks, { shown })),
+    ),
+    createElement(Settled, { key: 'settled', settled }),
+  ];
   const rendered = render(client, sync, content(outer, inner));
   await vi.waitFor(() => expect(rendered.text()).toBe('rows:w1'));
-  const show = async (paused: boolean, nested = false) => {
-    const before = shown.length;
-    rendered.show(sync, content(paused, nested));
-    await vi.waitFor(() => expect(shown.length).toBeGreaterThan(before));
-  };
+  const show = (paused: boolean, nested = false) => new Promise<void>((settled) => rendered.show(sync, content(paused, nested, settled)));
   /** Writes the workbook id, resolving once its change has reached the cached query. */
   const write = async (id: string) => {
     await sync.write((tx) => tx.insert(workbook).values({ id }));

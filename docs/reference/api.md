@@ -273,7 +273,7 @@ The hook sets TanStack Query's `enabled` itself, so an `enabled` default in your
 
 `<SynclinePause paused={covered}>` pauses the `useQuery` hooks below it while `paused` is `true`, such as on a screen another screen covers. A paused query keeps its result. Writes do not run it or re-render it, unless an unpaused `useQuery` elsewhere runs the same query.
 
-When `paused` turns `false`, each query whose tables changed while paused runs once. The others do not run. A query with no result yet runs once even while paused. A query mounted while paused shows its cached result as it is until `paused` turns `false`. Inside a paused `SynclinePause`, every nested one is paused too.
+When `paused` turns `false`, each query whose tables changed while paused runs once. The others do not run. A query with no result yet runs once even while paused. A query mounted while paused shows its cached result as it is until `paused` turns `false`. Inside a paused `SynclinePause`, every nested one is paused too. Changing `paused` does not re-render the hooks by itself. The result's `isEnabled` turns `false` only at the first write while paused, which re-renders a component that reads it, spreads the whole result, or reads nothing from it.
 
 ### `useSyncline()`
 

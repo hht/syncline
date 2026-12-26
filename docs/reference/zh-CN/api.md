@@ -275,7 +275,7 @@ function useNotes() {
 
 `<SynclinePause paused={covered}>` 在 `paused` 为 `true` 时暂停它下面的 `useQuery`，比如被另一个页面盖住的页面。暂停的查询保留它的结果。写入不会让它重新执行，也不会让它重新渲染，除非别处有未暂停的 `useQuery` 执行同一个查询。
 
-`paused` 变回 `false` 时，它读的表在暂停期间改动过的查询各执行一次，其余的不执行。还没有结果的查询即使在暂停中也会执行一次。在暂停中挂载的查询按原样显示缓存的结果，直到 `paused` 变回 `false`。在暂停的 `SynclinePause` 里面，嵌套的每一个都处于暂停。
+`paused` 变回 `false` 时，它读的表在暂停期间改动过的查询各执行一次，其余的不执行。还没有结果的查询即使在暂停中也会执行一次。在暂停中挂载的查询按原样显示缓存的结果，直到 `paused` 变回 `false`。在暂停的 `SynclinePause` 里面，嵌套的每一个都处于暂停。切换 `paused` 本身不会让这些 hook 重新渲染。结果里的 `isEnabled` 要到暂停中的第一次写入才变成 `false`，读取它、展开整个结果、或完全不读结果的组件这时会重新渲染一次。
 
 ### `useSyncline()`
 
