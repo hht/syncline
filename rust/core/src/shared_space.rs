@@ -81,6 +81,21 @@ pub struct SharedSpace {
     stale: bool,
 }
 
+/// Creates the tables and missing columns, reporting the tables as changed if any was: a query that ran before failed for the missing
+/// one, and no row need ever arrive to run it again.
+fn define(host: &mut Host<'_>, declared: &[Table]) -> Result<(), Error> {
+    let (db, effects) = parts(host);
+    let schema = || db.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0));
+    let before = schema()?;
+    tables::define(db, declared, &[])?;
+    if schema()? != before {
+        for table in declared {
+            effects.touch(&table.name);
+        }
+    }
+    Ok(())
+}
+
 impl SharedSpace {
     /// Creates a shared space with name (scopes cookies and staged chunks in database) and synced tables. Cookie and pull requests can be inspected before open; intake requires open.
     #[must_use]
@@ -120,7 +135,7 @@ impl SharedSpace {
         }
         // Before creating tables, as the private space does: a column added for a refused reference would refuse the corrected one
         refuse_parents(&self.tables)?;
-        tables::define(db, &self.tables, &[])?;
+        define(host, &self.tables)?;
         let synced = SyncedTables::new(db, &self.tables, &self.name, retired)?;
         let names: Vec<String> = synced.declaration().keys().cloned().collect();
         self.synced = Some(synced);

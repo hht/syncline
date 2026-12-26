@@ -65,3 +65,22 @@ test('shared space switching owner, then failing to open: a table it declared la
   await expect(switched.opened()).rejects.toThrow('type of crayon.id changed');
   expect(holding(storage)).toEqual([]);
 });
+
+test('opening a shared space tells of its tables when it creates or alters one, so a query that failed for want of it runs again, and only then', async () => {
+  const storage = deviceStorage(createWorkbook);
+  /** Tables opening the space with `declared` in a new start of the app tells of. */
+  const open = async (declared: Parameters<Device['shared']>[1]) => {
+    const device = new Device(storage, tables, { owner: 'alice' });
+    const heard = new Set<string>();
+    device.onChange((changed) => {
+      for (const table of changed) heard.add(table);
+    });
+    device.shared('cabinet', declared);
+    await device.tablesOf('SELECT id FROM project');
+    device.close();
+    return [...heard];
+  };
+  expect(await open([project])).toEqual(['project']);
+  expect(await open([project])).toEqual([]);
+  expect(await open([sqliteTable('project', { id: text().primaryKey(), title: text(), rank: integer() })])).toEqual(['project']);
+});
