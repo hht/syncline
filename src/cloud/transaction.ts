@@ -92,7 +92,7 @@ function wellFormed(table: SQLiteTable, row: Record<string, unknown>) {
   if (issues.length > 0) throw new ValidationError(getTableConfig(table).name, issues);
 }
 
-/** Identifies row location: table name, caller-provided primary key (for deletions), fields selecting the stored key, and Drizzle where condition. */
+/** Identifies row location: table name, caller-provided primary key (which names no row if expression is true), fields selecting the stored key, and Drizzle where condition. */
 function locate(table: SQLiteTable, value: Record<string, unknown>) {
   const columns = primaryKey(table);
   const { name } = getTableConfig(table);
@@ -106,6 +106,10 @@ function locate(table: SQLiteTable, value: Record<string, unknown>) {
   const expression = columns.some(([field, column]) => is(value[field], SQL) || is(key[column.name], SQL));
   return { name, key, stored, expression, where: and(...columns.map(([field, column]) => eq(column, value[field]))) };
 }
+
+/** Primary keys, as stored, of the existing rows a write locates. */
+const existing = (db: Database, table: SQLiteTable, { stored, where }: ReturnType<typeof locate>): Key[] =>
+  db.select(stored).from(table).where(where).all();
 
 /** A write statement of one row, run as it is or with RETURNING. */
 type Write = { run(): unknown; returning(fields: Record<string, SQL>): { all(): Record<string, unknown>[] } };
@@ -219,9 +223,9 @@ function closable(tx: Transaction) {
 /**
  * Reports touched table names and primary keys to changed on insert and update (for the cloud to record modified rows).
  *
- * Reported keys are the given keys mapped to their stored values, or read back by RETURNING when a key is an SQL expression, ensuring touched
+ * Reported keys are the given keys mapped to their stored values, or read from the rows when a key is an SQL expression, ensuring touched
  * rows are recorded identically to pushed device mutations.
- * Deletions are batched in pending until the next read/write or until flush is called, then passed to deleting as an array per table
+ * Deletions are batched in pending until the next read/write, a delete whose key is an SQL expression, or until flush is called, then passed to deleting as an array per table
  * (for cascading deletes and commit recording).
  * When deleting handles the batch, it returns true; otherwise rows are deleted individually here.
  * After close is called, every tx method throws.
@@ -240,10 +244,10 @@ export function transaction(
   },
 ): { tx: Transaction; flush: () => void; close: () => void } {
   /** Passes the stored primary key of an existing row to before. */
-  const prior = (table: SQLiteTable, { name, stored, where }: ReturnType<typeof locate>) => {
+  const prior = (table: SQLiteTable, located: ReturnType<typeof locate>) => {
     if (!before) return;
-    const [row] = db.select(stored).from(table).where(where).all();
-    if (row) before(name, row);
+    const [row] = existing(db, table, located);
+    if (row) before(located.name, row);
   };
   /** Writes a row that may exist (upsert, update): records its prior state, then writes it with the statement `of` makes. */
   const rewrite = (table: SQLiteTable, row: Record<string, unknown>, of: (located: ReturnType<typeof locate>) => Write) => {
@@ -259,7 +263,10 @@ export function transaction(
     for (const [table, values] of pending) {
       const deleted = deleting(
         getTableConfig(table).name,
-        values.map((value) => locate(table, value).key),
+        values.flatMap((value) => {
+          const located = locate(table, value);
+          return located.expression ? existing(db, table, located) : [located.key];
+        }),
       );
       if (!deleted) for (const value of values) db.delete(table).where(locate(table, value).where).run();
     }
@@ -284,9 +291,11 @@ export function transaction(
       rewrite(table, row, ({ where }) => db.update(table).set(changes(table, row)).where(where)),
     delete: (table: SQLiteTable, key: Record<string, unknown>) => {
       // Enforces complete primary keys immediately on call (locate throws if incomplete), refuses a key no row can hold as writes do rather than deleting nothing, and copies the key fields so later mutations of the caller object do not affect queued deletions.
-      locate(table, key);
+      const { expression } = locate(table, key);
       const fields = Object.fromEntries(primaryKey(table).map(([field]) => [field, key[field]]));
       wellFormed(table, fields);
+      // An expression can read rows, so the deletions before this one run first, as they do before every other write.
+      if (expression) flush();
       if (!pending.has(table)) pending.set(table, []);
       pending.get(table)?.push(fields);
     },
