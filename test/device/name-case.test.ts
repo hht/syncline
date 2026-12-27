@@ -180,48 +180,27 @@ test.for(['later', 'while it downloads'])(
   },
 );
 
-/** One release keeps `item` for local-only use, holding the row `mine`, and the next retires it. */
-async function keptThenRetired(storage: ReturnType<typeof deviceStorage>) {
+test('retiring a table keeps its local-only rows, though a space once held it under another case and another took it since', async () => {
+  const { storage, device } = await takenAgain();
+  device.close();
   const local = new Device(storage, tables, { owner: 'alice', localOnly: [item] });
   await local.write(async (execute) => execute("INSERT INTO item (id) VALUES ('mine')", []));
   local.close();
   new Device(storage, tables, { owner: 'alice', retired: ['item'] }).close();
-}
-
-test('retiring a table keeps its local-only rows, though a space once held it under another case and another took it since', async () => {
-  const { storage, device } = await takenAgain();
-  device.close();
-  await keptThenRetired(storage);
   expect(ids(storage, 'item')).toEqual(['mine']);
 });
 
-// Releases to v0.20.0 kept a record under each case, as inserted here
-test('of a table recorded under two cases, retiring keeps the local-only rows, and an owner switch of one space the download of the other', async () => {
+test('an owner switch of one of two spaces v0.20.0 left recording a table leaves the download of the other', async () => {
   const { storage, open, device, cabinet } = await takenAgain();
   expect(await cabinet.receive({ base: null, next: 'second chunk', patch: [clear, put('item', 'i1')] })).toBe(true);
   device.close();
-  const second = "INSERT INTO _syncline_declared (space, name) VALUES ('attic', 'Item')";
-  storage.sql.exec(second);
+  storage.sql.exec("INSERT INTO _syncline_declared (space, name) VALUES ('attic', 'Item')");
   const switched = open();
   await switched.shared('attic', [project], 'public').opened();
   const resumed = switched.shared('cabinet', [item], 'admin');
   await resumed.opened();
   expect(await resumed.receive({ base: null, cursor: 'second chunk', cookie, lmids: {}, patch: [put('item', 'i2')] })).toBe(true);
   expect(ids(storage, 'item')).toEqual(['i1', 'i2']);
-  switched.close();
-  storage.sql.exec("DELETE FROM _syncline_declared WHERE space = 'attic'");
-  storage.sql.exec(second);
-  await keptThenRetired(storage);
-  expect(ids(storage, 'item')).toContain('mine');
-});
-
-test('a table turned local-only leaves nothing of a download a space had begun of it under another case', async () => {
-  const { storage, device } = await withDrawer();
-  await device.shared('attic', [Item], 'admin').receive({ base: null, next: 'more', patch: [clear, put('Item', 'i1')] });
-  device.close();
-  storage.sql.exec('DROP TABLE Item');
-  new Device(storage, tables, { owner: 'alice', localOnly: [item] }).close();
-  expect(storage.sql.exec("SELECT name FROM sqlite_schema WHERE name LIKE '%shadow_item'").toArray()).toEqual([]);
 });
 
 test('a shared space switching owner and declaring under another case a table of the app leaves its rows', async () => {

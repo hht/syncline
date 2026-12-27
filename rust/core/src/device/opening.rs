@@ -11,7 +11,6 @@ use crate::evolution::{foreign, redeclare, retire, returning, wipe};
 use crate::internal;
 use crate::owner;
 use crate::recorder::Recorder;
-use crate::shadow_tables::drop_shadow;
 use crate::stage::Stage;
 use crate::synced_tables::SyncedTables;
 use crate::upload_queue::UploadQueue;
@@ -116,12 +115,9 @@ impl Device {
             for name in &foreign {
                 wipe(db, &mut device.effects, name)?;
             }
-            // Local-only tables belong to no space, whatever case one recorded it under: a space that synced one treats it as returning when
-            // it takes it back
+            // Local-only tables belong to no space: a space that synced one treats it as returning when it takes it back
             for name in &device.local_only {
-                db.execute("DELETE FROM _syncline_declared WHERE name = ? COLLATE NOCASE", [name])?;
-                // With the record, as only it leads a switch of the space's owner to the rows of a partial pull
-                drop_shadow(db, name)?;
+                db.execute("DELETE FROM _syncline_declared WHERE name = ?", [name])?;
             }
             // Runs after pending writes are reverted, so wiping returning tables leaves them to replay after the refetch lands
             let back = redeclare(db, &mut device.effects, "", &names)?;
