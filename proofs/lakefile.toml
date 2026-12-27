@@ -1,0 +1,17 @@
+name = "proofs"
+defaultTargets = ["Thm", "difftest"]
+
+# Executable definitions the code implements
+[[lean_lib]]
+name = "Spec"
+globs = ["Spec.+"]
+
+# Theorems: the rules of each definition. Every file is built, imported or not, so none goes unchecked
+[[lean_lib]]
+name = "Thm"
+globs = ["Thm.+"]
+
+# Differential testing: the definitions on JSON lines
+[[lean_exe]]
+name = "difftest"
+root = "DiffTest.Main"

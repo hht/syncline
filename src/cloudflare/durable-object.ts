@@ -14,7 +14,8 @@ import { schemaConflict, tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader, spaceHeader, versionRejected } from './forward.ts';
-import { isSocket, schemaFingerprintOf } from './requests.ts';
+import { ignoreNativeReferences } from './native-references.ts';
+import { isSocket, schemaFingerprintOf, textWithin } from './requests.ts';
 import { type Chore, reserved } from './schedule.ts';
 import { ScheduledObject } from './scheduled-object.ts';
 import { Upkeep } from './upkeep.ts';
@@ -86,20 +87,6 @@ export type Features = {
   };
 };
 
-/** Reads request body up to limit bytes, returning undefined if limit is exceeded. */
-async function textWithin(request: Request, limit: number) {
-  if (!request.body) return '';
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let text = '';
-  for await (const chunk of request.body) {
-    bytes += chunk.byteLength;
-    if (bytes > limit) return undefined;
-    text += decoder.decode(chunk, { stream: true });
-  }
-  return text + decoder.decode();
-}
-
 /**
  * Base Durable Object for a private space (core without pluggable features; integrators subclass {@link SynclineSpace}):
  * connects Worker requests and hibernatable WebSockets to {@link Server}; subclasses pass the synced tables.
@@ -139,7 +126,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       reserved,
       events: this.#events,
     });
-    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables);
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, undefined, () => ignoreNativeReferences(ctx, tables));
     this.#space = new Space(storage, tables, { validation, events, retired, readOnly, checksum });
     this.#server = new Server(ctx, this.#space, undefined, events, limits);
     const query = queryOf(storage);

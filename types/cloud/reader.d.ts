@@ -13,7 +13,7 @@ import { type Budget, type Visible } from './read-step.ts';
  * round 1 of incremental pulls incorporates requested range pull bounds, dropping and scanning only requested key intervals (following checksum mismatches);
  * tail walking steps from tail version to head, skipping entries covered by the round's scan set;
  * if tables enter sync while chasing head, opens another round with watermark advancing to head.
- * Halts when budget is reached (row reads, including skipped entries, or serialized characters), advancing even if 0 rows qualify.
+ * Halts when budget is reached (row reads, including skipped entries, or serialized characters, past which it still skips entries sending nothing), advancing even if 0 rows qualify.
  * Position travels with the cursor without cloud storage; cursors referencing off-history cookies
  * (due to point-in-time recovery, log truncation, or shared space rebuild) fail recognition, allowing callers to full-pull or reset.
  * Shared spaces restrict visibility to subscribed buckets (Visible): scanning proceeds lane by lane (emitting current values per bucket),

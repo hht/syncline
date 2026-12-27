@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sharedWriteRows } from '../../src/cloud/limits.ts';
-import { account, cloudflare, untilJson, withWorker } from './deploy.ts';
+import { account, cloudflare, namespaceOf, untilJson, withWorker } from './deploy.ts';
 
 /**
  * Probes the CPU consumption of shared space server writes on live Cloudflare: each modified bucket records 1 to 2 row count updates, peaking when changes distribute across distinct buckets;
@@ -15,6 +15,7 @@ import { account, cloudflare, untilJson, withWorker } from './deploy.ts';
 
 const rows = Number(process.argv[2] ?? sharedWriteRows);
 const space = randomUUID();
+const accountId = account();
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** DO invocation metrics grouped by second, object, and type; CPU and wall-clock times are in microseconds. */
@@ -25,15 +26,15 @@ type Invocation = {
 };
 
 /**
- * Queries account DO invocations since since using the active wrangler authentication token.
+ * Queries DO invocations of `namespaces` since since using the active wrangler authentication token.
  * Avoids filtering by Worker name because analytics records scriptName as __unknown__ for these calls.
  */
-async function invocations(account: string, since: string) {
+async function invocations(account: string, namespaces: string[], since: string) {
   const body = await cloudflare('/graphql', {
-    query: `query($a: String!, $since: Time!) { viewer { accounts(filter: { accountTag: $a }) {
-      durableObjectsInvocationsAdaptiveGroups(limit: 5000, filter: { datetime_geq: $since }, orderBy: [datetime_ASC]) {
+    query: `query($a: String!, $n: [String!], $since: Time!) { viewer { accounts(filter: { accountTag: $a }) {
+      durableObjectsInvocationsAdaptiveGroups(limit: 5000, filter: { datetime_geq: $since, namespaceId_in: $n }, orderBy: [datetime_ASC]) {
         sum { requests } dimensions { datetime namespaceId objectId type } quantiles { cpuTimeP999 wallTimeP50 } } } } }`,
-    variables: { a: account, since },
+    variables: { a: account, n: namespaces, since },
   });
   const data = body.data as { viewer: { accounts: { durableObjectsInvocationsAdaptiveGroups: Invocation[] }[] } } | undefined;
   if (!data) throw new Error(`GraphQL analytics error: ${JSON.stringify(body.errors)}`);
@@ -47,10 +48,10 @@ const heavy = (group: Invocation) => group.quantiles.cpuTimeP999 >= 100_000;
  * Polls GraphQL analytics once per minute until all three writes appear (up to 20 minutes),
  * absorbing the 7 to 13 minute ingestion delay across broadcast and shared space DO invocations.
  */
-async function settled(account: string, since: string) {
+async function settled(account: string, namespaces: string[], since: string) {
   for (let tries = 0; tries < 20; tries += 1) {
     await sleep(60_000);
-    const groups = await invocations(account, since);
+    const groups = await invocations(account, namespaces, since);
     console.log(`  analytics: recorded ${groups.reduce((sum, group) => sum + group.sum.requests, 0)} DO invocations`);
     if (groups.filter(heavy).length >= 3) return groups;
   }
@@ -67,15 +68,16 @@ function report(groups: Invocation[]) {
   console.log(`Total DO invocations: ${groups.reduce((sum, group) => sum + group.sum.requests, 0)}`);
 }
 
-const accountId = account();
 const since = new Date().toISOString();
-await withWorker('shared-wrangler.jsonc', async ({ secret, url }) => {
+await withWorker('shared-wrangler.jsonc', async ({ name, secret, url }) => {
   const target = (path: string, query: Record<string, string> = {}) => `${url}${path}?${new URLSearchParams({ space, secret, ...query })}`;
   // Initial space opening schedules bucket row counting via alarm, completing immediately on empty tables.
   for (let waited = 0; !(await untilJson(target('/counted'))); waited += 1) {
     if (waited === 30) throw new Error('Bucket row counting did not finish within 60 seconds');
     await sleep(2000);
   }
+  // Before the writes, so failing to find one costs none
+  const namespaces = await Promise.all(['ProbeShared', 'ProbeBroadcast'].map((each) => namespaceOf(accountId, name, each)));
   for (const kind of ['spread', 'move', 'same']) {
     const startedAt = performance.now();
     const at = new Date().toISOString().slice(11, 19);
@@ -88,5 +90,5 @@ await withWorker('shared-wrangler.jsonc', async ({ secret, url }) => {
     // Spaces writes apart so timestamps remain distinct in analytics.
     await sleep(10_000);
   }
-  report(await settled(accountId, since));
+  report(await settled(accountId, namespaces, since));
 });

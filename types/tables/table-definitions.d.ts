@@ -39,7 +39,7 @@ export declare function checkReserved(tables: SQLiteTable[]): void;
 /**
  * Initializes cloud tables and returns deferred index creation statements for background upkeep.
  * Creates WITHOUT ROWID tables, adds missing columns, and creates foreign key and bucket indexes; `bucketIndexes` gets each table once it
- * exists, with the names of the indexes already built.
+ * exists, with the names of the indexes already built. `checked` runs once the declarations passed their checks, before any write.
  */
-export declare function defineTables(storage: Storage, tables: SQLiteTable[], syncedTables?: SQLiteTable[], bucketIndexes?: (table: string, built: ReadonlySet<string>) => Index[]): string[];
+export declare function defineTables(storage: Storage, tables: SQLiteTable[], syncedTables?: SQLiteTable[], bucketIndexes?: (table: string, built: ReadonlySet<string>) => Index[], checked?: () => void): string[];
 //# sourceMappingURL=table-definitions.d.ts.map

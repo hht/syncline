@@ -115,7 +115,7 @@ Syncline 在每次连接尝试前调用 `token`，除每次尝试的第一个下
 | `name` | 数据库名。 |
 | `db` | 用于读取的 Drizzle 数据库。它不能写入：请用 `write`。原始 SQL 按数组读取行，用 `db.values(query)` 或 `db.all(query, 'arrays')`；按对象读取行会抛错，关系查询 `db.query` 不可用。`tx` 也一样。 |
 | [`write(body)`](#writebody) | 在事务中执行一次本地写入。 |
-| `onChange(listener)` | 同步表或仅本地表改变后，以这些表的名字（`ReadonlySet<string>`）调用 `listener`。返回一个移除该监听器的函数。你的触发器写的表有[例外](limits.md#需要知道的事)。 |
+| `onChange(listener)` | 同步表或仅本地表改变后，以这些表的名字（`ReadonlySet<string>`）调用 `listener`；打开共享空间时新建或改动了它的任何一张表，也会以它全部表的名字调用。返回一个移除该监听器的函数。你的触发器写的表有[例外](limits.md#需要知道的事)。 |
 | `tablesOf(sql)` | 不执行查询，解析为它读取的表名。 |
 | [`waitForReady()`](#waitforready) | 数据库打开后解析。 |
 | `status()` | 当前的 [`SyncStatus`](#syncstatus)。 |
@@ -274,6 +274,8 @@ function useNotes() {
 它读的表改动得比它执行得还快时，查询保持上一次的结果，还没有结果的就一直没有。改动停下后，它会显示最新的行。
 
 这个 hook 自己设置 TanStack Query 的 `enabled`、`staleTime`、`networkMode`、`refetchOnMount`、`refetchOnWindowFocus`、`refetchOnReconnect`、`refetchInterval`、`retryOnMount` 和 `persister`，所以 `QueryClient` 里它们的默认值对它不起作用。
+
+查询失败后会按 `QueryClient` 默认值里的 `retry` 和 `retryDelay` 重新执行，不设置时重试 3 次，之后给出错误。这期间写入会让它重新执行，但不用掉重试次数，也不会让错误比没有写入时更早出现。如果该重试时正在执行写入触发的那一次，错误可能晚几秒出现；写入和查询执行得差不多快时会晚很多，写入更快时则一直不出现。执行成功或给出错误之后，下一次写入会让它重新执行，并重新拥有全部重试次数；应用重新获得焦点、组件重新挂载和 `refetch()` 也一样。没有数据的查询在重试期间不显示错误。
 
 如果应用会保存 `QueryClient` 的缓存，要排除键以 `'syncline'` 开头的查询：让 `shouldDehydrateQuery` 对它们返回 `false`，对其他查询返回 `defaultShouldDehydrateQuery` 的结果。这些行已经在本地数据库里，重启后的应用也不会读取保存的那份，而且用户退出登录后它还会留着该用户的行。
 

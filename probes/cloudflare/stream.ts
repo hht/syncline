@@ -6,7 +6,7 @@ import { untilJson, withWorker, wranglerBin } from './deploy.ts';
 
 /**
  * Probes, on live Cloudflare, what a streamed pull costs against one request per chunk: chunks of about 1,000,000 characters read
- * from a Durable Object one request each (today's pulls, from the object and from Workers Cache), as one stream from the object (a
+ * from a Durable Object one request each (pulls before they streamed, from the object and from Workers Cache), as one stream from the object (a
  * private space), and as one stream the entry Worker chains from cached chunks (a shared space). Also whether a stream the reader stops
  * reading stops the object producing, whether other requests run meanwhile, whether a cancelled stream stops it, and what the platform
  * bills each kind of request in CPU. Deploys stream-worker.ts (via deploy.ts) and deletes it when finished; writes about 200,000 rows.
@@ -133,7 +133,7 @@ function chunk(url: string) {
   });
 }
 
-/** Reads every chunk one request at a time, as devices pull today. */
+/** Reads every chunk one request at a time, as devices pulled before pulls streamed. */
 async function oneByOne(base: string) {
   const started = performance.now();
   let wire = 0;

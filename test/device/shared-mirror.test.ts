@@ -257,8 +257,9 @@ test('hinted version nonexistent on cloud (spoofed, unreachable target): pull re
 
 test('space rebuilt mid-full-download: new space rejects old position, redownloads from scratch, leaving no stale rows', async () => {
   const { space, cabinet, publish, projects } = setup();
-  // No chunk boundary yet: full sync scans from version 0, stages this chunk to follow up with incremental sync after scanning p1
+  // The chunk holds p1 alone, so it is staged with p2 left to pull
   publish('p1');
+  publish('p2');
   expect(await cabinet.receive(pullOne(space, cabinet.pullRequest()))).toBe(true);
   expect(cabinet.staging()).toBe(true);
   const rebuilt = new Space(cloudStorage(createProject), [project], { shared: { buckets } });

@@ -91,8 +91,9 @@ Details for [Models and model checking](model.md): intentionally injecting any o
 - Record queried head version during catch-up into shard known version (`MCFanout`: S2; resident devices miss the swallowed round)
 - Pulls after receiving hints omit floor (`MCFanout`: `NoWastedPull`)
 - Versions without keys (rule changes, rebuilds) not treated as "too many" (`MCFanout`: `Covers`)
-- Send empty catch-up chained onto device cookie when head version cannot be queried (`MCFanout`: `Covers`)
+- Send empty catch-up chained onto device cookie when head version cannot be queried (`MCFanoutLive`: `CatchesUp`)
 - Shard acknowledgments adopt head instead of reverting to persisted version after shared space actor restart (`MCFanout`: S2)
+- Not reported: rows sent to a connection that does not hold everything before the round (`base > cThrough` removed from `PushAll`). It takes three writes and four faults, past what exhaustive search finishes, and 126,000 random walks of 80 steps did not meet it. The rule is proven instead (`proofs/Thm/Push/Rules.lean`), and `test/cloud/broadcast-random.test.ts` fails without it.
 - Tokens never expire (`Expire` removed; `MCFanoutLate`: `CatchesUp`; a round the fanout gave up on reaches the shard after a reset, moves its known version back, and the hint it pushes to a device whose catch-up was lost names a version the device then holds, so nothing tells it about the latest)
 
 ## Schedule (`Schedule.tla`)

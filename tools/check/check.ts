@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { clangFirst, wasmCompilers, wasmTarget } from '../../rust/wasm/build.mjs';
 import { changedFiles } from './changed-files.ts';
@@ -81,8 +81,26 @@ const wasm = (output: 'node' | 'coverage' | 'web') => runTool(root, process.exec
 // Tests (vitest defaults to cores - 1 processes) run concurrently with other gates and workerd; running on all cores contends for CPU and stretches single tests toward their timeouts: use only two-thirds of the cores.
 const testWorkers = Math.max(1, Math.floor(availableParallelism() / 1.5));
 
+// Only the proofs' own files change what Lean checks; code held to a definition is compared with it by the tests.
+const provenRelevant = !files || files.some((file) => /^(proofs\/|tools\/check\/)/.test(file));
+// Warnings fail too: a proof left out with sorry is only a warning. Lake names each at its file under proofs/.
+const proofs = () =>
+  runTool(
+    join(root, 'proofs'),
+    'lake',
+    ['build', '--wfail', 'Thm', 'difftest'],
+    (output) =>
+      [...output.matchAll(/^(?:warning|error): (\S+\.lean):(\d+):\d+: (.*)$/gm)].map(([, file, line, message = '']) => ({
+        file: `proofs/${file}`,
+        line: Number(line),
+        rule: 'lean',
+        message,
+      })),
+    { PATH: `${join(homedir(), '.elan/bin')}:${process.env.PATH}` },
+  );
+
 const gates: Gate[] = [
-  // Icons by check type: 🎨 format and style 🔷 types 🧱 layers 🧹 dead code 👯 duplicates 🧪 tests 🏷️ naming 💬 comments 🔤 english 📄 documentation 🦀 Rust
+  // Icons by check type: 🎨 format and style 🔷 types 🧱 layers 🧹 dead code 👯 duplicates 🧪 tests 🏷️ naming 💬 comments 🔤 english 📄 documentation 🦀 Rust 📐 proofs
   { name: 'biome', icon: '🎨', run: biome(root) },
   {
     name: 'tsc',
@@ -114,7 +132,16 @@ const gates: Gate[] = [
   },
   // Only the full check runs every test, so only it measures coverage.
   changed
-    ? { name: 'test', icon: '🧪', run: tests(root, [`--maxWorkers=${testWorkers}`, '--changed']) }
+    ? {
+        name: 'test',
+        icon: '🧪',
+        run: async () =>
+          together([
+            await tests(root, [`--maxWorkers=${testWorkers}`, '--changed'])(),
+            // Vitest finds the tests a change affects by imports, which do not reach the Lean definitions
+            ...(provenRelevant ? [await tests(root, ['--project', 'lean'])()] : []),
+          ]),
+      }
     : { name: 'test', icon: '🧪', run: coverage(root, (env) => tests(root, [`--maxWorkers=${testWorkers}`, '--coverage'], env)()) },
   {
     name: 'rust',
@@ -142,6 +169,8 @@ const gates: Gate[] = [
     first: true,
     run: async () => together([await wasm('node'), await wasm('web'), ...(changed ? [] : [await wasm('coverage')])]),
   },
+  // Before the tests, which build the same directory for the definitions they run: Lake builds without a lock
+  { name: 'lean', icon: '📐', first: true, run: provenRelevant ? proofs : skip('No changes to proofs or gate code') },
   inProcess('forbidden-words', '🏷️', () => checkForbiddenWords([...sources, ...rustSources, ...configs, ...jsons], integrators())),
   inProcess('comment-rules', '💬', () => checkCommentRules([...sources, ...rustSources, ...configs])),
   inProcess('english', '🔤', () => checkEnglish(tracked)),

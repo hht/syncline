@@ -18,3 +18,5 @@ worker-configuration.d.ts
 
 # Session handoff notes: overwritten on session switch, not committed
 /HANDOFF.md
+# Lean build output
+proofs/.lake/

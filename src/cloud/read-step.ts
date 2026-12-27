@@ -79,8 +79,18 @@ export class Step {
     return false;
   }
 
+  /** Whether the chunk has read its rows, so it goes no further. */
+  get #read() {
+    return this.#moved && this.#rows >= this.#budget.rows;
+  }
+
+  /** Whether the chunk holds its characters, so it sends no more. */
+  get #full() {
+    return this.#moved && this.chars >= this.#budget.chars;
+  }
+
   get #spent() {
-    return this.#moved && (this.#rows >= this.#budget.rows || this.chars >= this.#budget.chars);
+    return this.#read || this.#full;
   }
 
   #give(op: Op, id: string) {
@@ -216,12 +226,15 @@ export class Step {
     }
   }
 
-  /** Walks commits for a version (skipping `skip` previously emitted entries); checks budget before processing next item or version. Returns true when complete. */
+  /**
+   * Walks commits for a version (skipping `skip` previously emitted entries); checks budget before processing next item or version. Returns
+   * true when complete. A chunk holding its characters still goes past what sends nothing: stopping there, the next chunk would send a row
+   * changed again once more, and one as large as a chunk, changed faster than chunks arrive, would keep the device from ever reaching head.
+   */
   #commit(version: Cookie, keys: Entry[], skip: number, scanned: Set<string>) {
-    if (this.#spent && keys.length === 0) return false;
+    if (this.#read && keys.length === 0) return false;
     for (let item = skip; item < keys.length; item += 1) {
-      if (this.#spent) return false;
-      this.#entry(keys[item] as Entry, version.version, scanned);
+      if (this.#read || !this.#entry(keys[item] as Entry, version.version, scanned)) return false;
       this.#moved = true;
       this.position = { ...this.position, tail: { at: this.position.tail.at, index: item + 1 } };
     }
@@ -230,19 +243,28 @@ export class Step {
     return true;
   }
 
-  /** Processes a commit tail entry: emits drop for removed tables; emits current visible row value (or del if removed/hidden) for synced tables. */
+  /**
+   * Processes a commit tail entry: emits drop for removed tables; emits current visible row value (or del if removed/hidden) for synced
+   * tables. Returns false, emitting nothing, for one a full chunk leaves to the next.
+   */
   #entry(entry: Entry, version: number, scanned: Set<string>) {
     const [table, key, names] = entry;
     this.#rows += 1;
-    if (this.#skipped(version, table, scanned)) return;
-    if (key === null) return this.#drop(table, names);
-    if (!this.#store.tables.key(table) || this.#sent.has(rowId(table, key))) return;
+    if (this.#skipped(version, table, scanned)) return true;
+    if (key === null) {
+      if (this.#full) return false;
+      this.#drop(table, names);
+      return true;
+    }
+    if (!this.#store.tables.key(table) || this.#sent.has(rowId(table, key))) return true;
     // Shared spaces emit rows in subscribed buckets before or after change, which every keyed entry of theirs carries (withBuckets).
     if (this.#visible) {
       if (!names) throw new Error(`Shared space commit records row ${rowId(table, key)} without its buckets`);
-      if (!names.some((bucket) => this.#subscribed.has(bucket))) return;
+      if (!names.some((bucket) => this.#subscribed.has(bucket))) return true;
     }
+    if (this.#full) return false;
     const visible = this.#visible && { buckets: this.#visible.buckets, subscribed: this.#subscribed };
     this.#give(this.#store.tables.current(table, key, visible), rowId(table, key));
+    return true;
   }
 }

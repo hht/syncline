@@ -1,8 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { type Chunk, type Cookie, type Mutation, type Poke, pushMutations } from '../../src/protocol/messages.ts';
-import { pullURL } from '../../src/protocol/pull-url.ts';
-import { account, cloudflare, withWorker } from './deploy.ts';
-import { connect, next, sleep } from './device.ts';
+import { type Cookie, type Mutation, type Poke, pushMutations } from '../../src/protocol/messages.ts';
+import { account, cloudflare, namespaceOf, withWorker } from './deploy.ts';
+import { connect, next, pull, sleep } from './device.ts';
 
 /**
  * Probes how long a pending backlog takes to upload on live Cloudflare for each push batch size, pushing one batch at a time as devices do:
@@ -65,22 +64,6 @@ function batch(pending: Mutation[], limit: number) {
   return taken;
 }
 
-/** HTTP pull from cookie to head, as the device does after a hint, returning the final chunk. */
-async function pullFrom(url: string, token: string, cookie: Cookie | null) {
-  let cursor: string | undefined;
-  for (;;) {
-    const response = await fetch(pullURL(url), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cookie, clients: ['probe'], ...(cursor !== undefined && { cursor }) }),
-    });
-    if (!response.ok) throw new Error(`pull failed: ${response.status} ${(await response.text()).slice(0, 200)}`);
-    const result = (await response.json()) as Poke | Chunk;
-    if ('cookie' in result) return result;
-    cursor = result.next;
-  }
-}
-
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
 /** Median WebSocket round trip of 10 pings answered by the runtime. */
@@ -114,7 +97,7 @@ async function upload(device: Device, sent: Mutation[], confirmed: number, timin
     if (message.hint) {
       time.hint = true;
       const pulledAt = performance.now();
-      poke = await pullFrom(device.url, device.token, device.cookie);
+      poke = await pull(device.url, device.token, device.cookie, ['probe']);
       time.pullMs += performance.now() - pulledAt;
     }
     if (poke.cookie) device.cookie = poke.cookie;
@@ -132,7 +115,7 @@ async function run(url: string, secret: string, tier: Tier) {
     const all = tier.mutations();
     const total = all.reduce((sum, mutation) => sum + bytesOf(mutation), 0);
     // The space is fresh, so this pull is one small chunk: the device likewise holds a cookie on history before pushing
-    const device = { url, token, socket, cookie: (await pullFrom(url, token, null)).cookie };
+    const device = { url, token, socket, cookie: (await pull(url, token)).cookie };
     const timing: Sent[] = [];
     const startedAt = performance.now();
     for (let confirmed = 0; confirmed < all.length; )
@@ -182,16 +165,16 @@ async function usage(accountId: string, namespace: string, since: string): Promi
 }
 
 /**
- * Polls usage once per minute until every tier's object is recorded and two readings match, up to an hour: ingestion took from 7 to over
+ * Polls usage once per minute until each of the `objects` objects used is recorded and two readings match, up to an hour: ingestion took from 7 to over
  * 25 minutes, and readings can repeat while objects are still missing.
  */
-async function settled(accountId: string, namespace: string, since: string) {
+async function settled(accountId: string, namespace: string, since: string, objects: number) {
   let last: Usage | undefined;
   for (let tries = 0; tries < 60; tries += 1) {
     await sleep(60_000);
     const now = await usage(accountId, namespace, since);
     console.log(`  analytics: ${JSON.stringify(now)}`);
-    if (now.objects >= tiers.length && JSON.stringify(now) === JSON.stringify(last)) return now;
+    if (now.objects >= objects && JSON.stringify(now) === JSON.stringify(last)) return now;
     last = now;
   }
   return last;
@@ -200,17 +183,15 @@ async function settled(accountId: string, namespace: string, since: string) {
 const accountId = account();
 const since = new Date().toISOString();
 await withWorker('wrangler.jsonc', async ({ name, secret, url }) => {
+  let ran = 0;
   // Usage is read even when a tier fails, as the Worker and its analytics go once this returns
   const failed = await (async () => {
-    for (const tier of tiers) await run(url, secret, tier);
+    for (const tier of tiers) {
+      ran += 1;
+      await run(url, secret, tier);
+    }
   })().catch((error: unknown) => error);
-  const namespaces = (await cloudflare(`/accounts/${accountId}/workers/durable_objects/namespaces`)).result as {
-    id: string;
-    script: string;
-  }[];
-  const namespace = namespaces.find(({ script }) => script === name);
-  if (!namespace) throw new Error(`No Durable Object namespace found for ${name}`);
-  const used = await settled(accountId, namespace.id, since);
+  const used = await settled(accountId, await namespaceOf(accountId, name, 'ProbeSpace'), since, ran);
   if (used)
     console.log(
       `Usage of ${used.objects} objects: ${used.requests} DO requests, ${used.rowsWritten} rows written, ${used.rowsRead} rows read, ${(used.activeTime / 1e6).toFixed(0)} s active`,

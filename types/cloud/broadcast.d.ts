@@ -6,7 +6,7 @@ import type { Round, Subscribed } from './shared.ts';
  * Default number of broadcast shards. Every server write calls each shard and waits for all of them, so the default stays small:
  * about 16,000 connections at 1,000 per shard. Measured on Cloudflare, a one-row write took 38 ms with 16 shards and 259 ms with
  * 128, and a round reaching all the connections of one shard added 20 ms to the write at 250 connections, 40 ms at 500, and 72 ms
- * at 1,000 (a round reaching none of them, under 10 ms).
+ * at 1,000. A round reaching none of them, measured under 10 ms, since writes the record of each, about doubling its CPU in the shard.
  */
 export declare const defaultShards = 16;
 /**
@@ -38,7 +38,7 @@ export declare class Broadcast<S extends Socket> {
     /**
      * Processes a shared space round (ArriveChained and ArriveUnchained in model/Fanout.tla): if unchained (distinct incarnation, base version newer than known cookie,
      * or nothing known and the round is empty),
-     * queries the latest round, records it, and pushes hints to every connection; throws if the query fails (prompting shared space retry with backoff).
+     * queries the latest round, records it unless a newer one arrived meanwhile, and pushes hints to every connection; throws if the query fails (prompting shared space retry with backoff).
      * If chained and newer, pushes to every connection and updates the known round; drops retransmissions and late arrivals not newer than
      * the known round (a shard that lost it chains a late arrival instead, LateRounds in model/Fanout.tla).
      * Updates state only after pushing: on partial push failure, the shared space retry still delivers to remaining connections without skipping.

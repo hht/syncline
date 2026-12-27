@@ -9,12 +9,12 @@ import {
   type Point,
   type Poke,
   pullNeeded,
-  sameCookie,
   socketLimit,
   unsupportedMessage,
 } from '../protocol/messages.ts';
 import { fitsBytes } from '../protocol/size.ts';
 import { type Events, isolated, quiet } from './events.ts';
+import { catchUp, isNews, joins, type Pushed, push } from './pushed.ts';
 import { closeSocket, type Socket, type Sockets } from './server.ts';
 import type { Round, Subscribed } from './shared.ts';
 
@@ -25,9 +25,10 @@ import type { Round, Subscribed } from './shared.ts';
  * Shards store no table data; memory tracks only the latest known round (dispatched by the shared space for each round, as a Round),
  * filtering changes against each connection's subscription: rows belonging to subscribed buckets before or after the change are delivered,
  * emitting values if present now and del ops if removed (each connection computes its own intersection without registering subscriptions);
- * each connection records the last point pushed to it (stored in attachment, surviving hibernation), chaining notifications on top,
- * and skipping rounds unrelated to its subscription.
- * When a received round cannot chain (missed round, distinct incarnation: incarnations are random nonces without ordering, and an older incarnation's round may arrive late; or the empty round of a fresh fanout reaching a shard that knows nothing): fetches the latest round from the shared space, records it, and pushes hints to every connection. A shard that lost its memory (reset or eviction) still chains non-empty rounds.
+ * each connection records the last point pushed to it, chaining notifications on top, and the version through which it holds every
+ * relevant change (stored in attachment, surviving hibernation), which rounds unrelated to its subscription move on. Rows go only to a
+ * connection holding everything through the round's base, and any other gets a hint, whatever the shard itself knows.
+ * When a received round cannot chain (missed round, distinct incarnation: incarnations are random nonces without ordering, and an older incarnation's round may arrive late; or the empty round of a fresh fanout reaching a shard that knows nothing): fetches the latest round from the shared space, records it unless it knows a newer one by then, and pushes hints to every connection. A shard that lost its memory (reset or eviction) still chains non-empty rounds.
  * When a device connects, it is registered in the push list and fetches the latest round for catch-up (used only for this connection):
  * pushes hints until catch-up completes; sends an empty catch-up if the fetched round exactly matches the device cookie, otherwise sends a hint;
  * skips catch-up if the fetch fails, sending hints for all subsequent rounds (never sending an empty catch-up chained to the device cookie, which would omit intermediate changes in future notifications). Does not close the connection: closing devices simultaneously causes reconnect stampedes that overwhelm the shard.
@@ -41,8 +42,13 @@ import type { Round, Subscribed } from './shared.ts';
  * @see https://github.com/powersync-ja/powersync-service/blob/12fa59d700ded33dc33770855bde90ffb60ebc8f/packages/service-core/src/sync/BucketChecksumState.ts#L644
  */
 
-/** Connection attachment: authentication expiration timestamp, device subscription, and last point pushed (undefined before first push or catch-up). */
-type Attachment = { expiresAt: number; pushed?: Point } & Subscribed;
+/**
+ * Connection attachment: authentication expiration timestamp, device subscription, and last point pushed (undefined before first push or
+ * catch-up). With the largest subscription it nears the 16,384 bytes Cloudflare allows, past which a push throws, so check that before
+ * adding a field.
+ * @see https://developers.cloudflare.com/durable-objects/best-practices/websockets/
+ */
+type Attachment = { expiresAt: number; pushed?: Pushed } & Subscribed;
 
 const pointOf = ({ cookie, incarnation }: Round): Point => ({ cookie, incarnation });
 
@@ -53,7 +59,7 @@ const askInterval = 5000;
  * Default number of broadcast shards. Every server write calls each shard and waits for all of them, so the default stays small:
  * about 16,000 connections at 1,000 per shard. Measured on Cloudflare, a one-row write took 38 ms with 16 shards and 259 ms with
  * 128, and a round reaching all the connections of one shard added 20 ms to the write at 250 connections, 40 ms at 500, and 72 ms
- * at 1,000 (a round reaching none of them, under 10 ms).
+ * at 1,000. A round reaching none of them, measured under 10 ms, since writes the record of each, about doubling its CPU in the shard.
  */
 export const defaultShards = 16;
 
@@ -137,24 +143,24 @@ export class Broadcast<S extends Socket> {
     if (Date.now() >= expiresAt) return closeSocket(this.#events, socket, expired, 'expired');
     // Devices always connect with a cookie (connecting only after pulling).
     if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
-    // Query failures (shared space error or overload) report normally and push hints at the shard's known point (subsequent notices chain onto it); if nothing is known, catch-up is skipped and subsequent rounds push hints.
+    // Query failures (shared space error or overload) report normally and push hints at the shard's known point (rounds starting no later chain onto it, others push hints); if nothing is known, catch-up is skipped and subsequent rounds push hints.
     const latest = await this.#ask(this.#known && pointOf(this.#known)).catch((error: unknown) => void report(error));
     const point = latest ?? this.#known;
     if (!point || socket.readyState !== WebSocket.OPEN) return;
     const attachment = socket.deserializeAttachment() as Attachment;
-    // A newer round was already pushed (as a hint) while querying; skip catch-up.
-    if (!newer(pointOf(point), attachment.pushed)) return;
+    // Rounds that arrived while querying already brought the connection here or further; skip catch-up.
+    if (!isNews(pointOf(point), attachment.pushed)) return;
     // Catch-up (CatchupWith in model/Fanout.tla): if no prior push occurred and the query matches the device cookie, send an empty catch-up; otherwise send a hint.
-    const caught = latest && !attachment.pushed && sameCookie(cookie, latest.cookie);
-    const message = caught ? pokeOf({ ...latest, base: cookie }, attachment.sub, []) : hintOf(point, attachment.sub);
+    const { send, pushed } = catchUp(attachment.pushed, cookie, pointOf(point), latest !== undefined);
+    const message = send === 'empty' ? pokeOf({ ...point, base: cookie }, attachment.sub, []) : hintOf(point, attachment.sub);
     socket.send(JSON.stringify({ ...message, spread: this.#spread(), ...expiresIn(expiresAt) }));
-    socket.serializeAttachment({ ...attachment, pushed: pointOf(point) } satisfies Attachment);
+    socket.serializeAttachment({ ...attachment, pushed } satisfies Attachment);
   }
 
   /**
    * Processes a shared space round (ArriveChained and ArriveUnchained in model/Fanout.tla): if unchained (distinct incarnation, base version newer than known cookie,
    * or nothing known and the round is empty),
-   * queries the latest round, records it, and pushes hints to every connection; throws if the query fails (prompting shared space retry with backoff).
+   * queries the latest round, records it unless a newer one arrived meanwhile, and pushes hints to every connection; throws if the query fails (prompting shared space retry with backoff).
    * If chained and newer, pushes to every connection and updates the known round; drops retransmissions and late arrivals not newer than
    * the known round (a shard that lost it chains a late arrival instead, LateRounds in model/Fanout.tla).
    * Updates state only after pushing: on partial push failure, the shared space retry still delivers to remaining connections without skipping.
@@ -162,14 +168,15 @@ export class Broadcast<S extends Socket> {
   async notify(round: Round) {
     const known = this.#known;
     // A shard that lost known (reset or eviction) still chains a non-empty round: the shared space only sends from a version this shard
-    // acknowledged, so every connection already holds what came before it; only the empty round of a fresh fanout cannot chain.
+    // acknowledged, so its connections hold what came before it, but for one whose catch-up failed, which its own record tells; only the
+    // empty round of a fresh fanout cannot chain.
     const chained = known
       ? known.incarnation === round.incarnation && round.base.version <= known.cookie.version
       : round.base.version < round.cookie.version;
     if (!chained) {
       const { rows: _, ...latest } = await this.#ask(pointOf(round));
       this.#push(latest);
-      this.#known = latest;
+      if (newer(pointOf(latest), this.#known && pointOf(this.#known))) this.#known = latest;
       return;
     }
     if (known && round.cookie.version <= known.cookie.version) return;
@@ -179,42 +186,44 @@ export class Broadcast<S extends Socket> {
 
   /**
    * Pushes a round to every connected socket: skips sockets already at or ahead of this round; pushes hints if not previously pushed,
-   * if pushed from a different incarnation, or if the round carries no row changes; otherwise filters changes relevant to the socket's subscription,
-   * chaining notifications onto the socket's last pushed point, or skipping if no changes match. Pushes hints if filtered ops exceed size limits or memory budget.
+   * if pushed from a different incarnation, if the socket misses changes before the round, or if the round carries no row changes;
+   * otherwise filters changes relevant to the socket's subscription, chaining notifications onto the socket's last pushed point, or only
+   * recording the round if no changes match. Pushes hints if filtered ops exceed size limits or memory budget.
    */
   #push(round: Round) {
     const at = pointOf(round);
     const spread = this.#spread();
-    // Groups sockets by identical subscription and last pushed point: filters and serializes once per group.
+    // Groups sockets by identical subscription, last pushed point, and whether they hold everything before the round, as one that does not
+    // would make a hint of the rows the others can take: filters and serializes once per group.
     const groups = new Map<string, { socket: S; attachment: Attachment }[]>();
     for (const target of this.#due(at)) {
       const { sub, pushed } = target.attachment;
-      const key = `${sub} ${pushed?.incarnation} ${pushed?.cookie.version}`;
+      const key = `${sub} ${pushed?.incarnation} ${pushed?.cookie.version} ${joins(round, pushed)}`;
       const group = groups.get(key);
       if (group) group.push(target);
       else groups.set(key, [target]);
     }
     for (const group of groups.values()) {
-      const text = group[0] && this.#textFor(round, group[0].attachment, group.length, spread);
-      if (text === undefined) continue;
+      const [first] = group as [(typeof group)[0]];
+      const notice = this.#noticeTo(round, first.attachment);
+      const { send, pushed } = push(first.attachment.pushed, round, notice && notice.patch.length > 0);
+      const text = send && this.#textFor(round, first.attachment.sub, notice, group.length, spread);
       for (const { socket, attachment } of group) {
-        socket.send(text);
-        socket.serializeAttachment({ ...attachment, pushed: at } satisfies Attachment);
+        if (text) socket.send(text);
+        socket.serializeAttachment({ ...attachment, pushed } satisfies Attachment);
       }
     }
   }
 
   /**
-   * Serializes a message for a group of connections sharing the same subscription and pushed point: returns undefined if irrelevant;
-   * returns a chained notification if connected, or a hint if the message exceeds socketLimit or total characters × connections exceeds noticeBudget.
+   * Serializes a message for a group of connections sharing the same subscription and pushed point: the notice, or a hint if there is none,
+   * if it exceeds socketLimit, or if total characters × connections exceeds noticeBudget.
    * Re-verifies total serialized byte length against socketLimit as in private spaces.
    */
-  #textFor(round: Round, attachment: Attachment, connections: number, spread: number) {
-    const notice = this.#noticeTo(round, attachment);
-    if (notice?.patch.length === 0) return undefined;
+  #textFor(round: Round, sub: string, notice: Poke | undefined, connections: number, spread: number) {
     const text = notice && JSON.stringify({ ...notice, spread });
     const fits = text && fitsBytes(text, socketLimit) && text.length * connections <= noticeBudget;
-    return fits ? text : JSON.stringify({ ...hintOf(round, attachment.sub), spread });
+    return fits ? text : JSON.stringify({ ...hintOf(round, sub), spread });
   }
 
   /** Returns open connections not yet pushed to `at` or newer, closing expired connections along the way. */
@@ -224,7 +233,7 @@ export class Broadcast<S extends Socket> {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const attachment = socket.deserializeAttachment() as Attachment;
       if (Date.now() >= attachment.expiresAt) closeSocket(this.#events, socket, expired, 'expired');
-      else if (newer(at, attachment.pushed)) due.push({ socket, attachment });
+      else if (isNews(at, attachment.pushed)) due.push({ socket, attachment });
     }
     return due;
   }
@@ -241,10 +250,10 @@ export class Broadcast<S extends Socket> {
     return earliest;
   }
 
-  /** Builds a notification for a connection: chained onto its last pushed point and filtered to its subscription; undefined if not yet pushed, from another incarnation, or if the round carries no rows (pushing a hint instead). */
+  /** Builds a notification for a connection: chained onto its last pushed point and filtered to its subscription; undefined if not yet pushed, from another incarnation, missing changes before the round, or if the round carries no rows (pushing a hint instead). */
   #noticeTo(round: Round, attachment: Attachment): Poke | undefined {
     const { pushed } = attachment;
-    if (!pushed || pushed.incarnation !== round.incarnation) return undefined;
+    if (!joins(round, pushed)) return undefined;
     const notice = noticeFor(round, attachment);
     return notice && { ...notice, base: pushed.cookie };
   }

@@ -4,7 +4,7 @@ Open pull requests against `dev`. `main` takes only releases.
 
 ## Setup
 
-You need Node 26 or later, pnpm (the version in `package.json`), and Rust through rustup (the toolchain in `rust/rust-toolchain.toml`). Building the web WebAssembly also needs LLVM and the `wasm-bindgen` CLI; see Environment in [AGENTS.md](AGENTS.md).
+You need Node 26 or later, pnpm (the version in `package.json`), Rust through rustup (the toolchain in `rust/rust-toolchain.toml`), and Lean through [elan](https://github.com/leanprover/elan) (the toolchain in `proofs/lean-toolchain`). Building the web WebAssembly also needs LLVM and the `wasm-bindgen` CLI; see Environment in [AGENTS.md](AGENTS.md).
 
 ```sh
 pnpm install

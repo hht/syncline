@@ -1,5 +1,20 @@
-import { type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { type DefaultError, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
+/**
+ * The options of a query whose retries go on across the changes that run it again. TanStack counts them from the start of a fetch, and
+ * each change starts another, so a query failing while writes keep coming would never show its error. With the `retry` and `retryDelay`
+ * of the app's QueryClient, the error shows when it would have without the changes, or later, never earlier. Unfocused, where TanStack
+ * holds retries back, a change starts them afresh.
+ * @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-core/src/retryer.ts (asks retryDelay, then retry)
+ */
+export declare function retryingAcrossChanges<T>(client: QueryClient, options: {
+    queryKey: QueryKey;
+    queryFn: () => Promise<T>;
+}): {
+    queryFn: () => Promise<T>;
+    retryDelay: (count: number, error: DefaultError) => number;
+    retry: (count: number, error: DefaultError) => boolean;
+};
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.
  *

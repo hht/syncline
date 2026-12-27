@@ -113,7 +113,7 @@ The object `openSyncline` returns.
 | `name` | The database name. |
 | `db` | Drizzle database for reads. It cannot write: use `write`. Raw SQL reads rows as arrays, through `db.values(query)` or `db.all(query, 'arrays')`; reading them as objects throws, and relational `db.query` is not available. The same holds for `tx`. |
 | [`write(body)`](#writebody) | Runs a local write in a transaction. |
-| `onChange(listener)` | Calls `listener` after synced or local-only tables change, with their names (`ReadonlySet<string>`). Returns a function that removes the listener. Tables your triggers write have [exceptions](limits.md#things-to-know). |
+| `onChange(listener)` | Calls `listener` after synced or local-only tables change, with their names (`ReadonlySet<string>`), and after opening a shared space creates or alters any of its tables, with the names of all of them. Returns a function that removes the listener. Tables your triggers write have [exceptions](limits.md#things-to-know). |
 | `tablesOf(sql)` | Resolves to the names of the tables a query reads, without running it. |
 | [`waitForReady()`](#waitforready) | Resolves once the database has opened. |
 | `status()` | The current [`SyncStatus`](#syncstatus). |
@@ -272,6 +272,8 @@ The query runs again only when a table it reads changes. A query that reads only
 While its tables change faster than it runs, a query keeps its last result, or has none yet. It shows the newest rows once the changes pause.
 
 The hook sets TanStack Query's `enabled`, `staleTime`, `networkMode`, `refetchOnMount`, `refetchOnWindowFocus`, `refetchOnReconnect`, `refetchInterval`, `retryOnMount`, and `persister` itself, so defaults for them in your `QueryClient` do not apply to it.
+
+A query that fails runs again as the `retry` and `retryDelay` defaults of your `QueryClient` say, 3 times unless you set them, then shows its error. Writes run it again in the meantime without using up a retry, and the error never shows earlier than it would have without them. It can show a few seconds later when a retry was due while the run of a write was under way, much later when writes come about as fast as the query runs, and not at all when they come faster. Once it succeeded, or showed the error, the next write runs it with every retry again; so do the app coming back into focus, a remount, and `refetch()`. A query without rows shows no error while it retries.
 
 If your app saves the `QueryClient`'s cache, leave out the queries whose key starts with `'syncline'`: have `shouldDehydrateQuery` return `false` for them, and what `defaultShouldDehydrateQuery` returns for the others. The rows are already in the local database, a restarted app never reads the saved copy, and it would keep a user's rows after they sign out.
 

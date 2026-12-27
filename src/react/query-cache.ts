@@ -1,5 +1,6 @@
-import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { type DefaultError, focusManager, hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { Syncline } from '../expo/syncline.ts';
+import { type Failing, failed } from './retries.ts';
 
 /**
  * Maps local database queries onto the TanStack Query cache: keys isolate database instances and carry SQL and parameters.
@@ -42,6 +43,58 @@ const known = (sync: Syncline) => {
 const isAffected = (tables: ReadonlySet<string> | undefined, changed: ReadonlySet<string>) =>
   !tables || [...tables].some((table) => changed.has(table));
 
+/** Per failing query how it stands, from its first failure until it succeeds, shows its error, or is run again by anything but a change. */
+const failing = new WeakMap<Query, Failing>();
+
+/** When each query's last fetch asked for a run, which may have waited for one in flight: a retry then counts as used no sooner. */
+const started = new WeakMap<Query, number>();
+
+/** Whether the fetches starting now are those of a change. */
+let changing = false;
+
+/**
+ * The options of a query whose retries go on across the changes that run it again. TanStack counts them from the start of a fetch, and
+ * each change starts another, so a query failing while writes keep coming would never show its error. With the `retry` and `retryDelay`
+ * of the app's QueryClient, the error shows when it would have without the changes, or later, never earlier. Unfocused, where TanStack
+ * holds retries back, a change starts them afresh.
+ * @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-core/src/retryer.ts (asks retryDelay, then retry)
+ */
+export function retryingAcrossChanges<T>(client: QueryClient, options: { queryKey: QueryKey; queryFn: () => Promise<T> }) {
+  const defaults = () => client.defaultQueryOptions<T>({ queryKey: options.queryKey });
+  const cached = () => client.getQueryCache().get(defaults().queryHash);
+  return {
+    queryFn: async () => {
+      // TanStack calls this as the fetch starts, having reset the count
+      const query = cached();
+      const kept = changing && focusManager.isFocused();
+      if (query && !kept && query.state.fetchFailureCount === 0) failing.delete(query);
+      // Never set back, as the device's clock may be
+      if (query) started.set(query, performance.now());
+      const rows = await options.queryFn();
+      if (query) failing.delete(query);
+      return rows;
+    },
+    retryDelay: (count: number, error: DefaultError) => {
+      const { retryDelay = (failures: number) => Math.min(1000 * 2 ** failures, 30_000) } = defaults();
+      const delayOf = (failures: number) => (typeof retryDelay === 'function' ? retryDelay(failures, error) : retryDelay);
+      const query = cached();
+      if (!query) return delayOf(count);
+      const now = performance.now();
+      const record = failed(failing.get(query), count, started.get(query) ?? now, now, delayOf);
+      failing.set(query, record);
+      return record.next - now;
+    },
+    retry: (count: number, error: DefaultError) => {
+      const { retry = 3 } = defaults();
+      const query = cached();
+      const used = (query && failing.get(query)?.used) ?? count;
+      const again = typeof retry === 'function' ? retry(used, error) : retry === true || (retry !== false && used < retry);
+      if (query && !again) failing.delete(query);
+      return again;
+    },
+  };
+}
+
 /**
  * Invalidates queries reading changed tables when notified by the database, returning an unsubscribe callback.
  *
@@ -61,7 +114,14 @@ export function invalidateOnChange(client: QueryClient, sync: Syncline) {
         .findAll({ queryKey, predicate: ({ queryKey: [, , sql] }) => isAffected(known(sync).get(String(sql)), changed) }),
     );
     const predicate = (query: Query) => affected.has(query);
-    void client.cancelQueries({ predicate }).then(() => client.invalidateQueries({ predicate }));
+    void client.cancelQueries({ predicate }).then(() => {
+      changing = true;
+      try {
+        return client.invalidateQueries({ predicate });
+      } finally {
+        changing = false;
+      }
+    });
   });
 }
 

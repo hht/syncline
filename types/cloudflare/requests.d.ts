@@ -8,4 +8,6 @@ export declare function withoutToken(request: Request): Request<unknown, CfPrope
 export declare function tokenOf(request: Request): string | undefined;
 /** Extracts the schema fingerprint from WebSocket subprotocols or HTTP headers, or undefined if omitted. */
 export declare const schemaFingerprintOf: (request: Request) => string | undefined;
+/** Reads request body up to limit bytes, returning undefined if limit is exceeded. */
+export declare function textWithin(request: Request, limit: number): Promise<string | undefined>;
 //# sourceMappingURL=requests.d.ts.map

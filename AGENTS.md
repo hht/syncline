@@ -16,7 +16,7 @@ A library that syncs relational SQLite tables between Expo devices (iOS, Android
 4. **Trust boundaries.** Parse network, storage, and integrator inputs into exact types at the boundary and use them directly inside; integrator options included, whatever their TypeScript types promise. Before committing a boundary added or changed, test it with the hostile values that apply to its type: NaN, ±Infinity, 0, negatives, fractions, values past each limit, empty text, text holding a NUL or a lone surrogate, and values of another type; each either round-trips exactly or is refused with an error. Reserve fallbacks, `try`/`catch`, and defaults for cases that genuinely occur; throw when internal invariants break and catch at the top level to report.
 5. **Fix at the root.** Change code where the problem originates; if you cannot find the root cause, stop and report. Write a failing test before fixing a bug. Fix the bug's class, not the reproduced instance: list every other path that reaches the same defect (caller, value, position, ordering, moment of an async operation), and name each variant in the commit message with its test, or why it needs none or stays unfixed (a documented limit, or awaiting the user).
 6. **Primary sources.** Follow the complete design of a mature implementation or paper (PowerSync, ElectricSQL, Replicache, etc.), writing only deviations forced by the platform; verify external system behavior (Cloudflare, SQLite, Expo, Rust crates) against the exact version's source code or probes before writing code or documentation that relies on it, and point to official documentation or version-tagged source code with `@see` in comments.
-7. **Specify before implementing.** Logic whose correctness reading cannot settle (concurrency, ordering, merging, sync) starts as a specification the code is held to. A protocol is a TLA+ model in `model/` whose properties TLC checks, held to the code by trace validation or random simulation. A pure function states its laws (round trips, idempotence, ordering, what it refuses) in its doc comment, each tested with fast-check through its public interface. An algorithm whose laws random inputs can only sample (every row sent exactly once however a scan is cut into chunks) states and tests them the same way; proving them in Lean is postponed ([Architecture decisions](docs/internals/adr.md)). A counterexample is fixed where it breaks: the specification, or the code's fidelity to it.
+7. **Specify before implementing.** Logic whose correctness reading cannot settle (concurrency, ordering, merging, sync) starts as a specification the code is held to. A protocol is a TLA+ model in `model/` whose properties TLC checks, held to the code by trace validation or random simulation. A pure function states its laws (round trips, idempotence, ordering, what it refuses) in its doc comment, each tested with fast-check through its public interface. Logic that many inputs, states, or orders of events reach (when a failing query runs again, every row sent exactly once however a scan is cut into chunks) starts as an executable Lean definition in `proofs/` with its rules, first written out in full in plain words, as theorems; the code names its definition and is held to it on random inputs by a `*.lean.test.ts` ([Architecture decisions](docs/internals/adr.md)). A counterexample is fixed where it breaks: the specification, or the code's fidelity to it.
 
 Hold the protocol to four properties only: never stalls, never loses data, eventually converges, low cost. Do not add complex logic for minor optimizations.
 
@@ -28,6 +28,7 @@ test/           Tests of src/: a directory per module or behavior tested, cross-
 rust/           Device side: core (local database and sync state machine, no networking or timers), native (iOS and Android threads and networking), wasm (web Worker)
 ios/ android/   Native Expo module shells; compile rust/native at build time
 model/          TLA+ protocol models and configurations
+proofs/         Lean definitions (Spec/), their rules as theorems (Thm/), and the program tests run them by (DiffTest/)
 probes/         Probes run against live Cloudflare
 docs/           guides/ and reference/ are integrator documentation; internals/ is architecture decisions and model notes
 examples/       Example Worker and app code the guides and the API reference quote, type-checked by the gates (the Worker also tested)
@@ -55,6 +56,7 @@ Code standards no gate checks:
 ## Environment
 
 - Always invoke cargo as `~/.cargo/bin/cargo` with `RUSTUP_TOOLCHAIN=` (empty); the toolchain version follows `rust/rust-toolchain.toml`.
+- Lean runs through `elan`, which fetches the toolchain `proofs/lean-toolchain` names; the gate and the tests find it in `~/.elan/bin`.
 - Test and hook timeouts (60 seconds) only catch hangs, not slowness: under high machine load, if a test still times out, wait for load to drop and re-run rather than changing the tests.
 
 ## Commands
