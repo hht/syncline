@@ -103,7 +103,7 @@ For scale: inserting 10,000 rows into one bucket of a shared space took about 2 
 
 Two optional limits protect a private space from runaway uploads:
 
-- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write itself changes, before consecutive writes are billed as one: a deleted row counts once, however many rows its deletion cascades to. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
+- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write itself changes, before consecutive writes are billed as one: a deleted row counts once, however many rows its deletion cascades to, and a write the device sends again counts once. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
 
 Neither is set by default, so you are billed for every row a device stuck writing in a loop uploads. Set `dailyWrites` to a few times the most billed row writes one of your users makes in a day.

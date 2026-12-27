@@ -105,7 +105,7 @@
 
 两个可选限制，保护私有空间不受失控上传的影响：
 
-- `writeQuota`：每秒补充 `rate` 行，最多累积 `burst` 行。它按每个上传写入自己改动的行计数，在连续写入合并计费之前统计：删除一行只算一次，不管级联删除了多少行。它只存在内存里，对象每次重新启动都从满额开始；对象约 10 秒没有请求就可能[休眠](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)，所以它只限制突发，限制一整天用 `dailyWrites`。
+- `writeQuota`：每秒补充 `rate` 行，最多累积 `burst` 行。它按每个上传写入自己改动的行计数，在连续写入合并计费之前统计：删除一行只算一次，不管级联删除了多少行；设备重发的写入也只算一次。它只存在内存里，对象每次重新启动都从满额开始；对象约 10 秒没有请求就可能[休眠](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)，所以它只限制突发，限制一整天用 `dailyWrites`。
 - `dailyWrites`：限制每个 UTC 日上传产生的计费行写入。索引和变更记录都计入；服务端写入不计入，但上传期间由 `onEvent` 回调发起的服务端写入可能随这次上传计入。
 
 两者默认都不设置，所以陷入循环写入的设备，上传的每一行都计费。把 `dailyWrites` 设为你的用户一天中最多计费行写入的几倍。

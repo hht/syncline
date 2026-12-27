@@ -211,12 +211,13 @@ export class Server<S extends Socket> {
         return void closeSocket(this.#events, socket, overQuota, 'daily writes');
       const mutations = this.#parse(socket, message);
       if (!mutations) return undefined;
-      if (!this.#withinQuota(rowsOf(mutations))) return void closeSocket(this.#events, socket, overQuota, 'over quota');
+      const due = this.#quota ? this.#space.unexecuted(mutations) : [];
+      if (due.length > 0 && !this.#withinQuota(rowsOf(due))) return void closeSocket(this.#events, socket, overQuota, 'over quota');
       before = this.#space.head().version;
       const poke = this.#space.push(mutations, this.#socketLimit);
-      // Deducts quota for executed writes: when batch workload caps out, unexecuted suffix mutations are pushed and billed later.
-      const lmids = poke?.lmids ?? {};
-      this.#tokens -= rowsOf(mutations.filter(({ client, id }) => id <= (lmids[client] ?? 0)));
+      // Deducts quota for writes this push executed, not those a device sends again because it missed their confirmation: when batch
+      // workload caps out, unexecuted suffix mutations are pushed and billed later.
+      this.#tokens -= rowsOf(due.filter(({ client, id }) => id <= (poke?.lmids[client] ?? 0)));
       return poke;
     } catch (error) {
       // Called first: its push.failed event may make a write, which sets moved.
