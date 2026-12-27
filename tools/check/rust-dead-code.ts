@@ -29,8 +29,11 @@ export async function unusedPublic(root: string, dir: string, crate: string, scr
   const sources = narrowedCopy(join(root, dir), copy, crate);
   for (;;) {
     sources.save();
-    const messages = await check(copy, join(root, scratch, 'target'), cargo);
+    const { messages, failure } = await check(copy, join(root, scratch, 'target'), cargo);
     const errors = messages.filter(({ level }) => level === 'error');
+    // Failing without a compile error: cargo did not start, was killed, or refused the workspace
+    if (errors.length === 0 && failure !== undefined)
+      return [{ file: dir, line: 1, rule: 'unused-public', message: `could not check: ${failure}` }];
     if (errors.length === 0) return unused(messages, dir, crate);
     // An error no narrowing caused (the workspace itself fails to compile, also reported by clippy) leaves the check undecided.
     if (!errors.map((error) => sources.widen(error)).includes(true))
@@ -90,15 +93,17 @@ function unused(messages: Message[], dir: string, crate: string): Problem[] {
   return [...new Map(found.map((problem) => [JSON.stringify(problem), problem])).values()];
 }
 
-/** Compiles every target and feature of the copy, returning rustc's diagnostics. */
+/** Compiles every target and feature of the copy, returning rustc's diagnostics, and why cargo failed if it did. */
 async function check(copy: string, target: string, cargo: string) {
   const args = ['check', '--workspace', '--all-targets', '--all-features', '--locked', '--message-format=json'];
   const env = { ...process.env, RUSTUP_TOOLCHAIN: '', CARGO_TARGET_DIR: target };
-  const { stdout } = await run(cargo, args, { cwd: copy, env, maxBuffer: 1 << 28 }).catch((error: { stdout?: string }) => ({
-    stdout: error.stdout ?? '',
-  }));
-  return stdout.split('\n').flatMap((line): Message[] => {
+  const { stdout, failure } = await run(cargo, args, { cwd: copy, env, maxBuffer: 1 << 28 }).then(
+    (done) => ({ stdout: done.stdout, failure: undefined }),
+    (error: Error & { stdout?: string }) => ({ stdout: error.stdout ?? '', failure: error.message }),
+  );
+  const messages = stdout.split('\n').flatMap((line): Message[] => {
     if (!line.startsWith('{"reason":"compiler-message"')) return [];
     return [(JSON.parse(line) as { message: Message }).message];
   });
+  return { messages, failure };
 }
