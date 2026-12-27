@@ -95,7 +95,7 @@ impl Device {
 
     /// Upgrades local tables to current declaration: drops retired columns and the retired tables a space records, wipes and fully refetches re-declared tables, and restores newly declared columns from `_extra`;
     /// runs securely when it wipes tables or `owner` switches the private owner.
-    /// Reverts pending writes before upgrade and replays afterward; if revert fails, reports error, upgrades without reverting, and triggers full refetch.
+    /// Reverts pending writes before upgrade and replays afterward, or leaves them to the claim if `owner` switches the private owner; if revert fails, reports error, upgrades without reverting, and triggers full refetch.
     fn upgrade(&mut self, owner: Option<&str>) -> Result<(), Error> {
         let names: Vec<String> = self.synced.declaration().keys().cloned().collect();
         let foreign = foreign(self.db.connection(), &self.local_only)?;
@@ -120,6 +120,14 @@ impl Device {
         };
         let fallback = upgrade.clone();
         let run = move |device: &mut Device| {
+            // Another owner's pending writes go with the rows the claim wipes: replaying them here would only run the app's triggers. Kept
+            // until then, they are still that owner's if the claim fails
+            if switching {
+                return device.commit(|device| {
+                    fallback(device)?;
+                    device.refetch()
+                });
+            }
             device.onto(
                 |device| {
                     if upgrade(device)? {

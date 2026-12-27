@@ -148,3 +148,42 @@ test('a pull landing without pending writes notifies the table its app triggers 
   await pull();
   expect(changes).toEqual([['mirror', 'workbook']]);
 });
+
+/** A database alice closed with a write not uploaded yet. */
+async function leftByAlice() {
+  const storage = deviceStorage(createWorkbook);
+  const alice = new Device(storage, tables, { owner: 'alice' });
+  await alice.write(async (execute) => {
+    execute("INSERT INTO workbook (id, note) VALUES ('w1', 'mine')", []);
+  });
+  alice.close();
+  return storage;
+}
+
+test('switching the owner discards pending writes without replaying them: an app trigger refusing the replay does not keep the next owner out', async () => {
+  const storage = await leftByAlice();
+  storage.sql.exec('CREATE TABLE audit (id TEXT PRIMARY KEY)');
+  storage.sql.exec(
+    "CREATE TRIGGER audited AFTER INSERT ON workbook BEGIN INSERT INTO audit VALUES (NEW.id); SELECT RAISE(ROLLBACK, 'refused'); END",
+  );
+  const bob = new Device(storage, tables, { owner: 'bob', discardPending: true });
+  expect([workbooks(storage), bob.private.pendingCount(), bob.private.cookie()]).toEqual([[], 0, null]);
+  expect(storage.sql.exec('SELECT id FROM audit').toArray()).toEqual([]);
+});
+
+test('a switch of owner that fails to clear the rows leaves the pending writes of the owner before, who still uploads them', async () => {
+  const storage = await leftByAlice();
+  storage.sql.exec("CREATE TRIGGER kept BEFORE DELETE ON workbook BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  expect(() => new Device(storage, tables, { owner: 'bob', discardPending: true })).toThrow('refused');
+  storage.sql.exec('DROP TRIGGER kept');
+  const reopened = new Device(storage, tables, { owner: 'alice' });
+  expect([workbooks(storage), reopened.private.pendingCount()]).toEqual([[{ id: 'w1', note: 'mine' }], 1]);
+});
+
+test('a pending write that cannot be read back does not keep out the next owner discarding it', async () => {
+  const storage = await leftByAlice();
+  storage.sql.exec("UPDATE _syncline_pending SET changes = 'broken'");
+  expect(() => new Device(storage, tables, { owner: 'alice' })).toThrow();
+  const bob = new Device(storage, tables, { owner: 'bob', discardPending: true });
+  expect([workbooks(storage), bob.private.pendingCount()]).toEqual([[], 0]);
+});

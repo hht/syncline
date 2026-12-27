@@ -139,7 +139,7 @@ A write uploads in one piece: a disconnect during its upload starts it over on t
 
 ### A pending write that cannot be read back stops the device
 
-Only Syncline may change its own tables (`_syncline_*`). If a pending write stored there cannot be read back, the device cannot sync or open the database. Delete the local database with `delete()` to recover; pending writes are lost.
+Only Syncline may change its own tables (`_syncline_*`). If a pending write stored there cannot be read back, the device cannot sync or open the database, except for another user with `discardPending: true`. Delete the local database with `delete()` to recover; pending writes are lost.
 
 ### A failed read of the pending count keeps the previous number
 
