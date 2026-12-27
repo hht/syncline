@@ -32,8 +32,8 @@ import type { Round, Subscribed } from './shared.ts';
  * When a device connects, it is registered in the push list and fetches the latest round for catch-up (used only for this connection):
  * pushes hints until catch-up completes; sends an empty catch-up if the fetched round exactly matches the device cookie, otherwise sends a hint;
  * skips catch-up if the fetch fails, sending hints for all subsequent rounds (never sending an empty catch-up chained to the device cookie, which would omit intermediate changes in future notifications). Does not close the connection: closing devices simultaneously causes reconnect stampedes that overwhelm the shard.
- * When a round carries no row changes (too many rows changed or rules changed), when the filtered notification exceeds size limits,
- * or when the estimated memory for all connected devices exceeds noticeBudget, sends hints only.
+ * When a round carries no row changes (too many rows changed or rules changed), or when the filtered notification exceeds size limits,
+ * sends hints only. Past noticeBudget, the estimated memory of a round's notifications, the subscriptions it has no room for get hints.
  * Unacknowledged rounds are resent by the shared space; messages to devices may be dropped, as devices catch up on reconnect.
  * Every message carries the subscription fingerprint for this connection: if mismatched with the landed subscription, the device pulls over HTTP.
  * Authentication tracks expiration timestamps only, closing expired connections like private spaces: closed on round pushes, or by alarm (closeExpired) during quiet periods, prompting devices to fetch fresh tokens and reconnect with updated subscriptions (even without reconnect(), subscriptions eventually converge). Devices never push writes to shards.
@@ -72,11 +72,11 @@ export const defaultShards = 16;
 export const maxShards = 10_000;
 
 /**
- * Maximum character budget for a single broadcast notice across the shard: each connection copies the message on send,
- * so when notice characters × connection count exceeds this budget, the shard pushes hints instead of notices to keep memory within platform limits (128 MB per object).
+ * Maximum characters of the notices of one round across the shard: each connection copies the message on send, so subscriptions whose
+ * notice characters × connection count exceed what is left of this budget get hints instead, to keep memory within platform limits (128 MB per object).
  * @see https://developers.cloudflare.com/durable-objects/platform/limits/
  */
-const noticeBudget = 16_000_000;
+export const noticeBudget = 16_000_000;
 
 /**
  * Target reconnection rate (devices per second) after simultaneous disconnects (e.g. deployment restarting all objects):
@@ -210,10 +210,12 @@ export class Broadcast<S extends Socket> {
       else groups.set(key, [target]);
     }
     for (const group of groups.values()) {
+    let budget = noticeBudget;
       const [first] = group as [(typeof group)[0]];
       const notice = this.#noticeTo(round, first.attachment);
       const { send, pushed } = push(first.attachment.pushed, round, notice && notice.patch.length > 0);
-      const text = send && this.#textFor(round, first.attachment.sub, notice, group.length, spread);
+      const text = send && this.#textFor(round, first.attachment.sub, notice, group.length, spread, budget);
+      if (text) budget -= text.length * group.length;
       for (const { socket, attachment } of group) {
         if (text) socket.send(text);
         socket.serializeAttachment({ ...attachment, pushed } satisfies Attachment);
@@ -223,12 +225,12 @@ export class Broadcast<S extends Socket> {
 
   /**
    * Serializes a message for a group of connections sharing the same subscription and pushed point: the notice, or a hint if there is none,
-   * if it exceeds socketLimit, or if total characters × connections exceeds noticeBudget.
+   * if it exceeds socketLimit, or if total characters × connections exceeds `budget`, what the groups before left of noticeBudget.
    * Re-verifies total serialized byte length against socketLimit as in private spaces.
    */
-  #textFor(round: Round, sub: string, notice: Poke | undefined, connections: number, spread: number) {
+  #textFor(round: Round, sub: string, notice: Poke | undefined, connections: number, spread: number, budget: number) {
     const text = notice && JSON.stringify({ ...notice, spread });
-    const fits = text && fitsBytes(text, socketLimit) && text.length * connections <= noticeBudget;
+    const fits = text && fitsBytes(text, socketLimit) && text.length * connections <= budget;
     return fits ? text : JSON.stringify({ ...hintOf(round, sub), spread });
   }
 
