@@ -221,11 +221,7 @@ function addColumns(
 ) {
   const { name, columns } = getTableConfig(table);
   const nonNull = new Set(
-    declared
-      ? getTableConfig(declared)
-          .columns.filter((column) => column.notNull)
-          .map((column) => column.name)
-      : [],
+    (declared ? getTableConfig(declared).columns : []).filter((column) => column.notNull).map((column) => column.name),
   );
   for (const column of columns.filter(({ name: column }) => !existing.has(column))) {
     const value = defaultOf(column);
@@ -284,13 +280,14 @@ export function checkReserved(tables: SQLiteTable[]) {
 /**
  * Initializes cloud tables and returns deferred index creation statements for background upkeep.
  * Creates WITHOUT ROWID tables, adds missing columns, and creates foreign key and bucket indexes; `bucketIndexes` gets each table once it
- * exists, with the names of the indexes already built.
+ * exists, with the names of the indexes already built. `checked` runs once the declarations passed their checks, before any write.
  */
 export function defineTables(
   storage: Storage,
   tables: SQLiteTable[],
   syncedTables: SQLiteTable[] = tables,
   bucketIndexes?: (table: string, built: ReadonlySet<string>) => Index[],
+  checked?: () => void,
 ) {
   checkReserved(tables);
   checkDeclared(syncedTables);
@@ -299,6 +296,7 @@ export function defineTables(
     checkPrimaryKey(table, 'cloud tables are WITHOUT ROWID and require a primary key');
     checkCreatable(table);
   }
+  checked?.();
   const synced: Synced = new Map(
     syncedTables.map((table) => [getTableConfig(table).name, new Set(getTableConfig(table).columns.map(({ name }) => name))]),
   );

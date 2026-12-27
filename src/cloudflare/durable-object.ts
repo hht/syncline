@@ -10,7 +10,7 @@ import { type Change, ping, pong, subprotocol, unsupportedMessage } from '../pro
 import { type PullRequest, parsePullBody, parsePullRequest } from '../protocol/pull-url.ts';
 import { type CloudStorage, queryOf } from '../sqlite/storage.ts';
 import { cloudTables } from '../tables/cloud-tables.ts';
-import { retiredOf, schemaConflict, tablesOf } from '../tables/declaration.ts';
+import { schemaConflict, tablesOf } from '../tables/declaration.ts';
 import { defineTables, type Schema, tableName } from '../tables/table-definitions.ts';
 import type { Validation } from '../tables/validation.ts';
 import { expiresHeader, numberHeader, spaceHeader, versionRejected } from './forward.ts';
@@ -126,8 +126,7 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       reserved,
       events: this.#events,
     });
-    ignoreNativeReferences(ctx, [...tables.map(tableName), ...retiredOf(retired ?? [])]);
-    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables);
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, undefined, () => ignoreNativeReferences(ctx, tables));
     this.#space = new Space(storage, tables, { validation, events, retired, readOnly, checksum });
     this.#server = new Server(ctx, this.#space, undefined, events, limits);
     const query = queryOf(storage);
