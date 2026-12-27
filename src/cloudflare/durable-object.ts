@@ -126,7 +126,9 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       reserved,
       events: this.#events,
     });
-    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, undefined, () => ignoreNativeReferences(ctx, tables));
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, undefined, () =>
+      ignoreNativeReferences(ctx, tables, cloudDeclared, retired),
+    );
     this.#space = new Space(storage, tables, { validation, events, retired, readOnly, checksum });
     this.#server = new Server(ctx, this.#space, undefined, events, limits);
     const query = queryOf(storage);

@@ -145,7 +145,7 @@ export class SynclineSharedSpace<Env = unknown> extends ScheduledObject<Env> {
     const buckets = new Buckets(tables, rules);
     const query = queryOf(storage);
     const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, ruleIndexes(storage, buckets), () =>
-      ignoreNativeReferences(ctx, tables),
+      ignoreNativeReferences(ctx, tables, cloudDeclared, retired),
     );
     this.#space = new Space(storage, tables, { shared: { buckets: rules, chunkRows }, events, validation, retired });
     this.#upkeep = new Upkeep(query, indexes, cloudDeclared.map(tableName), this.timetable, this.#events, {
