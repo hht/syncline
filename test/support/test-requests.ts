@@ -136,7 +136,10 @@ export class Requests {
         if (!this.#requests.includes(request)) return;
         this.#requests = this.#requests.filter((other) => other !== request);
         this.#dropped(request);
-        reject(new DOMException('request aborted', 'AbortError'));
+        const aborted = new DOMException('request aborted', 'AbortError');
+        // Aborting errors the body of a response already received, as fetch does
+        if (request.open) request.open.error(aborted);
+        else reject(aborted);
       });
     });
   }

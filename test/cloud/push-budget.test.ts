@@ -1,5 +1,5 @@
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { expect, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { Server } from '../../src/cloud/server.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Mutation } from '../../src/protocol/messages.ts';
@@ -62,25 +62,68 @@ test('non-executable held write (rolled back but written rows counted) counts to
   expect(notes(cloud)).toBeNull();
 });
 
-test('write quota consumes tokens only for executed mutations: batch executing only a prefix preserves quota for remaining mutations', () => {
+/** A space with one connected device whose write quota holds `burst` rows and refills none, `pushRows` rows a push, with real time stopped. */
+function quoted(burst: number, pushRows?: number) {
   vi.useFakeTimers();
-  try {
-    const cloud = cloudStorage(createNote);
-    const end = new RecordingSocket();
-    const quota = { rate: 0.001, burst: 3 };
-    const server = new Server(
-      { acceptWebSocket: () => undefined, getWebSockets: () => [end] },
-      new Space(cloud, [note], { pushRows: 1 }),
-      undefined,
-      undefined,
-      { quota },
-    );
-    server.receive(end, JSON.stringify([put(1), put(2), put(3)]));
-    expect(notes(cloud)).toBe('n1');
-    server.receive(end, JSON.stringify([put(2), put(3)]));
-    expect(end.closed).toEqual([]);
-    expect(notes(cloud)).toBe('n1,n2');
-  } finally {
-    vi.useRealTimers();
-  }
+  onTestFinished(() => void vi.useRealTimers());
+  const cloud = cloudStorage(createNote);
+  const end = new RecordingSocket();
+  const sockets = { acceptWebSocket: () => undefined, getWebSockets: () => [end] };
+  const space = new Space(cloud, [note], pushRows === undefined ? {} : { pushRows });
+  const server = new Server(sockets, space, undefined, undefined, { quota: { rate: 0.001, burst } });
+  return { cloud, end, server, push: (...writes: Mutation[]) => server.receive(end, JSON.stringify(writes)) };
+}
+
+test('write quota consumes tokens only for executed mutations: batch executing only a prefix preserves quota for remaining mutations', () => {
+  const { cloud, end, push } = quoted(3, 1);
+  push(put(1), put(2), put(3));
+  expect(notes(cloud)).toBe('n1');
+  push(put(2), put(3));
+  expect(end.closed).toEqual([]);
+  expect(notes(cloud)).toBe('n1,n2');
+});
+
+test('write quota charges a write once: a device sending it again, having missed its confirmation, uses no tokens and needs none', () => {
+  const { cloud, end, push } = quoted(5);
+  const first = put(1, 'a', 'b', 'c');
+  push(first);
+  // Two tokens are left: the batch holds four rows, one of them not executed yet
+  push(first, put(2));
+  push(first);
+  push(first, put(3));
+  expect(end.closed).toEqual([]);
+  expect(notes(cloud)).toBe('a,b,c,n2,n3');
+  push(put(4));
+  expect(end.closed).toEqual([1013]);
+
+  // A write of more rows than the quota ever holds leaves it owing one
+  const owing = quoted(2);
+  owing.push(first);
+  owing.push(first);
+  expect(owing.end.closed).toEqual([]);
+  owing.push(put(2));
+  expect(owing.end.closed).toEqual([1013]);
+});
+
+test('write quota charges the writes a push committed before it failed, once, when the device sends them all again', () => {
+  const { cloud, end, server, push } = quoted(6);
+  const writes = [1, 2, 3, 4].map((n) => put(n));
+  const { exec } = cloud.sql;
+  let inserts = 0;
+  const failing = vi.spyOn(cloud.sql, 'exec').mockImplementation((sql, ...params) => {
+    if (/^insert into "?note/i.test(sql.trim()) && ++inserts === 4) throw new Error('disk I/O error: SQLITE_IOERR');
+    return exec.call(cloud.sql, sql, ...params);
+  });
+  expect(() => push(...writes)).toThrow('SQLITE_IOERR');
+  failing.mockRestore();
+  expect(notes(cloud)).toBe('n1,n2,n3');
+  const again = new RecordingSocket();
+  const resend = (...sent: Mutation[]) => server.receive(again, JSON.stringify(sent));
+  resend(...writes);
+  expect(notes(cloud)).toBe('n1,n2,n3,n4');
+  // Four of six tokens are used
+  resend(put(5, 'n5', 'n6'));
+  expect(again.closed).toEqual([]);
+  resend(put(7));
+  expect([end.closed, again.closed]).toEqual([[1011], [1013]]);
 });

@@ -329,7 +329,7 @@ function useUnsynced() {
 
 | 导出 | 说明 |
 |---|---|
-| `defineBackgroundSync(options)` | 定义一次后台运行同步什么。在应用入口模块的顶层调用它。`options` 是一个返回 `openSyncline` 选项或其 Promise 的函数。它返回 `undefined` 时，这次运行什么都不做。 |
+| `defineBackgroundSync(options)` | 定义一次后台运行同步什么。在应用入口模块的顶层调用它。`options` 是一个返回 `openSyncline` 选项或其 Promise 的函数。它返回 `undefined` 时，这次运行什么都不做；它抛错或超过 3 分钟没有结果时，这次运行失败。 |
 | `startBackgroundSync({ minimumInterval }?)` | 请操作系统唤醒应用来同步，间隔至少 `minimumInterval` 分钟。默认值和最小值：15。 |
 | `stopBackgroundSync()` | 停止后台运行。 |
 
@@ -371,7 +371,7 @@ Metro 第一次启动时，会下载已安装版本的 Web WebAssembly 二进制
 
 </details>
 
-- **已退役的表在 30 天后删除**，从这张表首次退役时算起，留出时间把它的行从存储中复制出来。已退役的列留在存储中，不再使用。
+- **已退役的表在 30 天后删除**，从这张表首次退役时算起，留出时间把它的行从存储中复制出来。其他表里通过 `REFERENCES` 引用它的行保持原样。已退役的列留在存储中，不再使用。
 - **退役不能回滚。** 仍然声明已退役名字的发布（比如上一个发布）会在每个记录了它已退役的空间里抛错：请改为向前发布。见[升级](../../guides/zh-CN/upgrading.md)。
 - **不要覆盖 `alarm()` 或调用 `setAlarm`。** Syncline 管理对象唯一的 alarm，导出和你自己的定时任务共用它。
 - **下面的方法是 protected 的。** 从你自己的方法中调用它们；无法通过 RPC 访问。

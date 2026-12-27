@@ -193,6 +193,12 @@ export class Space {
     return this.#notify(base, head, { lmids: Object.fromEntries(executed), ...heldIn(this.#held.since(base.version)) }, written);
   }
 
+  /** The pushed writes not executed or held yet: a device sends one again until it hears of its confirmation. */
+  unexecuted(mutations: Pushed[]) {
+    const lmids = new Map([...new Set(mutations.map(({ client }) => client))].map((client) => [client, this.#log.lmid(client)]));
+    return mutations.filter(({ client, id }) => id > (lmids.get(client) as number));
+  }
+
   /**
    * Executes a server write transaction (imports, webhooks, etc., without client origin) and broadcasts notifications.
    * Cascades deletions along foreign keys; throws Reject if foreign keys remain unsatisfied after execution.

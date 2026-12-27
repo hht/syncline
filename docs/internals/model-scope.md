@@ -15,7 +15,7 @@ Safety configurations with 2 devices running full exhaustive searches use symmet
 - Shared space traces exclude features absent from the model: switching user accounts (clearing rows viewed by the previous user), background row counts per bucket, and rebuilds from scratch: cloud `reset` responses for unrecognized cookies are standalone responses, whereas the model represents rebuilds as a `clear` op at the start of the first chunk of a full pull.
 - Shared space traces also hold no log truncation and no late push: `TraceShared.cfg` sets `MaxRebuilds`, `MaxTruncs`, and `MaxLatePushes` to 0, the simulation turns truncation off while it records, and a late push needs a rebuild. `Rebuild`, `Truncate`, and `LatePush` are checked by the model's own configurations and by tests of specific cases, never against a trace.
 - P8a is checked from the start of the tail (the version chased in the position, including tails chased after a full table scan); final chunks of incremental pulls and notices separately verify that the device cookie is on the current history.
-- Undetected anomalies: shared space final chunks older than staged chunks (omitting the device check comparing `seen` is not caught by trace validation). This scenario is guarded by `stale-final.test.ts` and the model (`MCSharedChunk`: S1).
+- Undetected anomalies: shared space final chunks older than staged chunks (omitting the device check comparing `seen` is not caught by trace validation). This scenario is guarded by `stale-final.test.ts`, the model (`MCSharedChunk`: S1), and a proof held to the code on random cached copies (`cached.lean.test.ts`).
 
 ## What the private space simulation does not cover
 
@@ -28,12 +28,12 @@ Safety configurations with 2 devices running full exhaustive searches use symmet
 
 - It asserts S1 after every step, and S2 only when a run settles after faults stop: once per seed, and after each epoch of the long run.
 - A measurement of the lines and branches the simulation alone runs, over 1,100 seeds, reached none of the paths below. The model and the tests named hold them.
-  - A final chunk older than the staged ones, and the floor of the request that follows it (`stale-final.test.ts`, `MCSharedChunk`).
+  - A final chunk older than the staged ones, and the floor of the request that follows it (`stale-final.test.ts`, `cached.lean.test.ts`, `MCSharedChunk`).
   - A pull landing another subscription than the one its connection heard, and the reconnect that follows (`Renew`; `shared-connection.test.ts`).
   - A shard's alarm closing expired connections: a token either never expires or has expired by the first message, so S2 is never reached through `Expire` (`broadcast-late.test.ts`).
   - A fanout round from a base off the log's history, forked or truncated (`shared-round.test.ts`, `shared-truncation.test.ts`).
-  - A table leaving sync, and the drop entry it leaves for a tail to skip (`shared-evolution.test.ts`).
+  - A table leaving sync, and the drop entry it leaves for a tail to skip (`shared-evolution.test.ts`, `cached.lean.test.ts`).
   - A shard query that fails, two shard queries at once, and a catch-up skipped because a round was pushed during its query (`broadcast.test.ts`, `broadcast-rebuild.test.ts`).
   - A response the device refuses (`shared-mirror.test.ts`).
 - Its streamed responses are its own, answering each pull an open response goes on with from the simulated cache under the subscription the response started with, checking the protocol version again where the entry Worker does not; the entry Worker's `chained` runs only in workerd tests (`shared-chain.workerd.test.ts`).
-- Few notices are applied directly: the simulated space caps a round at 300 characters, so most rounds reach devices as hints. The checks a device makes before applying a notice (base, incarnation, staged chunks, a pull in flight) rest on `shared-mirror.test.ts` and the model.
+- Few notices are applied directly, and none past its base over the seeds run by default: most rounds reach devices as hints. The checks a device makes before applying a notice (base, incarnation, subscription, staged chunks, a pull in flight) rest on `land.lean.test.ts`, which holds them to their Lean definition, `hint.test.ts`, `shared-mirror.test.ts`, and the model.

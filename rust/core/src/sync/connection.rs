@@ -243,7 +243,7 @@ impl Connection {
         if !self.started || self.status.get().update_needed || self.clearing.is_some_and(|clearing| self.current(clearing)) {
             return;
         }
-        self.status.update(ctx.out, true, |status| status.connected = false);
+        self.status.update(ctx.out, true, SyncStatus::offline);
         self.connect(ctx);
     }
 

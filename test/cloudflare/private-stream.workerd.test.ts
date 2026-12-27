@@ -99,3 +99,20 @@ test('letting go of the answers returns the rest before any is asked for, and wh
   }
   expect(states).toEqual([true, true]);
 });
+
+test('a pull whose token expires while its body is still arriving is refused, as one sent after is', async () => {
+  const name = space();
+  await object(name).importNotes([{ id: 'n1', text: 'x' }]);
+  const expiresAt = Date.now() + 1000;
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"cookie":'));
+      await new Promise((resolve) => setTimeout(resolve, expiresAt - Date.now() + 50));
+      controller.enqueue(new TextEncoder().encode('null}'));
+      controller.close();
+    },
+  });
+  const init = { method: 'POST', body, duplex: 'half', headers: { Authorization: `Bearer ${name}.${expiresAt}` } };
+  const response = await exports.default.fetch(pullURL(url), init as RequestInit);
+  expect([response.status, await response.text()]).toEqual([401, '']);
+});

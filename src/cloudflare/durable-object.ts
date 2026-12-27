@@ -126,7 +126,9 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
       reserved,
       events: this.#events,
     });
-    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, undefined, () => ignoreNativeReferences(ctx, tables));
+    const indexes = defineTables(storage, cloudTables(tables, cloudDeclared), tables, undefined, () =>
+      ignoreNativeReferences(ctx, tables, cloudDeclared, retired),
+    );
     this.#space = new Space(storage, tables, { validation, events, retired, readOnly, checksum });
     this.#server = new Server(ctx, this.#space, undefined, events, limits);
     const query = queryOf(storage);
@@ -160,6 +162,8 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     if (schema) return new Response(schema, { status: schemaConflict, headers: { 'Content-Type': 'application/json' } });
     const body = await textWithin(request, pullBytes);
     if (body === undefined) return new Response(null, { status: 413 });
+    // The body may take past the token's expiry to arrive: refused as the entry refuses a pull sent then
+    if (Date.now() >= expires) return new Response(null, { status: 401 });
     let pull: PullRequest;
     try {
       pull = parsePullBody(body);

@@ -31,3 +31,15 @@ test('reports public functions of the library no crate calls, keeping those anot
     'ws/lib/src/lib.rs:8 function `unused` is never used',
   ]);
 }, 120_000);
+
+test('a compiler that does not start, or fails without naming an error, leaves the check failed, not passed', async () => {
+  const dir = writtenFiles({
+    'ws/Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["lib"]\n',
+    'ws/lib/Cargo.toml': '[package]\nname = "lib"\nedition = "2024"\n',
+    'ws/lib/src/lib.rs': 'pub fn unused() {}\n',
+  });
+  const missing = await unusedPublic(dir, 'ws', 'lib', 'ws/target/dead-code', '/nonexistent/cargo');
+  expect(missing).toEqual([{ file: 'ws', line: 1, rule: 'unused-public', message: expect.stringMatching(/^could not check: .*ENOENT/) }]);
+  const failing = await unusedPublic(dir, 'ws', 'lib', 'ws/target/dead-code', '/usr/bin/false');
+  expect(failing).toEqual([{ file: 'ws', line: 1, rule: 'unused-public', message: expect.stringMatching(/^could not check: /) }]);
+});

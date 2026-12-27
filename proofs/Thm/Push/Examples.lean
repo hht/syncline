@@ -27,6 +27,17 @@ example : (Device.land ⟨1, 2, fun _ => False⟩ (.rows 1 2 3 [3])).holds 3 :=
 
 example : (push relevant (some ⟨1, 2, 2⟩) ⟨1, 2, 3, true⟩).1 ≠ some (.hint 1 3) := no_hint _ _ (by decide) (by decide) 1 3
 
+/-- A device whose pull brought it to 5, past the 4 last pushed, lands the rows of 7 there; one at 3 leaves them, and pulls. -/
+def later (i v : Nat) : Bool := relevant i v || v == 7
+def next : Message := .rows 1 4 7 [7]
+#guard play later (some ⟨1, 4, 6⟩) [.round ⟨1, 6, 7, true⟩] = [next]
+#guard (Device.land ⟨1, 5, fun _ => False⟩ next).cookie = 7
+#guard (Device.land ⟨1, 3, fun _ => False⟩ next).cookie = 3
+#guard (Device.land ⟨2, 5, fun _ => False⟩ next).cookie = 5
+
+example : (Device.land ⟨1, 5, fun _ => False⟩ next).cookie = 7 :=
+  lands (relevant := later) (p := ⟨1, 4, 6⟩) (r := ⟨1, 6, 7, true⟩) (by decide) rfl (by decide) rfl (by decide) (by decide)
+
 example := told (relevant := relevant) (p := some ⟨1, 2, 2⟩) (r := ⟨1, 3, 4, true⟩) (by decide)
 example := caught_up (p := none) (cookie := 2) (i := 1) (v := 3) (answered := true) (by decide)
 

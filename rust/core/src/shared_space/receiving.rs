@@ -1,7 +1,9 @@
 //! Receiving pull responses and connection messages for shared spaces: accepts only continuous chunks,
 //! staging intermediate chunks, landing final chunk only when its version is no earlier than max seen version
 //! across staged chunks (if earlier, stages as intermediate chunk to continue pulling); pokes apply only
-//! when not pulling, stage is empty, base matches local cookie, and subscriptions match, otherwise recorded as target.
+//! when not pulling, stage is empty, base is at or before local cookie, and subscriptions match, otherwise recorded as target.
+//! How chunks land is the Lean definition Cached.Mirror.take, proven: whichever cached copies a device gets, its rows are just what the space
+//! showed its subscription at the version it holds, and that version never goes back.
 //! What it should not know: how pull requests are constructed or when to pull.
 
 use super::{Host, SharedSpace, Subscription, parts};
@@ -57,7 +59,11 @@ impl SharedSpace {
             && !pulling
             && !self.staging(db)?
             && *sub == self.subscription(db)?.sub
-            && poke.base == Some(local.cookie)
+            // It brings every change after its base to the subscription's rows (Push.nothing_lost), so it applies past its base too: a pull
+            // lands the head, while the shard counts from the last change it told the connection of, other subscriptions' writes between
+            && poke.base.is_some_and(|base| {
+                base == local.cookie || (base.version < local.cookie.version && point.incarnation == local.incarnation)
+            })
         {
             return self.accept(&mut (db, effects), Ok(poke), false);
         }
@@ -72,7 +78,13 @@ impl SharedSpace {
             Ok(poke) => (&poke.cursor, poke.base, &poke.sub, poke.incarnation),
             Err(chunk) => (&chunk.cursor, chunk.base, &chunk.sub, chunk.incarnation),
         };
-        if !self.continues(db, cursor.as_ref(), base)? {
+        // The caller checked the base of a connection poke, which continues no staged chunk
+        let continues = if pulled {
+            self.continues(db, cursor.as_ref(), base)?
+        } else {
+            cursor.is_none()
+        };
+        if !continues {
             return Ok(false);
         }
         if pulled {
@@ -148,7 +160,7 @@ impl SharedSpace {
         Ok(())
     }
 
-    /// Checks continuity: a response or poke carrying a cursor must match the next cursor of the last staged chunk; one without (first chunk, or poke) requires an empty stage and base matching local cookie exactly (both empty on initial full pull).
+    /// Checks continuity of a pull response: one carrying a cursor must match the next cursor of the last staged chunk; one without (first chunk) requires an empty stage and base matching local cookie exactly (both empty on initial full pull).
     fn continues(&self, db: &Connection, cursor: Option<&String>, base: Option<Cookie>) -> rusqlite::Result<bool> {
         if let Some(cursor) = cursor {
             return Ok(Some(cursor) == self.stage.last(db)?.as_ref());

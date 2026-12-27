@@ -35,7 +35,7 @@ Breaking a rule throws when the app opens the database, except a table or column
 - A key column of a synced table, or of a cloud table replacing one, cannot take `$onUpdate`, which would change the key on each update. A custom type's `toDriver` must give the same value each time for the same input; otherwise devices may never receive a row a server write gives.
 - A foreign key can point only at the primary key of a synced table in the same space.
 - Deleting a row of a synced table deletes the rows of synced tables referencing it. So does changing its primary key, which deletes the row and inserts another; rows the same `write` points at the new key stay. A foreign key of a synced table declaring an `onDelete` or `onUpdate` other than `'cascade'` throws when the app opens the database, and in the cloud the object throws when it starts. A foreign key of a local-only or cloud-only table does nothing: deleting the row it references leaves its rows. Neither does one a cloud table replacing a synced table declares, whatever its action: the synced table's foreign keys cascade.
-- SQLite enforces foreign keys in Durable Objects, those of tables you created yourself with `REFERENCES`. In a synced table you created, leave them out: Syncline cascades the foreign keys the schema declares. When such a table has one the schema declares too, its object starts with enforcement off, for all its tables: SQLite then refuses nothing and carries out no `ON DELETE` action there, in your cloud-only tables either, so delete such rows yourself. One the schema does not declare works as SQLite has it: a deletion it refuses fails, or is [held](errors.md#held-writes) if a device sent it (made `DEFERRABLE INITIALLY DEFERRED`, it resets the object instead, each time), and synced rows it deletes or changes stay as they were on devices, as with [other writes outside Syncline](#server-writes).
+- SQLite enforces foreign keys in Durable Objects, those of tables you created yourself with `REFERENCES`. In a synced table you created, leave them out: Syncline cascades the foreign keys the schema declares. When such a table has one the schema declares too, its object starts with enforcement off, for all its tables: SQLite then refuses nothing and carries out no `ON DELETE` action there, in your cloud-only tables either, so delete such rows yourself. One the schema does not declare works as SQLite has it: a deletion it refuses fails, or is [held](errors.md#held-writes) if a device sent it (made `DEFERRABLE INITIALLY DEFERRED`, it resets the object instead, each time), and synced rows it deletes or changes stay as they were on devices, as with [other writes outside Syncline](#server-writes). An object also starts with enforcement off while a foreign key in its storage names a [retired](api.md#synclinespace) table or column, on either side; a retired name you declare again as a cloud-only table does not count. Enforcement returns at a start after the last such key is gone: with its table, if that is the retired one, once Syncline drops it, or else once you recreate the table without the key.
 - A foreign key column must have the same storage type as the column it points at, local-only tables included.
 - A foreign key lists one column for each column it points at, and each column once, local-only tables included.
 - The primary key of a synced row takes at most 512 bytes encoded as JSON (UTF-8).
@@ -103,7 +103,7 @@ For scale: inserting 10,000 rows into one bucket of a shared space took about 2 
 
 Two optional limits protect a private space from runaway uploads:
 
-- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write itself changes, before consecutive writes are billed as one: a deleted row counts once, however many rows its deletion cascades to. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
+- `writeQuota` refills `rate` rows per second, up to `burst` rows. It counts the rows each uploaded write itself changes, before consecutive writes are billed as one: a deleted row counts once, however many rows its deletion cascades to, and a write the device sends again counts once. It is kept in memory and starts full whenever the object starts again, as after about 10 seconds without requests it may [hibernate](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/), so it limits bursts only; `dailyWrites` caps a whole day.
 - `dailyWrites` caps the billed row writes of uploads per UTC day. Indexes and the change log count; server writes don't, but those an `onEvent` callback makes during an upload may count with it.
 
 Neither is set by default, so you are billed for every row a device stuck writing in a loop uploads. Set `dailyWrites` to a few times the most billed row writes one of your users makes in a day.
@@ -112,7 +112,7 @@ Past either one, the cloud closes the connection with 1013. The device retries l
 
 ### Connections
 
-A private space accepts 32 concurrent connections (`connections`). A new connection closes the oldest one, and that device waits a random time up to 30 seconds before reconnecting. Devices beyond the limit that stay online take turns.
+A private space accepts 32 concurrent connections (`connections`). A new connection closes those whose token has expired, then, past the limit, the oldest one, and that device waits a random time up to 30 seconds before reconnecting. Devices beyond the limit that stay online take turns.
 
 ### Held writes
 
@@ -163,7 +163,7 @@ Shared spaces are not checked. To download one again, call its `resync()`.
 
 ## Timing
 
-- **Live updates.** Changes reach connected devices directly when a message fits in 24,000 bytes (UTF-8). Larger changes make devices download them instead.
+- **Live updates.** Changes reach connected devices directly when a message fits in 24,000 bytes (UTF-8). Larger changes make devices download them instead. In a shared space, one change goes directly to devices up to 16,000,000 characters in total on each shard; devices sharing a subscription that no longer fits all download it.
 - **Stalled connection.** If no data is received for 30 seconds, the device gives up on the attempt and retries.
 - **Heartbeat.** The device sends a ping after being idle for 25 seconds, and if no message arrives within 30 seconds, it reconnects. Pings pause while a large upload is sending, for as long as its bytes take at 1 KB/s.
 - **Reconnecting.** Retry n waits a random time up to max(spread, min(30 seconds, 1 second * 2ⁿ)). A download that fails before connecting, after storing at least one part of it, waits as the first retry does and is not counted in n. Shared spaces spread reconnects at 500 devices per second on each shard.

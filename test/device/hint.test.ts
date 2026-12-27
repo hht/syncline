@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { noticeFor } from '../../src/cloud/broadcast.ts';
 import { Space } from '../../src/cloud/space.ts';
 import type { Chunk, Poke, Reset } from '../../src/protocol/messages.ts';
 import type { PullRequest } from '../../src/protocol/pull-url.ts';
@@ -72,4 +73,41 @@ test('spoofed hint naming a version the cloud reaches later: the real hint for t
   expect(cabinet.behind()).toBe(true);
   await pullRest(cabinet, space);
   expect(cabinet.cookie()).toEqual(space.head());
+});
+
+test('a poke starting before the version a pull reached applies, bringing only what the device lacks up to its version', async () => {
+  const { space, cabinet, publish, projects } = setup();
+  publish('p1');
+  publish('p2');
+  const base = space.head();
+  await pullRest(cabinet, space);
+  publish('p1', 'draft');
+  publish('p3');
+  await pullRest(cabinet, space);
+  // The shard last told the connection of base, so what the pull brought since comes again
+  publish('p2', 'draft');
+  publish('p4');
+  const poke = noticeFor(space.round(64_000, base), viewer) as Poke;
+  expect(poke.base?.version).toBeLessThan(cabinet.cookie()?.version ?? 0);
+  await cabinet.notified(poke, false);
+  expect([cabinet.cookie(), cabinet.behind()]).toEqual([space.head(), false]);
+  expect(projects().map(({ id }) => id)).toEqual(['p3', 'p4']);
+});
+
+test('a poke of another incarnation starting before the local version, or one ending at or before it, applies nothing', async () => {
+  const { space, cabinet, publish, projects } = setup();
+  publish('p1');
+  const base = space.head();
+  publish('p2', 'draft');
+  const earlier = noticeFor(space.round(64_000, base), viewer) as Poke;
+  publish('p3');
+  await pullRest(cabinet, space);
+  const local = cabinet.cookie();
+  await cabinet.notified({ ...earlier, patch: [{ op: 'del', table: 'project', key: { id: 'p3' } }] }, false);
+  expect(cabinet.behind()).toBe(false);
+  publish('p4');
+  const poke = noticeFor(space.round(64_000, base), viewer) as Poke;
+  await cabinet.notified({ ...poke, incarnation: (poke.incarnation ?? 0) + 1 }, false);
+  expect([cabinet.cookie(), cabinet.behind()]).toEqual([local, true]);
+  expect(projects().map(({ id }) => id)).toEqual(['p1', 'p3']);
 });

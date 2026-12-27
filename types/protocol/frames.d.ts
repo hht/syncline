@@ -29,4 +29,9 @@ export declare function framed(answers: AsyncIterator<string>): ReadableStream<U
  * Returning the iterator early cancels the body.
  */
 export declare function unframe(body: ReadableStream<Uint8Array>, heard?: () => void): AsyncGenerator<string, void, unknown>;
+/**
+ * The text `reader` reads to its end, calling `heard` on each piece of bytes that arrives. Cancels it and throws `refusal` once more than
+ * `frameBytes` arrived, so nothing it reads can fill the memory.
+ */
+export declare function boundedText(reader: ReadableStreamDefaultReader<Uint8Array>, decoder: TextDecoder, refusal: string, heard?: () => void): Promise<string>;
 //# sourceMappingURL=frames.d.ts.map

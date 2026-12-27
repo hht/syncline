@@ -327,7 +327,7 @@ It needs `expo-background-task` and `expo-task-manager`, in the versions under [
 
 | Export | Description |
 |---|---|
-| `defineBackgroundSync(options)` | Defines what a background run syncs. Call it at the top level of the app's entry module. `options` is a function returning the options of `openSyncline`, or a Promise of them. A run does nothing when it returns `undefined`. |
+| `defineBackgroundSync(options)` | Defines what a background run syncs. Call it at the top level of the app's entry module. `options` is a function returning the options of `openSyncline`, or a Promise of them. A run does nothing when it returns `undefined`, and fails when it throws or takes longer than 3 minutes. |
 | `startBackgroundSync({ minimumInterval }?)` | Asks the operating system to wake the app to sync, at least `minimumInterval` minutes apart. Default and minimum: 15. |
 | `stopBackgroundSync()` | Stops the background runs. |
 
@@ -369,7 +369,7 @@ The Durable Object class of private spaces: one object per user. Extend it and c
 
 </details>
 
-- **Retired tables are dropped after 30 days**, counted from when the table was first retired, which leaves time to copy their rows out of storage. A retired column stays in storage, unused.
+- **Retired tables are dropped after 30 days**, counted from when the table was first retired, which leaves time to copy their rows out of storage. Rows of other tables that reference one through `REFERENCES` stay as they are. A retired column stays in storage, unused.
 - **Retiring cannot be rolled back.** A release that still declares a retired name, such as the one before, throws in every space that recorded it as retired: roll forward instead. See [Upgrading](../guides/upgrading.md).
 - **Don't override `alarm()` or call `setAlarm`.** Syncline manages the object's one alarm, which exports and your own schedules share.
 - **The methods below are protected.** Call them from your own methods; they cannot be reached over RPC.

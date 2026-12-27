@@ -1,9 +1,11 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { foreignKey, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { dropRetired, nextDrop, retiredGrace } from '../../src/cloud/evolution.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { SynclineSharedSpace, SynclineSpace } from '../../src/cloudflare/index.ts';
+import { ignoreNativeReferences } from '../../src/cloudflare/native-references.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { deletion, left, rows, schema, tables } from '../support/test-cascades.ts';
 import { expectBounded, fillRows, measured, scale } from '../worker/test-reads.ts';
@@ -80,6 +82,8 @@ test.for(['CASCADE', 'SET NULL', 'RESTRICT', 'NO ACTION'])(
 
 const memo = sqliteTable('memo', { id: text().primaryKey(), note_id: text() });
 const referencing = sqliteTable('memo', { id: text().primaryKey(), note_id: text().references(() => note.id) });
+/** What is left of memo once note_id is retired. */
+const bare = sqliteTable('memo', { id: text().primaryKey() });
 const memoOf = (key: string) => `CREATE TABLE memo (id TEXT PRIMARY KEY, note_id TEXT ${key}) WITHOUT ROWID`;
 const toNote = 'REFERENCES note (id)';
 
@@ -134,6 +138,27 @@ test.for([
   }),
 );
 
+test('a start asks for the foreign keys of no table while none is retired, and else only of tables defining one', () =>
+  inSpace(({ raw, storage }) => {
+    defineTables(storage, [note]);
+    raw.sql.exec('DELETE FROM _syncline_retired');
+    for (let table = 0; table < 100; table += 1) raw.sql.exec(`CREATE TABLE own${table} (id TEXT PRIMARY KEY)`);
+    raw.sql.exec('CREATE TABLE memo (id TEXT PRIMARY KEY, note_id TEXT REFERENCES gone (id))');
+    const statements = vi.spyOn(storage.sql, 'exec');
+    const asked = (retired: string[]) => {
+      statements.mockClear();
+      ignoreNativeReferences({ storage, blockConcurrencyWhile: () => undefined } as unknown as DurableObjectState, [note], [], retired);
+      const calls = statements.mock.calls.map(([sql, ...bindings]) => [sql, ...bindings].join(' '));
+      return {
+        schema: calls.filter((sql) => sql.includes('sqlite_schema')).length,
+        keys: calls.filter((sql) => sql.includes('foreign_key_list')),
+      };
+    };
+    // The declared table is always asked for: the integrator may have created it with the key the schema declares
+    expect(asked([])).toEqual({ schema: 0, keys: [expect.stringContaining('note')] });
+    expect(asked(['gone'])).toEqual({ schema: 1, keys: [expect.stringContaining('note'), expect.stringContaining('memo')] });
+  }));
+
 test('an object whose class creates such a table before calling super takes no request while SQLite enforces it', async () => {
   const stub = object(crypto.randomUUID());
   await runInDurableObject(stub, (_, state) => {
@@ -147,4 +172,116 @@ test('an object whose class creates such a table before calling super takes no r
     expect(storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(1);
   });
   expect(await enforced(stub)).toBe(false);
+});
+
+// What is retired leaves the schema, but its foreign keys stay in storage: a table's until it is dropped 30 days later, a column's for good.
+const ownOf = (key: string) => `CREATE TABLE own (id TEXT PRIMARY KEY, attic_id TEXT ${key})`;
+
+test.for([
+  { of: 'a retired table to a synced one', sql: memoOf('REFERENCES NOTE (id)'), retired: ['Memo'], off: true },
+  { of: 'a retired table to another', sql: memoOf('REFERENCES attic (id)'), retired: ['memo', 'attic'], off: true },
+  { of: 'a synced table to a retired one', sql: memoOf('REFERENCES Attic (id)'), retired: ['attic'], synced: { note, memo }, off: true },
+  { of: 'a retired column', sql: memoOf(toNote), retired: ['memo.Note_id'], synced: { note, memo: bare }, off: true },
+  {
+    of: 'a synced table to a retired column',
+    sql: memoOf('REFERENCES note (slug)'),
+    retired: ['note.slug'],
+    synced: { note, memo },
+    off: true,
+  },
+  { of: 'a table of your own to a retired one', sql: ownOf('REFERENCES attic (id)'), retired: ['attic'], off: true },
+  { of: 'a table of your own to a synced one', sql: ownOf(toNote), retired: ['attic', 'note.old'], off: false },
+])(
+  'with a foreign key of $of, starts turn enforcement off, also once only storage names it: $off',
+  async ({ sql, retired, synced, off }) => {
+    await runInDurableObject(object(crypto.randomUUID()), async (_, state) => {
+      state.storage.sql.exec(sql);
+      await state.storage.sync();
+      const on = () => state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys;
+      new SynclineSpace(state, env, synced ?? { note }, { retired });
+      expect(on()).toBe(off ? 0 : 1);
+      await state.storage.sync();
+      state.storage.sql.exec('PRAGMA foreign_keys = ON');
+      new SynclineSpace(state, env, synced ?? { note });
+      expect(on()).toBe(off ? 0 : 1);
+    });
+  },
+);
+
+test('a retired name declared as a cloud-only table keeps the foreign keys the integrator gave it', () =>
+  runInDurableObject(object(crypto.randomUUID()), async (_, state) => {
+    state.storage.sql.exec(memoOf(toNote));
+    await state.storage.sync();
+    new SynclineSpace(state, env, { note }, { retired: ['memo'], cloud: { memo } });
+    expect(state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(1);
+  }));
+
+test('a shared space starts with enforcement off too while a key names a retired table', () =>
+  runInDurableObject(env.CABINET.getByName(crypto.randomUUID()), async (_, state) => {
+    state.storage.sql.exec(memoOf('references attic (id)'));
+    await state.storage.sync();
+    const broadcast = () => env.CABINET_BROADCAST;
+    new SynclineSharedSpace(state, env, { schema: { note, memo }, rules: { all: { note: {}, memo: {} } }, broadcast, retired: ['attic'] });
+    expect(state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(0);
+  }));
+
+test('a key naming a retired column of a synced table a cloud table replaces turns enforcement off, however SQLite compares text', () =>
+  runInDurableObject(object(crypto.randomUUID()), async (_, state) => {
+    state.storage.sql.exec(memoOf(toNote.toLowerCase()));
+    await state.storage.sync();
+    state.storage.sql.exec('PRAGMA case_sensitive_like = ON');
+    const replacing = sqliteTable('memo', { id: text().primaryKey(), text: text(), own: text() });
+    new SynclineSpace(state, env, { note, memo: bare }, { retired: ['memo.note_id'], cloud: { memo: replacing } });
+    expect(state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(0);
+  }));
+
+test('a retired parent sorting before its retired child is dropped with its rows referenced, and the child after it', () =>
+  runInDurableObject(object(crypto.randomUUID()), async (_, state) => {
+    const { sql } = state.storage;
+    sql.exec('CREATE TABLE attic (id TEXT PRIMARY KEY) WITHOUT ROWID');
+    sql.exec(memoOf('REFERENCES attic (id)'));
+    sql.exec("INSERT INTO attic VALUES ('a1')");
+    sql.exec("INSERT INTO memo VALUES ('m1', 'a1')");
+    await state.storage.sync();
+    new SynclineSpace(state, env, { note }, { retired: ['attic', 'memo'] });
+    const query = (text: string, ...values: unknown[]) => sql.exec(text, ...values).toArray();
+    const due = Date.now() + retiredGrace;
+    dropRetired(query, [], due);
+    dropRetired(query, [], due);
+    expect(nextDrop(query, [])).toBeUndefined();
+  }));
+
+test.for(['CASCADE', 'SET NULL', 'RESTRICT', 'NO ACTION'])(
+  'dropping a retired table leaves the rows referencing it ON DELETE %s as they are, synced or your own',
+  (action) =>
+    runInDurableObject(object(crypto.randomUUID()), async (_, state) => {
+      const { sql } = state.storage;
+      sql.exec('CREATE TABLE attic (id TEXT PRIMARY KEY) WITHOUT ROWID');
+      sql.exec(memoOf(`REFERENCES attic (id) ON DELETE ${action}`));
+      sql.exec(ownOf(`REFERENCES attic (id) ON DELETE ${action}`));
+      for (const row of ["attic VALUES ('a1')", "memo VALUES ('m1', 'a1')", "own VALUES ('o1', 'a1')"]) sql.exec(`INSERT INTO ${row}`);
+      await state.storage.sync();
+      new SynclineSpace(state, env, { note, memo }, { retired: ['attic'] });
+      const query = (text: string, ...values: unknown[]) => sql.exec(text, ...values).toArray();
+      dropRetired(query, [], Date.now() + retiredGrace);
+      expect(nextDrop(query, [])).toBeUndefined();
+      expect(query('SELECT * FROM memo')).toEqual([{ id: 'm1', note_id: 'a1' }]);
+      expect(query('SELECT * FROM own')).toEqual([{ id: 'o1', attic_id: 'a1' }]);
+      sql.exec("INSERT INTO memo VALUES ('m2', 'a1')");
+    }),
+);
+
+test('a synced row that rows of a retired table reference can be deleted by a device', async () => {
+  const { name, cookie } = await online(1);
+  await restart(
+    object(name),
+    "INSERT INTO note (id, text) VALUES ('n1', 'x')",
+    memoOf(toNote),
+    "INSERT INTO memo VALUES ('m1', 'n1')",
+    "INSERT INTO _syncline_retired VALUES ('memo', 0)",
+  );
+  const phone = await connect(name, cookie);
+  await phone.next();
+  phone.push({ id: 1, changes: [{ op: 'del', table: 'note', key: { id: 'n1' } }] });
+  expect(await phone.next()).toMatchObject({ message: { lmids: { c1: 1 }, patch: [{ op: 'del', table: 'note', key: { id: 'n1' } }] } });
 });

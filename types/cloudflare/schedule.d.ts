@@ -6,6 +6,10 @@
  * every arm.
  * Chores execute one step per alarm: incomplete chores reschedule immediately, while errors trigger exponential backoff until success.
  * Integrator callbacks run via scheduled, with errors logged without blocking other tasks.
+ * Laws, proven for the Lean definitions `Schedule.step` and `Schedule.alarm`: an entry goes only as it is cancelled, or as a run ends that
+ * began after it was last scheduled; arming sets an alarm if there is an entry, no later than the earliest is due or a millisecond past
+ * the latest run's time; and a task that keeps resetting the object starts at most three times a day in a row, while every other due task
+ * gets its turn. Not proven: that whoever changes the schedule arms the alarm.
  * @see https://developers.cloudflare.com/durable-objects/api/alarms/
  */
 /** Backoff configuration after failure: wait min(max, base * 2^(n-1)) milliseconds after consecutive failure n. */
@@ -28,8 +32,9 @@ export declare class Schedule {
     /** Schedules chore name to run no later than at epoch ms, preserving earlier scheduled times or active backoff; replaces a lease. */
     by(name: string, at: number): void;
     /**
-     * Schedules chore name like {@link by} but keeps a lease, for work found pending when the object starts: a leased entry runs when its
-     * lease ends, and on a restart it may be the very task whose reset restarted the object.
+     * Schedules chore name like {@link by} but keeps a lease, for work found pending when the object starts, and only then, as a run under
+     * way would end the lease and the entry with it: a leased entry runs when its lease ends, and on a restart it may be the very task
+     * whose reset restarted the object.
      */
     ensure(name: string, at: number): void;
     /** Reschedules chore name unconditionally to at epoch ms, resetting any active failure backoff. */

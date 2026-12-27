@@ -92,8 +92,7 @@ export declare class Server<S extends Socket> {
      * Storage errors do not advance lmid for the failing write: the connection closes with 1011 and throws,
      * prompting client backoff and retry. If preceding writes in the batch already committed, other online
      * devices receive hints to pull over HTTP (HandlePush in TLA+ models).
-     * Malformed batches, payloads exceeding pushBytes, or unparseable mutation envelopes close with invalidPush.
-     * Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
+     * Malformed batches, payloads exceeding pushBytes, or unparseable mutation envelopes close with invalidPush. Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
      */
     receive(socket: S, message: string): void;
     /** Executes a server write transaction and broadcasts notifications to online devices (skips poke construction if no sockets are open). */

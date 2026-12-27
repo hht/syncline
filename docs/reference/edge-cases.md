@@ -64,7 +64,7 @@ A table keeps the key behavior it was created with. One created local-only still
 
 A device reconnects for a new token between 1 and 4 minutes before its token expires, but only when the token had more than 4 minutes left as the device connected.
 
-A token with less time left is used until it expires. The cloud then closes the connection with code 4001, which shows in `downloadError`, and the device reconnects with a new token. A shared space closes the connection within a minute of the expiry; a private space closes it at its next change or upload.
+A token with less time left is used until it expires. The cloud then closes the connection with code 4001, which shows in `downloadError`, and the device reconnects with a new token. A shared space closes the connection within a minute of the expiry; a private space closes it at its next change or upload, or when another device connects.
 
 Nothing is lost. To keep the code out of `downloadError`, have `token` return tokens with more than 4 minutes left.
 
@@ -89,9 +89,9 @@ Table names ignore case, as in SQLite. That holds across `schema`, `localOnly`, 
 
 Keep the spelling a table was first created with.
 
-### Rows deleted before a user switch can stay in free space
+### Content freed before a user switch can stay in free space
 
-Switching users zeroes the wiped rows on disk. Rows deleted earlier may stay in the file's free space until overwritten.
+Switching users zeroes the wiped rows on disk. The parts of the file SQLite freed earlier are not zeroed and may hold rows deleted before, or old copies of others, until overwritten.
 
 If another program has the database file open, such as a second SQLite library reading it, the wiped rows can stay on disk.
 
@@ -139,7 +139,7 @@ A write uploads in one piece: a disconnect during its upload starts it over on t
 
 ### A pending write that cannot be read back stops the device
 
-Only Syncline may change its own tables (`_syncline_*`). If a pending write stored there cannot be read back, the device cannot sync or open the database. Delete the local database with `delete()` to recover; pending writes are lost.
+Only Syncline may change its own tables (`_syncline_*`). If a pending write stored there cannot be read back, the device cannot sync or open the database, except for another user with `discardPending: true`. Delete the local database with `delete()` to recover; pending writes are lost.
 
 ### A failed read of the pending count keeps the previous number
 

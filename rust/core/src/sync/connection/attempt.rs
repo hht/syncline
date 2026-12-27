@@ -11,7 +11,7 @@ use crate::sync::heartbeat::Heartbeat;
 use crate::sync::instructions::{Instruction, Out, Timer};
 use crate::sync::mirror::{format_cookie, pull_url};
 use crate::sync::pull::After;
-use crate::sync::status::done_downloading;
+use crate::sync::status::{SyncStatus, done_downloading};
 use crate::sync::{Context, Job, SCHEMA_PREFIX, SUBPROTOCOL, bearer};
 
 /// In-flight token request before connecting
@@ -159,7 +159,7 @@ impl Connection {
     /// while the cloud keeps asking, as it closes on accept before any catch-up could reset backoff
     pub(in crate::sync) fn repull(&mut self, ctx: &mut Context) {
         self.pull_needed = true;
-        self.status.update(ctx.out, self.started, |status| status.connected = false);
+        self.status.update(ctx.out, self.started, SyncStatus::offline);
         self.retry(ctx, false);
     }
 

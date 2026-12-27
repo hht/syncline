@@ -94,7 +94,8 @@
 (* subscription. At most one pull is in flight at a time; new requests     *)
 (* carry the target position as floor if newer than the cookie. A notice   *)
 (* applies directly only when no pull is in flight, no chunks are staged,  *)
-(* its base equals the cookie, and subscription matches landed; otherwise, *)
+(* its base is no later than the cookie in the cookie's incarnation, and   *)
+(* subscription matches landed; otherwise,                                 *)
 (* if newer than the cookie (another incarnation or higher version), it is *)
 (* recorded as target position. If a request carrying a floor returns from *)
 (* a different incarnation, the device drops the target (the shard was     *)
@@ -434,11 +435,12 @@ Reconnect ==
     /\ UNCHANGED conn /\ UNCHANGED server /\ UNCHANGED <<chunks, faults, latePushes>>
     /\ UNCHANGED <<dTables, dCookie, dSub, dHeard, dStale, dStage, dNext, dWant>>
 
-\* Device receives next message from connection, recording the connection's subscription
+\* Device receives next message from connection, recording the connection's subscription. A notice carries every change after its base to rows of
+\* its subscription, so it applies at any version from its base up to its own: a pull lands past the pushed version when only other rows changed between
 Deliver ==
     /\ dConn /\ chan # <<>>
     /\ LET m == Head(chan)
-       IN /\ IF m.type = "notice" /\ dInflight = None /\ dStage = <<>> /\ dCookie # NoCookie /\ dCookie = m.base /\ m.sub = dSub
+       IN /\ IF m.type = "notice" /\ dInflight = None /\ dStage = <<>> /\ dCookie # NoCookie /\ m.base <= dCookie /\ dCookie <= m.cookie /\ m.sub = dSub
              THEN /\ dTables' = Apply(dTables, Part({}, m.ops))
                   /\ dCookie' = m.cookie
                   /\ dNext' = Req("start", m.cookie, dSub, NoPlan, 0)

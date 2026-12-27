@@ -53,7 +53,7 @@
 (* late round left behind catches up then at the latest.                   *)
 (* Resident device: permanently connected to ResShard with ResSub, tracking*)
 (* the highest pushed version in aSeen.                                    *)
-(* Device: chains and lands notices matching cookie, otherwise records the *)
+(* Device: lands notices based at or before its cookie, else records the   *)
 (* target version; pulls when behind, using the target version as floor;   *)
 (* cached pulls return freshly computed responses at or after the floor.  *)
 (***************************************************************************)
@@ -319,10 +319,12 @@ GiveUp ==
     /\ dShard' = NoShard /\ conns' = conns - 1
     /\ UNCHANGED <<touched, cur, conf, sent, late, shard, dPhase, cCookie, cPushed, cThrough, chan, aSeen, gaps, faults>> /\ UNCHANGED dev
 
+\* Device receives the next message. A notice carries every relevant change after its base, so it applies at any version from its base up to its
+\* own: a pull lands the latest version, past the one pushed when only irrelevant changes lie between
 Deliver ==
     /\ dShard # NoShard /\ chan # <<>>
     /\ LET m == Head(chan)
-       IN IF m.type = "notice" /\ dInflight = Unknown /\ m.base = dCookie
+       IN IF m.type = "notice" /\ dInflight = Unknown /\ m.base <= dCookie /\ dCookie <= m.cookie
           THEN dCookie' = m.cookie /\ UNCHANGED dWant
           ELSE dWant' = Max({dWant, m.cookie}) /\ UNCHANGED dCookie
     /\ chan' = Tail(chan)

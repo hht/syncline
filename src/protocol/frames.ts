@@ -99,6 +99,30 @@ export async function* unframe(body: ReadableStream<Uint8Array>, heard: () => vo
   }
 }
 
+/**
+ * The text `reader` reads to its end, calling `heard` on each piece of bytes that arrives. Cancels it and throws `refusal` once more than
+ * `frameBytes` arrived, so nothing it reads can fill the memory.
+ */
+export async function boundedText(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  decoder: TextDecoder,
+  refusal: string,
+  heard: () => void = () => undefined,
+) {
+  let text = '';
+  let bytes = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    heard();
+    bytes += part.value.length;
+    if (bytes > frameBytes) {
+      await reader.cancel();
+      throw new Error(refusal);
+    }
+    text += decoder.decode(part.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 /** A gzip member's text, refusing more than `frameBytes` of it, so a small member cannot expand without bound. */
 async function inflate(member: Uint8Array<ArrayBuffer>) {
   const packed = new ReadableStream<BufferSource>({
@@ -109,15 +133,5 @@ async function inflate(member: Uint8Array<ArrayBuffer>) {
   });
   const reader = packed.pipeThrough(new DecompressionStream('gzip')).getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  let text = '';
-  let bytes = 0;
-  for (let part = await reader.read(); !part.done; part = await reader.read()) {
-    bytes += part.value.length;
-    if (bytes > frameBytes) {
-      await reader.cancel();
-      throw new Error(`pull answer frame holds more than ${frameBytes} bytes of text`);
-    }
-    text += decoder.decode(part.value, { stream: true });
-  }
-  return text + decoder.decode();
+  return await boundedText(reader, decoder, `pull answer frame holds more than ${frameBytes} bytes of text`);
 }

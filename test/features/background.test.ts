@@ -153,3 +153,26 @@ test('starting registers the task with a minimum interval of 15 minutes unless g
     ['unregister', 'syncline-background-sync'],
   ]);
 });
+
+test('options that throw are reported and fail the task; options that never answer fail it after three minutes, leaving no timer or listener', async () => {
+  const reported = captureReported();
+  os.platform = 'ios';
+  vi.useFakeTimers();
+  const before = os.started.length;
+  const run = (options: () => Promise<undefined>) => {
+    defineBackgroundSync(options);
+    return (os.tasks.get('syncline-background-sync') as () => Promise<number>)();
+  };
+  expect(await run(() => Promise.reject(new Error('no keychain')))).toBe(failed);
+  expect(
+    await run(() => {
+      throw new Error('no user');
+    }),
+  ).toBe(failed);
+  expect(reported).toEqual(['no keychain', 'no user']);
+  const result = run(() => new Promise(() => undefined));
+  await vi.advanceTimersByTimeAsync(3 * 60_000);
+  expect(await result).toBe(failed);
+  expect(reported).toHaveLength(2);
+  expect([vi.getTimerCount(), os.expiring.size, os.started.length]).toEqual([0, 0, before]);
+});

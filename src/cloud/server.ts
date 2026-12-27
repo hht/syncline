@@ -160,16 +160,16 @@ export class Server<S extends Socket> {
     this.#sockets.acceptWebSocket(socket);
     socket.serializeAttachment({ expiresAt, acceptedAt: Date.now() } satisfies Attachment);
     // Rejects expired auth forwarded by ingress without sending catch-up.
-    if (this.#closeExpired(socket)) return;
+    if (!this.#live(socket)) return;
     if (this.schemaConflict(fingerprint)) return closeSocket(this.#events, socket, schemaMismatch, 'schema');
     // Refused before the limit applies, so a socket that never opens closes no other.
     if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
     // Cookie is off current history: incremental catch-up cannot chain; client must full-pull over HTTP (Connect in TLA+ models).
     if (!this.#space.onHistory(cookie)) return closeSocket(this.#events, socket, pullNeeded, 'not on history');
-    // Enforces connections limit: excess connections usually stem from unclean disconnects; closes oldest accepted sockets.
+    // Enforces connections limit: excess connections usually stem from unclean disconnects; closes expired sockets, then the oldest accepted.
     // getWebSockets in workerd returns newest-to-oldest, so reversing preserves FIFO order when timestamps match.
     // @see https://github.com/cloudflare/workerd/blob/v1.20261012.1/src/workerd/io/legacy-hibernation-manager.c%2B%2B
-    const others = this.#sockets.getWebSockets().filter((other) => other !== socket && other.readyState === WebSocket.OPEN);
+    const others = this.#sockets.getWebSockets().filter((other) => other !== socket && this.#live(other));
     const excess = others.length + 1 - this.#connections;
     if (excess > 0)
       for (const { stale } of others
@@ -194,34 +194,34 @@ export class Server<S extends Socket> {
    * Storage errors do not advance lmid for the failing write: the connection closes with 1011 and throws,
    * prompting client backoff and retry. If preceding writes in the batch already committed, other online
    * devices receive hints to pull over HTTP (HandlePush in TLA+ models).
-   * Malformed batches, payloads exceeding pushBytes, or unparseable mutation envelopes close with invalidPush.
-   * Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
+   * Malformed batches, payloads exceeding pushBytes, or unparseable mutation envelopes close with invalidPush. Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
    */
   receive(socket: S, message: string) {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    if (this.#closeExpired(socket)) return;
+    if (!this.#live(socket)) return;
     this.#announce((running) => this.#push(socket, message, running));
   }
 
   /** Runs a push batch for receive, returning what to broadcast; see receive. */
   #push(socket: S, message: string, running: { moved: boolean }) {
     let before: number | undefined;
+    let due: Pushed[] = [];
     try {
       // Daily write limit reached: reject without parsing to save CPU; client retries with backoff, resuming next UTC day.
       if (this.#dailyWrites !== undefined && this.#space.pushedToday() >= this.#dailyWrites)
         return void closeSocket(this.#events, socket, overQuota, 'daily writes');
       const mutations = this.#parse(socket, message);
       if (!mutations) return undefined;
-      if (!this.#withinQuota(rowsOf(mutations))) return void closeSocket(this.#events, socket, overQuota, 'over quota');
+      if (this.#quota) due = this.#space.unexecuted(mutations);
+      if (due.length > 0 && !this.#withinQuota(rowsOf(due))) return void closeSocket(this.#events, socket, overQuota, 'over quota');
       before = this.#space.head().version;
       const poke = this.#space.push(mutations, this.#socketLimit);
-      // Deducts quota for executed writes: when batch workload caps out, unexecuted suffix mutations are pushed and billed later.
-      const lmids = poke?.lmids ?? {};
-      this.#tokens -= rowsOf(mutations.filter(({ client, id }) => id <= (lmids[client] ?? 0)));
+      // Deducts quota for writes this push executed: not those sent again after a missed confirmation, nor those past its workload.
+      this.#tokens -= rowsOf(due.filter(({ client, id }) => id <= (poke?.lmids[client] ?? 0)));
       return poke;
     } catch (error) {
       // Called first: its push.failed event may make a write, which sets moved.
       if (this.#pushFailed(socket, before, error)) running.moved = true;
+      this.#tokens -= rowsOf(due) - rowsOf(this.#space.unexecuted(due));
       throw error;
     }
   }
@@ -325,8 +325,7 @@ export class Server<S extends Socket> {
 
   /** Sends text to all open, unexpired sockets, closing expired connections. */
   #send(text: string) {
-    for (const socket of this.#sockets.getWebSockets())
-      if (socket.readyState === WebSocket.OPEN && !this.#closeExpired(socket)) socket.send(text);
+    for (const socket of this.#sockets.getWebSockets()) if (this.#live(socket)) socket.send(text);
   }
 
   /**
@@ -344,8 +343,7 @@ export class Server<S extends Socket> {
 
   /** Checks whether rows fits within quota tokens, refilling tokens based on elapsed time; tokens are deducted on completion in receive. */
   #withinQuota(rows: number) {
-    if (!this.#quota) return true;
-    const { rate, burst } = this.#quota;
+    const { rate, burst } = this.#quota as Quota;
     const now = Date.now();
     this.#tokens = Math.min(burst, this.#tokens + ((now - this.#filledAt) / 1000) * rate);
     this.#filledAt = now;
@@ -361,10 +359,11 @@ export class Server<S extends Socket> {
     return fitsBytes(text, this.#socketLimit) ? text : undefined;
   }
 
-  /** Closes socket with expired if auth timestamp has passed, returning true if closed. */
-  #closeExpired(socket: S) {
-    if (Date.now() < (socket.deserializeAttachment() as Attachment).expiresAt) return false;
+  /** Whether socket is open with its auth timestamp ahead; closes it with expired once that has passed. */
+  #live(socket: S) {
+    if (socket.readyState !== WebSocket.OPEN) return false;
+    if (Date.now() < (socket.deserializeAttachment() as Attachment).expiresAt) return true;
     closeSocket(this.#events, socket, expired, 'expired');
-    return true;
+    return false;
   }
 }

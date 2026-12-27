@@ -3,7 +3,7 @@ import { lease } from '../../src/cloud/limits.ts';
 import { Schedule } from '../../src/cloudflare/schedule.ts';
 import { random, stepped } from '../support/test-random.ts';
 import { ScheduleModel, type When } from '../support/test-schedule.ts';
-import { flush, scheduleTable } from '../worker/test-schedule-table.ts';
+import { flush, scheduleStorage } from '../worker/test-schedule-table.ts';
 
 // Schedule simulation: a random seed picks the actions of model/Schedule.tla (By, Ensure, At, and cancel calls, one or several in a
 // turn; the alarm firing; tasks finishing; crashers and external resets cutting the alarm; leases and days passing) and drives the
@@ -40,19 +40,8 @@ afterEach(() => {
 class Simulation {
   readonly steps: string[] = [];
   readonly #model = new ScheduleModel(tasks, crashers, replaced, resetLimit);
-  readonly #sql = scheduleTable();
-  #alarm: number | null = null;
-  readonly #schedule = new Schedule({
-    sql: this.#sql as unknown as Pick<SqlStorage, 'exec'>,
-    getAlarm: async () => this.#alarm,
-    setAlarm: async (at: number | Date) => {
-      this.#alarm = Number(at);
-    },
-    deleteAlarm: async () => {
-      this.#alarm = null;
-    },
-    sync: async () => undefined,
-  });
+  readonly #storage = scheduleStorage();
+  readonly #schedule = new Schedule(this.#storage.storage);
   /** Runs in memory: resolving one finishes it; a reset drops them all unfinished. */
   #runs = new Map<string, () => void>();
   #pauses = 0;
@@ -167,7 +156,7 @@ class Simulation {
       });
     // The handler sees no alarm until it sets one
     // @see https://developers.cloudflare.com/durable-objects/api/alarms/#getalarm
-    this.#alarm = null;
+    this.#storage.held.alarm = null;
     void this.#schedule.run(() => undefined, run);
     await flush();
     const batch = this.#model.fire();
@@ -209,7 +198,7 @@ class Simulation {
     const model = this.#model;
     model.check();
     const rows = new Map(
-      this.#sql
+      this.#storage.sql
         .exec('SELECT name, at, failures, resets FROM _syncline_schedule')
         .toArray()
         .map((row) => [String(row.name), { at: Number(row.at), failures: Number(row.failures), resets: Number(row.resets) }]),
@@ -230,7 +219,7 @@ class Simulation {
       });
     }
     // Mid-alarm the fired alarm is still recorded; between alarms it is armed for the earliest entry
-    if (!model.alarm) expect(this.#alarm).toBe(rows.size === 0 ? null : Math.min(...[...rows.values()].map(({ at }) => at)));
+    if (!model.alarm) expect(this.#storage.held.alarm).toBe(rows.size === 0 ? null : Math.min(...[...rows.values()].map(({ at }) => at)));
     expect(reported).toHaveLength(this.#pauses);
   }
 }

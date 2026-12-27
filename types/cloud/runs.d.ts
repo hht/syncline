@@ -6,6 +6,8 @@ import type { Pushed } from '../protocol/parse.ts';
  * out a column patched before the row's first put would end differently depending on whether the row exists (patches skip missing
  * rows), so such a write cannot join. Rows are told apart by their JSON keys, each naming one SQLite row, as a key value of another type
  * than its column (text "1" for an INTEGER 1) is refused.
+ * Laws, proven for the Lean definition `Runs.run`: a run leaves the rows its writes would one by one if none of them were refused, writes
+ * every row that ends other than it was, and its IDs follow each other from the first.
  * What it must not know: storage, lmids, holds, or which changes the cloud accepts.
  * @see Process in model/Private.tla
  */

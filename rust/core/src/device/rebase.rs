@@ -1,6 +1,9 @@
 //! Rebase on receipt of cloud changes: executes within a single local transaction,
 //! reverting all pending writes in reverse order, applying changes, deleting writes confirmed by `lmids`,
 //! and replaying remaining pending writes; if revert fails, reports error and triggers full refetch.
+//! Laws, proven for the Lean definition `Rebase.Device.land`: the device shows the cloud's rows with its pending writes done on them in
+//! order, whatever it wrote and whatever landed; a write stays pending until confirmed; and reverting fails only if something else
+//! changed the rows, which a full landing mends. The definition leaves out triggers of the app, which can refuse a revert too.
 //! What it should not know: where changes originate or how they are written to synced tables.
 
 use super::Device;

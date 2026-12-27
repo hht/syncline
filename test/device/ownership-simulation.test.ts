@@ -150,12 +150,15 @@ class Simulation {
     if (declared.length === 0) declared.push(this.#pick(free) as string);
     const fails = this.#random() < 0.2;
     const tables: SQLiteTable[] = declared.map(table);
-    // The reset wipes only the names declared exactly as stored, so a misspelled table is not among them
+    // The reset wipes a misspelled table only if a space records it, whose record it drops
     let wiped = declared;
     if (fails) {
       const misuse = this.#pick(['retyped', 'case', 'other']);
       if (misuse === 'retyped') tables[0] = retyped(declared[0] as string);
-      if (misuse === 'case') [tables[0], wiped] = [table(upper(declared[0] as string)), declared.slice(1)];
+      if (misuse === 'case') {
+        tables[0] = table(upper(declared[0] as string));
+        wiped = declared.filter((name, index) => index > 0 || this.#model.record.get(name) !== None);
+      }
       // One misused object per session: a second space declaring it again would be refused as taken
       const other = this.#pick(otherNames.filter((name) => ![...this.#declared.values()].flat().includes(name.toLowerCase())));
       if (misuse === 'other' && other) tables.push(table(other));

@@ -6,7 +6,8 @@ import type { Round, Subscribed } from './shared.ts';
  * Default number of broadcast shards. Every server write calls each shard and waits for all of them, so the default stays small:
  * about 16,000 connections at 1,000 per shard. Measured on Cloudflare, a one-row write took 38 ms with 16 shards and 259 ms with
  * 128, and a round reaching all the connections of one shard added 20 ms to the write at 250 connections, 40 ms at 500, and 72 ms
- * at 1,000. A round reaching none of them, measured under 10 ms, since writes the record of each, about doubling its CPU in the shard.
+ * at 1,000. A round reaching none of them added 6 to 13 ms at 1,000, and 35 to 43 ms with subscriptions near their size limit, as it
+ * writes the record of each.
  */
 export declare const defaultShards = 16;
 /**
@@ -15,6 +16,12 @@ export declare const defaultShards = 16;
  * @see https://developers.cloudflare.com/workers/platform/limits/#subrequests
  */
 export declare const maxShards = 10000;
+/**
+ * Maximum characters of the notices of one round across the shard: each connection copies the message on send, so subscriptions whose
+ * notice characters × connection count exceed what is left of this budget get hints instead, to keep memory within platform limits (128 MB per object).
+ * @see https://developers.cloudflare.com/durable-objects/platform/limits/
+ */
+export declare const noticeBudget = 16000000;
 /**
  * Target reconnection rate (devices per second) after simultaneous disconnects (e.g. deployment restarting all objects):
  * the soft limit for an object is 1,000 requests per second, reserving half for other requests.
@@ -37,7 +44,7 @@ export declare class Broadcast<S extends Socket> {
     accept(socket: S, cookie: Cookie | null, expiresAt: number, subscribed: Subscribed): Promise<void>;
     /**
      * Processes a shared space round (ArriveChained and ArriveUnchained in model/Fanout.tla): if unchained (distinct incarnation, base version newer than known cookie,
-     * or nothing known and the round is empty),
+     * or nothing known and the round is empty or of another incarnation than a connection was told of),
      * queries the latest round, records it unless a newer one arrived meanwhile, and pushes hints to every connection; throws if the query fails (prompting shared space retry with backoff).
      * If chained and newer, pushes to every connection and updates the known round; drops retransmissions and late arrivals not newer than
      * the known round (a shard that lost it chains a late arrival instead, LateRounds in model/Fanout.tla).

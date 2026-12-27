@@ -22,7 +22,7 @@ structure Round where
 deriving Repr, DecidableEq
 
 inductive Message where
-  /-- The relevant changes `changes` after `base` up to `version`, landed by a device at `base`. -/
+  /-- The relevant changes `changes` after `base` up to `version`. -/
   | rows (incarnation base version : Nat) (changes : List Nat)
   /-- The version to pull to. -/
   | hint (incarnation version : Nat)
@@ -85,10 +85,11 @@ structure Device where
   cookie : Nat
   holds : Nat → Prop
 
-/-- A device lands rows based on its cookie, and leaves any other message, after which it pulls. -/
+/-- A device lands rows based at or before its cookie that go past it: a pull lands the latest version, past the last one pushed when nothing
+relevant lies between. It leaves any other message, pulling to a version past its own. -/
 def Device.land (d : Device) : Message → Device
   | .rows i base version c =>
-    if d.incarnation = i ∧ d.cookie = base then { d with cookie := version, holds := fun v => d.holds v ∨ v ∈ c } else d
+    if d.incarnation = i ∧ base ≤ d.cookie ∧ d.cookie < version then { d with cookie := version, holds := fun v => d.holds v ∨ v ∈ c } else d
   | .hint .. => d
 
 end Push

@@ -31,7 +31,7 @@ test('full pull followed by incremental sync: only visible rows; subsequent requ
   expect(projects()).toEqual([{ id: 'p3', status: 'published' }]);
 });
 
-test('notification on connection: applied only when idle and base matches cookie; skipped if old; records target version when behind', async () => {
+test('notification on connection: applied only when idle and based at or before the cookie; skipped if old; records target version when behind', async () => {
   const { space, cabinet, publish, projects, caughtUp } = setup();
   publish('p1');
   await pullRest(cabinet, space);

@@ -70,7 +70,6 @@ test.for(['crayon', 'Crayon'])('a shared space cannot declare a retired name (%s
 
 test('a shared space that stopped declaring a table dropped outside Syncline leaves a local-only table of the name in another case', async () => {
   const storage = deviceStorage(createWorkbook, 'CREATE TABLE project (id TEXT PRIMARY KEY)');
-  const project = sqliteTable('project', { id: text().primaryKey() });
   const first = new Device(storage, tables, { owner: 'alice' });
   await first.shared('cabinet', [project, Crayon], 'admin').opened();
   first.close();
@@ -81,25 +80,134 @@ test('a shared space that stopped declaring a table dropped outside Syncline lea
   expect(storage.sql.exec('SELECT id FROM crayon').toArray()).toEqual([{ id: 'draft' }]);
 });
 
-test('a shared space switching owner and declaring under another case a table another space is downloading leaves that space to download it again', async () => {
-  const Item = sqliteTable('Item', { id: text().primaryKey() });
-  const storage = deviceStorage(createWorkbook);
-  const device = new Device(storage, tables, { owner: 'alice' });
+// An owner switch runs before the case of the declared names is checked: what it empties, whose record it drops, and whose partial
+// download it discards must be the same tables, whatever the case.
+const Item = sqliteTable('Item', { id: text().primaryKey() });
+const item = sqliteTable('item', { id: text().primaryKey() });
+const ITEM = sqliteTable('ITEM', { id: text().primaryKey() });
+const project = sqliteTable('project', { id: text().primaryKey() });
+const cookie = { version: 1, nonce: 1 };
+const put = (table: string, id: string) => ({ op: 'put', table, key: { id }, row: { id } }) as const;
+const clear = { op: 'clear' } as const;
+const ids = (storage: ReturnType<typeof deviceStorage>, name: string) =>
+  storage.sql
+    .exec(`SELECT id FROM ${name} ORDER BY id`)
+    .toArray()
+    .map(({ id }) => id);
+
+/** A device whose space `drawer` belongs to admin. */
+async function withDrawer(...statements: string[]) {
+  const storage = deviceStorage(createWorkbook, ...statements);
+  const open = () => new Device(storage, tables, { owner: 'alice' });
+  const device = open();
   await device.shared('drawer', [crayon], 'admin').opened();
+  return { storage, open, device };
+}
+
+/** Storage where attic still records `Item`, which the app dropped. */
+async function dropped() {
+  const { storage, open, device } = await withDrawer();
+  await device.shared('attic', [Item], 'admin').opened();
+  device.close();
+  storage.sql.exec('DROP TABLE Item');
+  return { storage, open };
+}
+
+/** The same, with cabinet having taken the name under another case. */
+async function takenAgain() {
+  const { storage, open } = await dropped();
+  const reopened = open();
+  const cabinet = reopened.shared('cabinet', [item], 'admin');
+  await cabinet.opened();
+  return { storage, open, device: reopened, cabinet };
+}
+
+test('a shared space switching owner and declaring under another case a table another space is downloading leaves that space to download it again', async () => {
+  const { open, device } = await withDrawer();
   const cabinet = device.shared('cabinet', [Item], 'admin');
   await cabinet.opened();
-  const first = { op: 'put', table: 'Item', key: { id: 'i1' }, row: { id: 'i1' } } as const;
-  expect(await cabinet.receive({ base: null, next: 'second chunk', patch: [{ op: 'clear' }, first] })).toBe(true);
+  expect(await cabinet.receive({ base: null, next: 'second chunk', patch: [clear, put('Item', 'i1')] })).toBe(true);
   device.close();
-  const reopened = new Device(storage, tables, { owner: 'alice' });
-  const item = sqliteTable('item', { id: text().primaryKey() });
+  const reopened = open();
   await expect(reopened.shared('drawer', [item], 'public').opened()).rejects.toThrow('item is stored as Item');
   reopened.close();
   // The switch dropped the chunk cabinet staged, so resuming after it would land the later chunks alone
-  const again = new Device(storage, tables, { owner: 'alice' }).shared('cabinet', [Item], 'admin');
+  const again = open().shared('cabinet', [Item], 'admin');
   await again.opened();
   expect(again.staging()).toBe(false);
   expect(again.cookie()).toBe(null);
+});
+
+test('a shared space switching owner and declaring under another case a table another space holds leaves none of its rows for the next owner', async () => {
+  const { storage, open, device } = await withDrawer();
+  const cabinet = device.shared('cabinet', [Item], 'admin');
+  await cabinet.opened();
+  expect(await cabinet.receive({ base: null, cookie, lmids: {}, patch: [clear, put('Item', 'i1')] })).toBe(true);
+  device.close();
+  const reopened = open();
+  await expect(reopened.shared('drawer', [item], 'public').opened()).rejects.toThrow('item is stored as Item');
+  // Cabinet no longer declares the table, so only its record would tell its own switch to wipe it
+  await reopened.shared('cabinet', [project], 'public').opened();
+  expect(ids(storage, 'Item')).toEqual([]);
+});
+
+test('a shared space switching owner wipes a table another space held under another case before', async () => {
+  const { storage, open, device, cabinet } = await takenAgain();
+  expect(await cabinet.receive({ base: null, cookie, lmids: {}, patch: [clear, put('item', 'i1')] })).toBe(true);
+  device.close();
+  await expect(open().shared('drawer', [ITEM], 'public').opened()).rejects.toThrow('ITEM is stored as item');
+  expect(ids(storage, 'item')).toEqual([]);
+});
+
+test.for(['later', 'while it downloads'])(
+  'a shared space switching owner %s leaves a download of the table it once declared under another case',
+  async (when) => {
+    const { storage, open, device, cabinet } = await takenAgain();
+    expect(await cabinet.receive({ base: null, next: 'second chunk', patch: [clear, put('item', 'i1')] })).toBe(true);
+    let [now, resumed] = [device, cabinet];
+    if (when === 'later') {
+      device.close();
+      now = open();
+    }
+    await now.shared('attic', [project], 'public').opened();
+    if (when === 'later') {
+      resumed = now.shared('cabinet', [item], 'admin');
+      await resumed.opened();
+    }
+    expect(resumed.staging()).toBe(true);
+    expect(await resumed.receive({ base: null, cursor: 'second chunk', cookie, lmids: {}, patch: [put('item', 'i2')] })).toBe(true);
+    expect(ids(storage, 'item')).toEqual(['i1', 'i2']);
+  },
+);
+
+test('retiring a table keeps its local-only rows, though a space once held it under another case and another took it since', async () => {
+  const { storage, device } = await takenAgain();
+  device.close();
+  const local = new Device(storage, tables, { owner: 'alice', localOnly: [item] });
+  await local.write(async (execute) => execute("INSERT INTO item (id) VALUES ('mine')", []));
+  local.close();
+  new Device(storage, tables, { owner: 'alice', retired: ['item'] }).close();
+  expect(ids(storage, 'item')).toEqual(['mine']);
+});
+
+test('an owner switch of one of two spaces v0.20.0 left recording a table leaves the download of the other', async () => {
+  const { storage, open, device, cabinet } = await takenAgain();
+  expect(await cabinet.receive({ base: null, next: 'second chunk', patch: [clear, put('item', 'i1')] })).toBe(true);
+  device.close();
+  storage.sql.exec("INSERT INTO _syncline_declared (space, name) VALUES ('attic', 'Item')");
+  const switched = open();
+  await switched.shared('attic', [project], 'public').opened();
+  const resumed = switched.shared('cabinet', [item], 'admin');
+  await resumed.opened();
+  expect(await resumed.receive({ base: null, cursor: 'second chunk', cookie, lmids: {}, patch: [put('item', 'i2')] })).toBe(true);
+  expect(ids(storage, 'item')).toEqual(['i1', 'i2']);
+});
+
+test('a shared space switching owner and declaring under another case a table of the app leaves its rows', async () => {
+  const { storage, open, device } = await withDrawer('CREATE TABLE Item (id TEXT PRIMARY KEY)', "INSERT INTO Item VALUES ('d1')");
+  device.close();
+  await expect(open().shared('drawer', [item], 'public').opened()).rejects.toThrow('item is stored as Item');
+  expect(ids(storage, 'Item')).toEqual(['d1']);
 });
 
 test('a declaration must use the case its columns are stored under, on the device and in the cloud', () => {

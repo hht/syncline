@@ -80,11 +80,14 @@ test('a device writing to its shard socket is closed with 1003: devices only lis
   expect(await next()).toEqual({ close: 1003 });
 });
 
+/** Milliseconds until a token expires: longer than a connection takes under load, as one expired by then is closed without a message. */
+const soonest = 2000;
+
 test('an alarm closing the last connection leaves no alarm scheduled', async () => {
   const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
-  const soon = inbox(await connect(shard, Date.now() + 50));
+  const soon = inbox(await connect(shard, Date.now() + soonest));
   expect(await soon()).toHaveProperty('message');
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, soonest));
   expect(await runDurableObjectAlarm(shard)).toBe(true);
   expect(await soon()).toEqual({ close: 4001 });
   expect(await runInDurableObject(shard, (_, state) => state.storage.getAlarm())).toBe(null);
@@ -93,11 +96,11 @@ test('an alarm closing the last connection leaves no alarm scheduled', async () 
 test('closes expired connections via alarm with 4001 without active writes and reschedules alarm to next expiry minute', async () => {
   const shard = env.CABINET_BROADCAST.getByName(`cabinet#${crypto.randomUUID()}`);
   const later = Date.now() + 3_600_000;
-  const soon = inbox(await connect(shard, Date.now() + 50));
+  const soon = inbox(await connect(shard, Date.now() + soonest));
   const kept = inbox(await connect(shard, later));
   expect(await soon()).toHaveProperty('message');
   expect(await kept()).toHaveProperty('message');
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, soonest));
   expect(await runDurableObjectAlarm(shard)).toBe(true);
   expect(await soon()).toEqual({ close: 4001 });
   const open = await runInDurableObject(shard, (_, state) =>

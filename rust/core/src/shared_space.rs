@@ -12,9 +12,9 @@
 //! Subscriptions change with tokens: cloud replans from cookie and landed subscription for the
 //! new subscription; if the returned subscription differs from staged chunks, the stage is cleared.
 //! Connection messages carry that connection's subscription, and differing from landed triggers pull.
-//! Connection pokes apply only when not pulling, stage is empty, base matches local cookie exactly,
+//! Connection pokes apply only when not pulling, stage is empty, base is at or before local cookie,
 //! and subscriptions match; pokes not newer than local cookie are skipped; others (pull in flight,
-//! cookie mismatch, shard hints) record target position (version and incarnation, memory-only),
+//! base past local cookie, shard hints) record target position (version and incarnation, memory-only),
 //! which drives chained pulls; new pull requests carry the target as floor (version and incarnation:
 //! fresh cache key avoiding older chunks or chunks from previous incarnation), matching Outgoing in model/Shared.tla.
 //! Incarnation is a random nonce generated when space is created (changes upon rebuild, version resets
@@ -32,7 +32,7 @@ use crate::owner;
 use crate::protocol::{Cookie, Point};
 use crate::rows::refuse_parents;
 use crate::savepoint;
-use crate::shadow_tables::drop_shadow;
+use crate::shadow_tables::{drop_shadow, shadowed};
 use crate::sql::quote;
 use crate::stage::Stage;
 use crate::synced_tables::SyncedTables;
@@ -254,18 +254,31 @@ impl SharedSpace {
     fn reset(&mut self, host: &mut Host<'_>) -> Result<(), Error> {
         self.wanted = None;
         let mut names = declared(host.0, &self.name)?;
-        names.extend(self.tables().filter(|name| !names.contains(name)).cloned().collect::<Vec<_>>());
+        names.extend(self.tables().cloned().collect::<Vec<_>>());
+        // Runs before the declarations are checked against the stored case, so another space may record one under another case. Each name is
+        // then taken exactly: a table loses its rows, its partial pull, and its record together, or a space would resume a pull without its
+        // first chunks, or leave rows no owner switch reaches
+        for name in self.tables() {
+            let mut recorded = host
+                .0
+                .prepare("SELECT name FROM _syncline_declared WHERE name = ? COLLATE NOCASE")?;
+            names.extend(
+                recorded
+                    .query_map([name], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?,
+            );
+        }
         savepoint::commit(host, parts, |host| {
+            for name in shadowed(host.0, &names)? {
+                drop_shadow(host.0, &name)?;
+            }
             for name in &names {
                 if ordinary(host.0, name)? {
                     host.0.execute(&format!("DELETE FROM {}", quote(name)), [])?;
                     host.1.touch(name);
                 }
-                drop_shadow(host.0, name)?;
-                // Wiped for every space: whichever space takes the table next pulls it from scratch, even if this open fails. Ignoring
-                // case as dropping its shadow table does: this runs before the declaration is checked against the stored case
-                host.0
-                    .execute("DELETE FROM _syncline_declared WHERE name = ? COLLATE NOCASE", [name])?;
+                // Wiped for every space: whichever space takes the table next pulls it from scratch, even if this open fails
+                host.0.execute("DELETE FROM _syncline_declared WHERE name = ?", [name])?;
             }
             UnknownRows::new(&self.name).clear(host.0, None, None)?;
             self.clear_cookie(host.0)?;

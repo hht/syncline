@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
-import { defaultShards, maxShards, reconnectRate } from '../src/cloud/broadcast.ts';
+import { defaultShards, maxShards, noticeBudget, reconnectRate } from '../src/cloud/broadcast.ts';
 import { Buckets, bucketBytes } from '../src/cloud/buckets.ts';
 import { commitFloor, nameBytes, notifyTimeout, readRows, sharedWriteRows, streamAnswers } from '../src/cloud/limits.ts';
 import { defaultConnections } from '../src/cloud/server.ts';
@@ -149,6 +149,7 @@ const stated = [
   `in steps of up to ${count(readRows)} rows`,
   // Timing
   `when a message fits in ${count(socketLimit)} bytes (UTF-8)`,
+  `up to ${count(noticeBudget)} characters in total on each shard`,
   `If no data is received for ${seconds(receiveTimeout)}`,
   `idle for ${seconds(pingAfter)}, and if no message arrives within ${seconds(pongWithin)}`,
   `as long as its bytes take at ${kb(slowestRate)}/s`,

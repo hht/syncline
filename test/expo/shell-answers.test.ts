@@ -67,3 +67,33 @@ test('frames that break are a failed request', async () => {
   const { received } = shell(async () => broken, schedule);
   await vi.waitFor(() => expect(received).toEqual([{ type: 'failed', id: 1, error: expect.any(String) }]));
 });
+
+test('a body that is not frames is refused once it passes the most bytes an answer holds, without reading the rest', async () => {
+  const { armed, schedule } = timers();
+  const piece = new Uint8Array(2 ** 20).fill(97);
+  for (const status of [200, 500]) {
+    let pieces = 0;
+    const cancelled = vi.fn();
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          pieces += 1;
+          controller.enqueue(piece);
+        },
+        cancel: cancelled,
+      },
+      { highWaterMark: 0 },
+    );
+    const { received } = shell(async () => new Response(endless, { status, headers: { 'Content-Type': 'text/html' } }), schedule);
+    await vi.waitFor(() => expect(received).toEqual([{ type: 'failed', id: 1, error: 'response body exceeds 33554432 bytes' }]));
+    expect([pieces, cancelled.mock.calls.length, armed.size]).toEqual([33, 1, 0]);
+  }
+});
+
+test('a body of exactly the most bytes an answer holds is handed over', async () => {
+  const { schedule } = timers();
+  const text = 'a'.repeat(32 * 2 ** 20);
+  const { received } = shell(async () => new Response(text, { status: 500 }), schedule);
+  await vi.waitFor(() => expect(received).toHaveLength(1));
+  expect(received).toEqual([{ type: 'response', request: 1, status: 500, body: text }]);
+});

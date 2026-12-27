@@ -224,7 +224,7 @@ export class Network {
 
   /** Whether device has a silent broken connection awaiting heartbeat detection. */
   silent(device: number) {
-    return this.#links.some((link) => link.device === device && link.silent);
+    return this.#links.some((link) => link.device === device && link.silent && link.client.readyState < 2);
   }
 
   /**

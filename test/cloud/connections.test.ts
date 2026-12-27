@@ -192,3 +192,14 @@ test('a server write pokes an open socket with its rows while another socket is 
   });
   expect(closing.sent).toEqual([]);
 });
+
+test('past the connection limit, an expired socket closes as expired and makes room: none still within its credentials closes for it', () => {
+  vi.useFakeTimers({ now: 10_000 });
+  const valid = acceptedAt(1000);
+  const lapsed = new RecordingSocket();
+  lapsed.serializeAttachment({ expiresAt: 10_000, acceptedAt: 2000 });
+  const { space, events, server } = serving([lapsed, valid], 2);
+  server.accept(new RecordingSocket(), space.head(), Number.POSITIVE_INFINITY);
+  expect([valid.closed, lapsed.closed]).toEqual([[], [expired]]);
+  expect(events).toEqual([{ type: 'connection.closed', code: expired, reason: 'expired' }]);
+});

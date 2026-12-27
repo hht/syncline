@@ -224,6 +224,29 @@ pub fn swap_shadow(db: &Connection, table: &str) -> rusqlite::Result<()> {
     renamed.map(|_| ())
 }
 
+/// Drops the shadow tables stored under another case than the names in `tables`: `CREATE TABLE` finds one the exact name does not.
+///
+/// # Errors
+/// Database read/write error.
+///
+/// # Panics
+/// Never: table names are always valid JSON.
+pub fn drop_respelled(db: &Connection, tables: &[String]) -> rusqlite::Result<()> {
+    let respelled: Vec<String> = db
+        .prepare(
+            "SELECT s.name FROM sqlite_schema s JOIN json_each(?) t ON s.name = '_syncline_shadow_' || t.value COLLATE NOCASE \
+             WHERE s.type = 'table' AND s.name <> '_syncline_shadow_' || t.value",
+        )?
+        .query_map([serde_json::to_string(tables).expect("table names serialize to JSON")], |row| {
+            row.get(0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for name in respelled {
+        db.execute(&format!("DROP TABLE {}", quote(&name)), [])?;
+    }
+    Ok(())
+}
+
 /// # Errors
 /// Database write error.
 pub fn drop_shadow(db: &Connection, table: &str) -> rusqlite::Result<()> {

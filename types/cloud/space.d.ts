@@ -80,6 +80,8 @@ export declare class Space {
      */
     push(mutations: Pushed[]): Poke | undefined;
     push(mutations: Pushed[], limit: number): Poke | Oversized | undefined;
+    /** The pushed writes not executed or held yet: a device sends one again until it hears of its confirmation. */
+    unexecuted(mutations: Pushed[]): Pushed[];
     /**
      * Executes a server write transaction (imports, webhooks, etc., without client origin) and broadcasts notifications.
      * Cascades deletions along foreign keys; throws Reject if foreign keys remain unsatisfied after execution.
