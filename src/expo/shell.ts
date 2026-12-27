@@ -1,4 +1,4 @@
-import { framesType, unframe } from '../protocol/frames.ts';
+import { boundedText, frameBytes, framesType, unframe } from '../protocol/frames.ts';
 import type { SerializedError, SerializedStatus } from './errors.ts';
 
 /**
@@ -113,17 +113,14 @@ async function answerOf(request: number, answers: AsyncGenerator<string>): Promi
   return next.done ? { type: 'ended', request } : { type: 'response', request, status: 200, body: next.value };
 }
 
-/** Reads response body to completion, invoking heard on each received chunk; handles null body for status 204. */
+/**
+ * Reads response body to completion, invoking heard on each received chunk; handles null body for status 204. Throws once the body passes
+ * `frameBytes`, the most an answer holds, as native hosts do: what a server or a proxy answers must not fill the page's memory.
+ */
 async function readText(response: Response, heard: () => void): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return await response.text();
-  const decoder = new TextDecoder();
-  let text = '';
-  for (let part = await reader.read(); !part.done; part = await reader.read()) {
-    heard();
-    text += decoder.decode(part.value, { stream: true });
-  }
-  return text + decoder.decode();
+  return await boundedText(reader, new TextDecoder(), `response body exceeds ${frameBytes} bytes`, heard);
 }
 
 export class Shell {
