@@ -210,8 +210,8 @@ export class Broadcast<S extends Socket> {
       if (group) group.push(target);
       else groups.set(key, [target]);
     }
-    for (const group of groups.values()) {
     let budget = noticeBudget;
+    for (const group of groups.values()) {
       const [first] = group as [(typeof group)[0]];
       const notice = this.#noticeTo(round, first.attachment);
       const { send, pushed } = push(first.attachment.pushed, round, notice && notice.patch.length > 0);
