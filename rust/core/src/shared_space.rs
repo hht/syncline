@@ -82,7 +82,7 @@ pub struct SharedSpace {
 }
 
 /// Creates the tables and missing columns, reporting the tables as changed if any was: a query that ran before failed for the missing
-/// one, and no row need ever arrive to run it again.
+/// table or read the missing column wrong, and no row need ever arrive to run it again.
 fn define(host: &mut Host<'_>, declared: &[Table]) -> Result<(), Error> {
     let (db, effects) = parts(host);
     let schema = || db.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0));

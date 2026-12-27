@@ -55,8 +55,8 @@ let changing = false;
 /**
  * The options of a query whose retries go on across the changes that run it again. TanStack counts them from the start of a fetch, and
  * each change starts another, so a query failing while writes keep coming would never show its error. With the `retry` and `retryDelay`
- * of the app's QueryClient, the error shows when it would have without the changes, or later, never earlier. Unfocused, where TanStack holds retries back, a
- * change starts them afresh.
+ * of the app's QueryClient, the error shows when it would have without the changes, or later, never earlier. Unfocused, where TanStack
+ * holds retries back, a change starts them afresh.
  * @see https://github.com/TanStack/query/blob/%40tanstack/query-core%405.108.6/packages/query-core/src/retryer.ts (asks retryDelay, then retry)
  */
 export function retryingAcrossChanges<T>(client: QueryClient, options: { queryKey: QueryKey; queryFn: () => Promise<T> }) {
