@@ -44,17 +44,19 @@ function holdsDeclared(query: Query, table: SQLiteTable, tables: SQLiteTable[]) 
  * tables, is the integrator's own again.
  */
 function namesRetired(query: Query, tables: SQLiteTable[], declared: string[], keep: SQLiteTable[]) {
-  const stored = query("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => String(name));
   // Not there yet at an object's first start
-  const recorded = stored.includes('_syncline_retired') ? query('SELECT name FROM _syncline_retired').map(({ name }) => String(name)) : [];
+  const recording = query("SELECT 1 FROM pragma_table_info('_syncline_retired') LIMIT 1").length > 0;
+  const recorded = recording ? query('SELECT name FROM _syncline_retired').map(({ name }) => String(name)) : [];
   const synced = new Set(tables.map((table) => foldCase(tableName(table))));
   const own = new Set(keep.map((table) => foldCase(tableName(table))).filter((name) => !synced.has(name)));
   const retired = new Set([...declared, ...recorded].map(foldCase).filter((name) => !own.has(tableAndColumn(name)[0])));
   if (retired.size === 0) return false;
   const names = (...parts: unknown[]) => retired.has(foldCase(parts.map(String).join('.')));
-  // The runtime refuses a pragma naming a table of its own
-  return stored
-    .filter((name) => !/^(_syncline_|_cf_|sqlite_)/i.test(name))
+  // Every start reads this: only the tables whose definition holds a key, which none Syncline creates does. The runtime refuses a pragma
+  // naming a table of its own
+  return query("SELECT name FROM sqlite_schema WHERE type = 'table' AND instr(upper(sql), 'REFERENCES') > 0")
+    .map(({ name }) => String(name))
+    .filter((name) => !name.startsWith('_cf_'))
     .some((child) =>
       query('SELECT "table" AS parent, "from" AS part, "to" AS target FROM pragma_foreign_key_list(?)', child).some(
         ({ parent, part, target }) => names(child) || names(parent) || names(child, part) || names(parent, target),

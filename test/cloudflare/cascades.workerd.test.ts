@@ -1,10 +1,11 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { foreignKey, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { dropRetired, nextDrop, retiredGrace } from '../../src/cloud/evolution.ts';
 import { Space } from '../../src/cloud/space.ts';
 import { SynclineSharedSpace, SynclineSpace } from '../../src/cloudflare/index.ts';
+import { ignoreNativeReferences } from '../../src/cloudflare/native-references.ts';
 import { defineTables } from '../../src/tables/table-definitions.ts';
 import { deletion, left, rows, schema, tables } from '../support/test-cascades.ts';
 import { expectBounded, fillRows, measured, scale } from '../worker/test-reads.ts';
@@ -137,6 +138,27 @@ test.for([
   }),
 );
 
+test('a start asks for the foreign keys of no table while none is retired, and else only of tables defining one', () =>
+  inSpace(({ raw, storage }) => {
+    defineTables(storage, [note]);
+    raw.sql.exec('DELETE FROM _syncline_retired');
+    for (let table = 0; table < 100; table += 1) raw.sql.exec(`CREATE TABLE own${table} (id TEXT PRIMARY KEY)`);
+    raw.sql.exec('CREATE TABLE memo (id TEXT PRIMARY KEY, note_id TEXT REFERENCES gone (id))');
+    const statements = vi.spyOn(storage.sql, 'exec');
+    const asked = (retired: string[]) => {
+      statements.mockClear();
+      ignoreNativeReferences({ storage, blockConcurrencyWhile: () => undefined } as unknown as DurableObjectState, [note], [], retired);
+      const calls = statements.mock.calls.map(([sql, ...bindings]) => [sql, ...bindings].join(' '));
+      return {
+        schema: calls.filter((sql) => sql.includes('sqlite_schema')).length,
+        keys: calls.filter((sql) => sql.includes('foreign_key_list')),
+      };
+    };
+    // The declared table is always asked for: the integrator may have created it with the key the schema declares
+    expect(asked([])).toEqual({ schema: 0, keys: [expect.stringContaining('note')] });
+    expect(asked(['gone'])).toEqual({ schema: 1, keys: [expect.stringContaining('note'), expect.stringContaining('memo')] });
+  }));
+
 test('an object whose class creates such a table before calling super takes no request while SQLite enforces it', async () => {
   const stub = object(crypto.randomUUID());
   await runInDurableObject(stub, (_, state) => {
@@ -192,6 +214,25 @@ test('a retired name declared as a cloud-only table keeps the foreign keys the i
     await state.storage.sync();
     new SynclineSpace(state, env, { note }, { retired: ['memo'], cloud: { memo } });
     expect(state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(1);
+  }));
+
+test('a shared space starts with enforcement off too while a key names a retired table', () =>
+  runInDurableObject(env.CABINET.getByName(crypto.randomUUID()), async (_, state) => {
+    state.storage.sql.exec(memoOf('references attic (id)'));
+    await state.storage.sync();
+    const broadcast = () => env.CABINET_BROADCAST;
+    new SynclineSharedSpace(state, env, { schema: { note, memo }, rules: { all: { note: {}, memo: {} } }, broadcast, retired: ['attic'] });
+    expect(state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(0);
+  }));
+
+test('a key naming a retired column of a synced table a cloud table replaces turns enforcement off, however SQLite compares text', () =>
+  runInDurableObject(object(crypto.randomUUID()), async (_, state) => {
+    state.storage.sql.exec(memoOf(toNote.toLowerCase()));
+    await state.storage.sync();
+    state.storage.sql.exec('PRAGMA case_sensitive_like = ON');
+    const replacing = sqliteTable('memo', { id: text().primaryKey(), text: text(), own: text() });
+    new SynclineSpace(state, env, { note, memo: bare }, { retired: ['memo.note_id'], cloud: { memo: replacing } });
+    expect(state.storage.sql.exec('PRAGMA foreign_keys').one().foreign_keys).toBe(0);
   }));
 
 test('a retired parent sorting before its retired child is dropped with its rows referenced, and the child after it', () =>
