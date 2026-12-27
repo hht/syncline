@@ -246,7 +246,7 @@ export class Client {
   failed(channel: string, error: Error) {
     const space = this.#spaces.get(channel);
     // Always found: callers pass channels taken from #spaces, which only grows
-    if (space) this.#report(channel, { ...space.status, connecting: false, downloadError: error });
+    if (space) this.#report(channel, { ...space.status, ...offline, downloadError: error });
   }
 
   #report(channel: string, status: SyncStatus) {
