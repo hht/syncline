@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Spec.Cached
 import Spec.Pull
 import Spec.Push
 import Spec.Rebase
@@ -28,6 +29,9 @@ and these definitions on the same inputs. Functions:
   `Schedule.EventInput`.
 - `rebase`: a schema and a list of events to how the device stands after each: whether it took the event, whether it asks for every row, its
   rows, and its pending writes (`Rebase.Device`); see `Rebase.EventInput`.
+- `land`: a device and a message to the version it holds after it (`Push.Device.land`); see `Push.LandInput`.
+- `cached`: a list of events to how a device of a shared space stands after each: its version, its rows, where the chunks kept aside lead,
+  and the version it asks a copy to be no older than (`Cached.Mirror`); see `Cached.EventInput`.
 
 `delays` holds the delay before each retry, its last one that of every later retry.
 -/
@@ -98,6 +102,20 @@ def steps (i : PlayInput) : List Json :=
     let (m, p') := step relevant p (eventOf e)
     (p', Json.arr #[(m.map messageJson).getD .null, toJson p'] :: out)
   run.2.reverse
+
+/-- A device at `cookie`, told of `version`, with the rows after `base` if it is there. -/
+structure LandInput where
+  incarnation : Nat
+  cookie : Nat
+  told : Nat
+  base : Option Nat
+  version : Nat
+  deriving FromJson
+
+/-- The device's version after the message. -/
+def landed (i : LandInput) : Nat :=
+  let message := match i.base with | some base => Message.rows i.told base i.version [] | none => .hint i.told i.version
+  ((⟨i.incarnation, i.cookie, fun _ => True⟩ : Device).land message).cookie
 end Push
 
 namespace Pull
@@ -164,6 +182,62 @@ def answers (i : ChunkInput) : List Json :=
     let next := Json.mkObj [("from", toJson p.round.from_), ("to", p.round.to), ("scan", toJson p.scan), ("at", p.at_), ("skip", p.skip)]
     Json.mkObj [("ops", Json.arr (c.ops.map opJson).toArray), ("done", done), ("position", if done then .null else next)]
 end Pull
+
+namespace Cached
+open Pull (Op Position)
+
+structure OpInput where
+  op : String
+  table : Nat
+  key : Nat
+  value : Nat
+  deriving FromJson
+
+/-- `op` is `copy`, a chunk taken, `next` numbering the position it leads to; `drop`, the version and the chunks kept aside dropped; or
+`hear`, a later version heard of, or forgotten. `heard` is the latest version the device heard of. Fields an event does not use are read all the same. -/
+structure EventInput where
+  op : String
+  seen : Nat
+  sub : List Nat
+  clears : Bool
+  ops : List OpInput
+  next : Nat
+  done : Bool
+  heard : Option Nat
+  deriving FromJson
+
+/-- Tables, keys of each, and events. -/
+structure DeviceInput where
+  tables : Nat
+  size : Nat
+  events : List EventInput
+  deriving FromJson
+
+def opOf (o : OpInput) : Except String Op :=
+  match o.op with
+  | "drop" => pure (.drop o.table .whole)
+  | "put" => pure (.put o.table o.key o.value)
+  | "del" => pure (.del o.table o.key)
+  | other => throw s!"unknown operation {other}"
+
+/-- A position is told apart by its number alone. -/
+def numbered (n : Nat) : Position := Pull.restingAt n
+
+def answer (i : DeviceInput) : Except String Json := do
+  let start : Mirror := ⟨fun _ _ => none, none, [], none⟩
+  let (_, answers) ← i.events.foldlM (init := (start, ([] : List Json))) fun (m, answers) e => do
+    let m ← match e.op with
+      | "copy" => pure (m.take ⟨e.seen, e.sub, e.clears, ← e.ops.mapM opOf, numbered e.next, e.done⟩)
+      | "drop" => pure { m with version := none, stage := none }
+      | "hear" => pure m
+      | other => throw s!"unknown event {other}"
+    -- Rows listed once, as each event would else look them up through all before it
+    let rows := (List.range i.tables).flatMap fun t => (List.range i.size).filterMap fun k => (m.rows t k).map fun v => (t, k, v)
+    let json := Json.mkObj [("version", toJson m.version), ("rows", Json.arr (rows.map fun (t, k, v) => Json.arr #[t, k, v]).toArray),
+      ("next", toJson (m.stage.map (·.next.at_))), ("floor", toJson (m.floor e.heard))]
+    pure ({ m with rows := fun t k => (rows.find? fun (t', k', _) => t' == t && k' == k).map (·.2.2) }, json :: answers)
+  return Json.arr answers.reverse.toArray
+end Cached
 
 namespace Rebase
 structure ReferenceInput where
@@ -332,7 +406,9 @@ def answer (function : String) (input : Json) : Except String Json := do
     let runs := play (delayOf i.delays) i.limit broken i.stop 100000 ((0, .again) :: events) .rows []
     return toJson (runs.reverse.map fun (at_, s) => (at_, stateName s))
   | "push" => return toJson (Push.steps (← fromJson? input))
+  | "land" => return toJson (Push.landed (← fromJson? input))
   | "pull" => return toJson (Pull.answers (← fromJson? input))
+  | "cached" => Cached.answer (← fromJson? input)
   | "rebase" => Rebase.answer (← fromJson? input)
   | "run" => return Runs.answer (← fromJson? input)
   | "schedule" => Schedule.answer (← fromJson? input)

@@ -16,7 +16,7 @@ import Thm.Pull.Steps
 Taken as given: a space's records are as `Space.Sound` and `Evolves` say, which the test checks of a real one; no column leaves a table;
 a cursor brings back the position it was made of, or is refused, as when commits it still needs were cut from the log or a recovery took
 back what it had seen; and each chunk is read from the space as it is, or was no earlier than the chunk before. A cached chunk of a shared
-space can be older: the device refuses it by the versions it has seen, which `model/Shared.tla` covers. How many rows a chunk reads is left
+space can be older, of which `Thm/Cached/Rules.lean` proves the same. How many rows a chunk reads is left
 open: it may end for them after any step past its first.
 -/
 
@@ -77,9 +77,6 @@ theorem full (sound : s.Sound) {to : Nat} (within : to ≤ s.log.length) : Pulli
 /-- Where a pull from version `at_` starts, up to `to`, for a device newly subscribed to `added` or asking to have `ranges` again. -/
 def sinceFrom (at_ to : Nat) (ranges : Nat → Option Range) (added : List Nat) : Position :=
   ⟨⟨some at_, to, false, ranges, added⟩, some (0, none), at_, 0⟩
-
-/-- Where the next pull goes on from once one ended at version `at_`. -/
-def restingAt (at_ : Nat) : Position := ⟨⟨some at_, at_, false, fun _ => none, []⟩, none, at_, 0⟩
 
 /-- Rule 1: a device shown the space as it is goes on right from its version, whatever is written after. -/
 theorem resting (sound : s.Sound) {d : Device} (holds : ∀ t k, d t k = s.shown sub t k) : Pulling sub s (restingAt s.log.length) d :=

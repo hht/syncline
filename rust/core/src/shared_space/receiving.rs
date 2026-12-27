@@ -2,6 +2,8 @@
 //! staging intermediate chunks, landing final chunk only when its version is no earlier than max seen version
 //! across staged chunks (if earlier, stages as intermediate chunk to continue pulling); pokes apply only
 //! when not pulling, stage is empty, base is at or before local cookie, and subscriptions match, otherwise recorded as target.
+//! How chunks land is the Lean definition Cached.Mirror.take, proven: whichever cached copies a device gets, its rows are just what the space
+//! showed its subscription at the version it holds, and that version never goes back.
 //! What it should not know: how pull requests are constructed or when to pull.
 
 use super::{Host, SharedSpace, Subscription, parts};

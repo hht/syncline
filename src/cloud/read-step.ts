@@ -9,10 +9,12 @@ import type { Position, Range } from './position.ts';
 
 // Reader execution step (Reader initializes plans, validates echoed positions, and encodes next cursors):
 // scans from position, walks commit tail, and opens subsequent rounds, pausing when budget is exhausted.
-// Follows HandlePull and FinalRows in model/Private.tla, and Chunks in Shared.tla. Where a chunk ends and what it sends is the Lean
+// Follows HandlePull and FinalRows in model/Private.tla, and Chunks in Shared.tla. Where a chunk ends and what it sends follows the Lean
 // definition Pull.chunk, proven: a device ends with what the space shows it, wherever chunks end and whatever is written between them;
-// a chunk sends a row once, unless it dropped its table since; and a pull ends once writes pause. The proofs take each chunk to be no
-// older than the one before, which cached chunks of shared spaces can be: the device sees to that by the versions it has seen.
+// a chunk sends a row once, unless it dropped its table since; and a pull ends once writes pause. These proofs take each chunk to be
+// no older than the one before; for cached chunks of shared spaces, which can be older, the definition Cached goes on from them.
+// It differs in one case: a scan of a whole table resumed as one of a range the device asked for, the table having left and entered sync
+// again since, may send rows before the range. The table entered past the round, so a later round drops it and sends it whole.
 // What this module should not know: how positions encode, where plans originate, or how chunks return to devices.
 
 /** Execution budget: row read count ceiling (including skipped rows) and op character limit (JSON, opChars). */

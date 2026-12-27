@@ -100,6 +100,9 @@ structure Position where
   at_ : Nat
   skip : Nat
 
+/-- Where the next pull goes on from once one ended at version `at_`. -/
+def restingAt (at_ : Nat) : Position := ⟨⟨some at_, at_, false, fun _ => none, []⟩, none, at_, 0⟩
+
 /-- The value of a row in the lane of a bucket, if the region holds it. -/
 def hit (s : Space) (g : Region) (t b k : Nat) : Option Nat :=
   match s.rows t k with
