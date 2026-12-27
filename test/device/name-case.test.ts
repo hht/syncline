@@ -180,13 +180,18 @@ test.for(['later', 'while it downloads'])(
   },
 );
 
-test('retiring a table keeps its local-only rows, though a space once held it under another case and another took it since', async () => {
-  const { storage, device } = await takenAgain();
-  device.close();
+/** One release keeps `item` for local-only use, holding the row `mine`, and the next retires it. */
+async function keptThenRetired(storage: ReturnType<typeof deviceStorage>) {
   const local = new Device(storage, tables, { owner: 'alice', localOnly: [item] });
   await local.write(async (execute) => execute("INSERT INTO item (id) VALUES ('mine')", []));
   local.close();
   new Device(storage, tables, { owner: 'alice', retired: ['item'] }).close();
+}
+
+test('retiring a table keeps its local-only rows, though a space once held it under another case and another took it since', async () => {
+  const { storage, device } = await takenAgain();
+  device.close();
+  await keptThenRetired(storage);
   expect(ids(storage, 'item')).toEqual(['mine']);
 });
 
@@ -206,10 +211,7 @@ test('of a table recorded under two cases, retiring keeps the local-only rows, a
   switched.close();
   storage.sql.exec("DELETE FROM _syncline_declared WHERE space = 'attic'");
   storage.sql.exec(second);
-  const local = new Device(storage, tables, { owner: 'alice', localOnly: [item] });
-  await local.write(async (execute) => execute("INSERT INTO item (id) VALUES ('mine')", []));
-  local.close();
-  new Device(storage, tables, { owner: 'alice', retired: ['item'] }).close();
+  await keptThenRetired(storage);
   expect(ids(storage, 'item')).toContain('mine');
 });
 
