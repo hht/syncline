@@ -194,8 +194,7 @@ export class Server<S extends Socket> {
    * Storage errors do not advance lmid for the failing write: the connection closes with 1011 and throws,
    * prompting client backoff and retry. If preceding writes in the batch already committed, other online
    * devices receive hints to pull over HTTP (HandlePush in TLA+ models).
-   * Malformed batches, payloads exceeding pushBytes, or unparseable mutation envelopes close with invalidPush.
-   * Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
+   * Malformed batches, payloads exceeding pushBytes, or unparseable mutation envelopes close with invalidPush. Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
    */
   receive(socket: S, message: string) {
     if (!this.#live(socket)) return;
@@ -205,23 +204,24 @@ export class Server<S extends Socket> {
   /** Runs a push batch for receive, returning what to broadcast; see receive. */
   #push(socket: S, message: string, running: { moved: boolean }) {
     let before: number | undefined;
+    let due: Pushed[] = [];
     try {
       // Daily write limit reached: reject without parsing to save CPU; client retries with backoff, resuming next UTC day.
       if (this.#dailyWrites !== undefined && this.#space.pushedToday() >= this.#dailyWrites)
         return void closeSocket(this.#events, socket, overQuota, 'daily writes');
       const mutations = this.#parse(socket, message);
       if (!mutations) return undefined;
-      const due = this.#quota ? this.#space.unexecuted(mutations) : [];
+      if (this.#quota) due = this.#space.unexecuted(mutations);
       if (due.length > 0 && !this.#withinQuota(rowsOf(due))) return void closeSocket(this.#events, socket, overQuota, 'over quota');
       before = this.#space.head().version;
       const poke = this.#space.push(mutations, this.#socketLimit);
-      // Deducts quota for writes this push executed, not those a device sends again because it missed their confirmation: when batch
-      // workload caps out, unexecuted suffix mutations are pushed and billed later.
+      // Deducts quota for writes this push executed: not those sent again after a missed confirmation, nor those past its workload.
       this.#tokens -= rowsOf(due.filter(({ client, id }) => id <= (poke?.lmids[client] ?? 0)));
       return poke;
     } catch (error) {
       // Called first: its push.failed event may make a write, which sets moved.
       if (this.#pushFailed(socket, before, error)) running.moved = true;
+      this.#tokens -= rowsOf(due) - rowsOf(this.#space.unexecuted(due));
       throw error;
     }
   }
@@ -343,8 +343,7 @@ export class Server<S extends Socket> {
 
   /** Checks whether rows fits within quota tokens, refilling tokens based on elapsed time; tokens are deducted on completion in receive. */
   #withinQuota(rows: number) {
-    if (!this.#quota) return true;
-    const { rate, burst } = this.#quota;
+    const { rate, burst } = this.#quota as Quota;
     const now = Date.now();
     this.#tokens = Math.min(burst, this.#tokens + ((now - this.#filledAt) / 1000) * rate);
     this.#filledAt = now;

@@ -71,7 +71,7 @@ function quoted(burst: number, pushRows?: number) {
   const sockets = { acceptWebSocket: () => undefined, getWebSockets: () => [end] };
   const space = new Space(cloud, [note], pushRows === undefined ? {} : { pushRows });
   const server = new Server(sockets, space, undefined, undefined, { quota: { rate: 0.001, burst } });
-  return { cloud, end, push: (...writes: Mutation[]) => server.receive(end, JSON.stringify(writes)) };
+  return { cloud, end, server, push: (...writes: Mutation[]) => server.receive(end, JSON.stringify(writes)) };
 }
 
 test('write quota consumes tokens only for executed mutations: batch executing only a prefix preserves quota for remaining mutations', () => {
@@ -103,4 +103,27 @@ test('write quota charges a write once: a device sending it again, having missed
   expect(owing.end.closed).toEqual([]);
   owing.push(put(2));
   expect(owing.end.closed).toEqual([1013]);
+});
+
+test('write quota charges the writes a push committed before it failed, once, when the device sends them all again', () => {
+  const { cloud, end, server, push } = quoted(6);
+  const writes = [1, 2, 3, 4].map((n) => put(n));
+  const { exec } = cloud.sql;
+  let inserts = 0;
+  const failing = vi.spyOn(cloud.sql, 'exec').mockImplementation((sql, ...params) => {
+    if (/^insert into "?note/i.test(sql.trim()) && ++inserts === 4) throw new Error('disk I/O error: SQLITE_IOERR');
+    return exec.call(cloud.sql, sql, ...params);
+  });
+  expect(() => push(...writes)).toThrow('SQLITE_IOERR');
+  failing.mockRestore();
+  expect(notes(cloud)).toBe('n1,n2,n3');
+  const again = new RecordingSocket();
+  const resend = (...sent: Mutation[]) => server.receive(again, JSON.stringify(sent));
+  resend(...writes);
+  expect(notes(cloud)).toBe('n1,n2,n3,n4');
+  // Four of six tokens are used
+  resend(put(5, 'n5', 'n6'));
+  expect(again.closed).toEqual([]);
+  resend(put(7));
+  expect([end.closed, again.closed]).toEqual([[1011], [1013]]);
 });
