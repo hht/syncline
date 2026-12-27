@@ -275,7 +275,7 @@ function useNotes() {
 
 这个 hook 自己设置 TanStack Query 的 `enabled`、`staleTime`、`networkMode`、`refetchOnMount`、`refetchOnWindowFocus`、`refetchOnReconnect`、`refetchInterval`、`retryOnMount` 和 `persister`，所以 `QueryClient` 里它们的默认值对它不起作用。
 
-查询失败后会按 `QueryClient` 默认值里的 `retry` 和 `retryDelay` 重新执行，不设置时重试 3 次，之后给出错误。它等待重试时，对它所读的表的写入会让它立即执行，并用掉其中一次重试，所以写入不会推迟错误。给出错误后，每次重新执行又有全部重试次数。
+查询失败后会按 `QueryClient` 默认值里的 `retry` 和 `retryDelay` 重新执行，不设置时重试 3 次，之后给出错误。这期间写入会让它重新执行，但不用掉重试次数，也不会让错误比没有写入时更早出现。如果该重试时正在执行写入触发的那一次，错误可能晚几秒出现；写入和查询执行得差不多快时会晚很多，写入更快时则一直不出现。执行成功或给出错误之后，下一次写入会让它重新执行，并重新拥有全部重试次数。
 
 如果应用会保存 `QueryClient` 的缓存，要排除键以 `'syncline'` 开头的查询：让 `shouldDehydrateQuery` 对它们返回 `false`，对其他查询返回 `defaultShouldDehydrateQuery` 的结果。这些行已经在本地数据库里，重启后的应用也不会读取保存的那份，而且用户退出登录后它还会留着该用户的行。
 

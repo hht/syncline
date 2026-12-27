@@ -105,8 +105,7 @@ export function render(client: QueryClient, database: ReturnType<typeof open> | 
   const show = (shown: ReturnType<typeof open> | undefined, content: ReactNode = children) =>
     root.render(createElement(QueryClientProvider, { client }, createElement(SynclineProvider, { value: shown }, content)));
   show(database);
-  const click = () => container.querySelector('button')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  return { text: () => container.textContent, errors, show, click, unmount: () => root.unmount() };
+  return { text: () => container.textContent, errors, show, unmount: () => root.unmount() };
 }
 
 /** Calls settled once the effects of the render it is part of have run, those of the siblings before it included. */

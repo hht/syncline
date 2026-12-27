@@ -21,7 +21,18 @@ const fast = {
     globalSetup: ['rust/wasm/build.mjs'],
     setupFiles: process.env.SYNCLINE_COVERAGE === undefined ? [] : ['test/support/rust-coverage.ts'],
     // Cloud tests run in the Workers runtime (vitest.workerd.config.ts).
-    exclude: ['**/node_modules/**', 'test/**/*.workerd.test.ts'],
+    exclude: ['**/node_modules/**', 'test/**/*.workerd.test.ts', 'test/**/*.lean.test.ts'],
+  },
+};
+
+/** Tests comparing the code with its Lean definitions in proofs/, which only they need the Lean toolchain for. */
+const proven = {
+  test: {
+    ...fast.test,
+    name: 'lean',
+    include: ['test/**/*.lean.test.ts'],
+    globalSetup: [...fast.test.globalSetup, 'test/support/test-lean.ts'],
+    exclude: ['**/node_modules/**'],
   },
 };
 
@@ -50,6 +61,7 @@ export default defineConfig({
     },
     projects: [
       fast,
+      proven,
       'vitest.workerd.config.ts',
       // The example Worker the integration guides quote, with its own wrangler.jsonc.
       'examples/cloudflare/vitest.config.ts',

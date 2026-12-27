@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { Database, Syncline } from '../expo/syncline.ts';
-import { invalidateOnChange, queryOptions, removeQueries, retryAcrossChanges, runIfChanged } from './query-cache.ts';
+import { invalidateOnChange, queryOptions, removeQueries, retryingAcrossChanges, runIfChanged } from './query-cache.ts';
 
 /**
  * Integrates Syncline with React and TanStack Query.
@@ -133,7 +133,7 @@ export function useQuery<T>(build: (db: Database) => PromiseLike<T> & { toSQL():
   // A function an inline build becomes under React Compiler changes only with the values it captures, sparing the SQL build per render.
   const options = useMemo(() => {
     const own = queryOptions(sync, build(sync.db));
-    return { ...own, retry: retryAcrossChanges(client, own.queryKey) };
+    return { ...own, ...retryingAcrossChanges(client, own) };
   }, [client, sync, build]);
   // TanStack does not notice resuming: nothing renders, and in a later render the old and the new enabled read the same pause.
   useEffect(() => pause?.onResumed(() => runIfChanged(client, options)), [pause, client, options]);

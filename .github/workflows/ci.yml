@@ -54,6 +54,14 @@ jobs:
           curl -sSfL "$base/$name.tar.gz.sha256sum" | sed 's|gh-release/||' | sha256sum --check
           tar -xzf "$name.tar.gz"
           install "$name/wasm-bindgen" ~/.cargo/bin/
+      # The Lean toolchain manager, which fetches the version proofs/lean-toolchain names
+      - name: Install elan
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfLO https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2  elan-x86_64-unknown-linux-gnu.tar.gz" | sha256sum --check
+          tar -xzf elan-x86_64-unknown-linux-gnu.tar.gz
+          ./elan-init -y --default-toolchain none
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod --audit-level high
       - run: pnpm check
