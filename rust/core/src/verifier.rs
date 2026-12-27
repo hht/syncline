@@ -80,8 +80,9 @@ pub struct Verifier {
     asking: Option<(String, i64)>,
     /// Key ranges requested to redownload in this pull (raw JSON), set by each new pull; its final chunk landing clears them from the database.
     ranges_asked: Option<String>,
-    /// Rows requested today not yet recorded in database: committed in transaction on landing.
-    unrecorded: i64,
+    /// Rows requested not yet recorded in database, committed in transaction on landing, and when they were last requested: a day later
+    /// they count no more, as pulls that never land would otherwise use up the budget of every day after.
+    unrecorded: (i64, f64),
     running: Option<Running>,
 }
 
@@ -104,7 +105,7 @@ impl Verifier {
             asked_at: f64::NEG_INFINITY,
             asking: None,
             ranges_asked: None,
-            unrecorded: 0,
+            unrecorded: (0, f64::NEG_INFINITY),
             running: None,
         })
     }
@@ -142,7 +143,7 @@ impl Verifier {
             let rows = state.rows.min(self.budget(&state, now).2);
             self.asking = Some((state.next.clone().unwrap_or_default(), rows));
             self.asked_at = now;
-            self.unrecorded += rows;
+            self.unrecorded = (self.unrecorded_at(now) + rows, now);
             asked.checksum = Some(state.next.unwrap_or_default());
             asked.checksum_rows = Some(rows);
         }
@@ -181,11 +182,11 @@ impl Verifier {
     /// # Errors
     /// Returns an error if reading or writing the database fails.
     pub fn advanced(&mut self, db: &Connection, cookie: Cookie, checksum: Option<Checksum>, now: f64) -> Result<(), Error> {
-        if self.unrecorded > 0 {
+        if self.unrecorded_at(now) > 0 {
             let (day, spent, _) = self.budget(&state(db)?, now);
             update(db, &[("day", Value::Real(day)), ("spent", Value::Integer(spent))])?;
-            self.unrecorded = 0;
         }
+        self.unrecorded.0 = 0;
         if let Some(checksum) = checksum {
             self.expected = Some((cookie, checksum));
         }
@@ -193,11 +194,13 @@ impl Verifier {
     }
 
     /// Reset (cookie lost, full resync): restarts verification from beginning after full resync, requested on the full resync; pending redownloads discarded, daily budget preserved.
+    /// Drops the checksum waiting to be verified: passing it would record progress past ranges the new round has yet to check.
     ///
     /// # Errors
     /// Returns an error if writing to the database fails.
     pub fn reset(&mut self, db: &Connection) -> rusqlite::Result<()> {
         self.asked_at = f64::NEG_INFINITY;
+        self.expected = None;
         update(
             db,
             &[
@@ -223,10 +226,15 @@ impl Verifier {
         elapsed(state.at, INTERVAL, now) && self.budget(state, now).2 > 0
     }
 
+    fn unrecorded_at(&self, now: f64) -> i64 {
+        let (rows, at) = self.unrecorded;
+        if elapsed(at, DAY, now) { 0 } else { rows }
+    }
+
     /// Daily budget tracking: start timestamp, rows requested today (including unrecorded), and remaining budget; resets when day elapsed.
     fn budget(&self, state: &State, now: f64) -> (f64, i64, i64) {
         let fresh = elapsed(state.day, DAY, now);
-        let used = if fresh { 0 } else { state.spent } + self.unrecorded;
+        let used = if fresh { 0 } else { state.spent } + self.unrecorded_at(now);
         (if fresh { now } else { state.day }, used, self.rows_per_day - used)
     }
 }
@@ -304,6 +312,35 @@ mod tests {
         // Past the minute in which an unanswered request is not repeated.
         assert_eq!(asked(&mut verifier, &db, START + 60_000.0), (None, None));
         assert_eq!(asked(&mut verifier, &db, START + 24.0 * HOUR), (Some(String::new()), Some(300)));
+    }
+
+    #[test]
+    fn requests_no_pull_answered_count_against_their_own_day_only() {
+        let db = crate::internal::prepared_in_memory();
+        let mut verifier = Verifier::new(Some(300.0)).unwrap();
+        assert_eq!(asked(&mut verifier, &db, START), (Some(String::new()), Some(300)));
+        assert_eq!(asked(&mut verifier, &db, START + 23.0 * HOUR), (None, None));
+        // Offline since: the next day has its budget, and what a landing then records is that day's
+        assert_eq!(asked(&mut verifier, &db, START + 24.0 * HOUR), (Some(String::new()), Some(300)));
+        verifier.advanced(&db, COOKIE, None, START + 24.0 * HOUR).unwrap();
+        assert_eq!(state(&db).unwrap().spent, 300);
+    }
+
+    #[test]
+    fn a_reset_keeps_what_the_day_spent_and_forgets_the_checksum_waiting_to_be_verified() {
+        let db = crate::internal::prepared_in_memory();
+        let mut verifier = Verifier::new(Some(300.0)).unwrap();
+        asked(&mut verifier, &db, START);
+        let checksum = serde_json::from_str(r#"{"parts":[],"sum":0,"rows":300,"next":"k","tables":null}"#).unwrap();
+        verifier.advanced(&db, COOKIE, Some(checksum), START).unwrap();
+        assert!(verifier.expected_at(Some(&COOKIE)).is_some());
+        verifier.reset(&db).unwrap();
+        assert!(verifier.expected_at(Some(&COOKIE)).is_none());
+        // Not answered, then reset: still spent today
+        let mut unanswered = Verifier::new(Some(400.0)).unwrap();
+        asked(&mut unanswered, &db, START + 25.0 * HOUR);
+        unanswered.reset(&db).unwrap();
+        assert_eq!(asked(&mut unanswered, &db, START + 26.0 * HOUR), (None, None));
     }
 
     #[test]
