@@ -18,6 +18,24 @@ export function scheduleTable() {
   };
 }
 
+/** The storage a schedule works on: its table, and one alarm held in memory. */
+export function scheduleStorage() {
+  const sql = scheduleTable();
+  const held: { alarm: number | null } = { alarm: null };
+  const storage = {
+    sql: sql as unknown as Pick<SqlStorage, 'exec'>,
+    getAlarm: async () => held.alarm,
+    setAlarm: async (at: number | Date) => {
+      held.alarm = Number(at);
+    },
+    deleteAlarm: async () => {
+      held.alarm = null;
+    },
+    sync: async () => undefined,
+  };
+  return { sql, held, storage };
+}
+
 /** Lets the alarm's promises settle (the schedule awaits storage calls between steps). */
 export const flush = async () => {
   for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
