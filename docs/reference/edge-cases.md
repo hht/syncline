@@ -89,9 +89,9 @@ Table names ignore case, as in SQLite. That holds across `schema`, `localOnly`, 
 
 Keep the spelling a table was first created with.
 
-### Rows deleted before a user switch can stay in free space
+### Content freed before a user switch can stay in free space
 
-Switching users zeroes the wiped rows on disk. Rows deleted earlier may stay in the file's free space until overwritten.
+Switching users zeroes the wiped rows on disk. The parts of the file SQLite freed earlier are not zeroed and may hold rows deleted before, or old copies of others, until overwritten.
 
 If another program has the database file open, such as a second SQLite library reading it, the wiped rows can stay on disk.
 

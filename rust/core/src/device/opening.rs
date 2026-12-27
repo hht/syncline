@@ -69,7 +69,7 @@ impl Device {
         }
     }
 
-    /// Completes initialization: upgrades tables, claims owner, and discards stale staged chunks.
+    /// Completes initialization: upgrades tables, clearing what another owner left, records the owner, and discards stale staged chunks.
     /// Returns [`Error::PendingWrites`] before changing anything if another owner opens while unuploaded writes remain and `discard_pending` is false.
     fn settle_open(&mut self, owner: Option<&str>, discard_pending: bool) -> Result<(), Error> {
         if let Some(owner) = owner
@@ -82,7 +82,12 @@ impl Device {
             }
         }
         self.upgrade(owner)?;
-        self.claim(owner)?;
+        // Last, once the files hold nothing of the previous owner: cut off before, the next open wipes and zeroes again
+        if let Some(owner) = owner
+            && owner::stored(self.db.connection(), "")?.as_deref() != Some(owner)
+        {
+            owner::record(self.db.connection(), "", owner)?;
+        }
         self.commit(|device| {
             // Shadow tables exist only during chunked pulls and match their synced tables: if deployment changed synced tables or rolled back, discard partial pull and restart from scratch
             let db = device.db.connection();
@@ -95,11 +100,12 @@ impl Device {
 
     /// Upgrades local tables to current declaration: drops retired columns and the retired tables a space records, wipes and fully refetches re-declared tables, and restores newly declared columns from `_extra`;
     /// runs securely when it wipes tables or `owner` switches the private owner.
-    /// Reverts pending writes before upgrade and replays afterward, or leaves them to the claim if `owner` switches the private owner; if revert fails, reports error, upgrades without reverting, and triggers full refetch.
+    /// Reverts pending writes before upgrade and replays afterward; if revert fails, reports error, upgrades without reverting, and triggers full refetch.
+    /// If `owner` switches the private owner, clears everything of the previous one in the same transaction, so that failing to leaves the
+    /// previous owner's rows, version, and pending writes as they were, and then zeroes it in the database file.
     fn upgrade(&mut self, owner: Option<&str>) -> Result<(), Error> {
         let names: Vec<String> = self.synced.declaration().keys().cloned().collect();
         let foreign = foreign(self.db.connection(), &self.local_only)?;
-        // Upgrading drops tables and shadow tables the previous owner's rows may sit in, before the claim wipes the rest securely
         let stored = owner::stored(self.db.connection(), "")?;
         let switching = owner.is_some_and(|owner| stored.as_deref().is_some_and(|stored| stored != owner));
         let wipes = switching || !returning(self.db.connection(), "", &names)?.is_empty() || !foreign.is_empty();
@@ -121,12 +127,11 @@ impl Device {
         };
         let fallback = upgrade.clone();
         let run = move |device: &mut Device| {
-            // Another owner's pending writes go with the rows the claim wipes: replaying them here would only run the app's triggers. Kept
-            // until then, they are still that owner's if the claim fails
+            // Another owner's pending writes go with the rows: replaying them first would only run the app's triggers
             if switching {
                 return device.commit(|device| {
                     fallback(device)?;
-                    device.refetch()
+                    device.reset(true)
                 });
             }
             device.onto(
@@ -150,30 +155,5 @@ impl Device {
         } else {
             run(self)
         }
-    }
-
-    /// Sets the owner of this space: clears previous owner data and pending writes (zeroing them in the database file) on user switch, allowing same user to continue; ignored if owner is None.
-    fn claim(&mut self, owner: Option<&str>) -> Result<(), Error> {
-        let Some(owner) = owner else { return Ok(()) };
-        let stored = owner::stored(self.db.connection(), "")?;
-        if stored.as_deref() == Some(owner) {
-            return Ok(());
-        }
-        if stored.is_some() {
-            owner::securely(
-                self,
-                |device| device.db.connection(),
-                |device| {
-                    device.reset(true)?;
-                    device
-                        .db
-                        .connection()
-                        .execute("DELETE FROM _syncline_identity WHERE space = ''", [])?;
-                    Ok(())
-                },
-            )?;
-        }
-        owner::record(self.db.connection(), "", owner)?;
-        Ok(())
     }
 }

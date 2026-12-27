@@ -203,7 +203,7 @@ impl Device {
         Ok(())
     }
 
-    /// Wipes synced tables, pending writes, cookie, and staging; also wipes local-only tables, tables no space syncs any more, and shadow tables no space records if `local` is true (owner change).
+    /// Wipes synced tables, pending writes, cookie, and staging; also wipes local-only tables, tables no space syncs any more, shadow tables no space records, and which cloud space it synced with if `local` is true (owner change).
     fn reset(&mut self, local: bool) -> Result<(), Error> {
         self.commit(|device| {
             let db = device.db.connection();
@@ -215,6 +215,7 @@ impl Device {
                 }
                 wipe_orphans(db, &mut device.effects, &device.local_only)?;
                 drop_orphan_shadows(db)?;
+                db.execute("DELETE FROM _syncline_identity WHERE space = ''", [])?;
             }
             device.uploads.clear(db)?;
             db.execute("DELETE FROM _syncline_cookie WHERE space = ''", [])?;
@@ -231,6 +232,9 @@ impl Device {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod switch_tests;
 
 #[cfg(test)]
 mod tests {

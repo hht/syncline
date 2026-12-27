@@ -153,15 +153,16 @@ test('a pull landing without pending writes notifies the table its app triggers 
 async function leftByAlice() {
   const storage = deviceStorage(createWorkbook);
   const alice = new Device(storage, tables, { owner: 'alice' });
+  await alice.private.receive({ base: null, cookie: { version: 1, nonce: 1 }, lmids: {}, patch: [] });
   await alice.write(async (execute) => {
     execute("INSERT INTO workbook (id, note) VALUES ('w1', 'mine')", []);
   });
   alice.close();
-  return storage;
+  return { storage };
 }
 
 test('switching the owner discards pending writes without replaying them: an app trigger refusing the replay does not keep the next owner out', async () => {
-  const storage = await leftByAlice();
+  const { storage } = await leftByAlice();
   storage.sql.exec('CREATE TABLE audit (id TEXT PRIMARY KEY)');
   storage.sql.exec(
     "CREATE TRIGGER audited AFTER INSERT ON workbook BEGIN INSERT INTO audit VALUES (NEW.id); SELECT RAISE(ROLLBACK, 'refused'); END",
@@ -171,17 +172,26 @@ test('switching the owner discards pending writes without replaying them: an app
   expect(storage.sql.exec('SELECT id FROM audit').toArray()).toEqual([]);
 });
 
-test('a switch of owner that fails to clear the rows leaves the pending writes of the owner before, who still uploads them', async () => {
-  const storage = await leftByAlice();
-  storage.sql.exec("CREATE TRIGGER kept BEFORE DELETE ON workbook BEGIN SELECT RAISE(ABORT, 'refused'); END");
-  expect(() => new Device(storage, tables, { owner: 'bob', discardPending: true })).toThrow('refused');
-  storage.sql.exec('DROP TRIGGER kept');
-  const reopened = new Device(storage, tables, { owner: 'alice' });
-  expect([workbooks(storage), reopened.private.pendingCount()]).toEqual([[{ id: 'w1', note: 'mine' }], 1]);
-});
+test.for(['the same tables', 'a table added'])(
+  'a switch of owner that fails to clear the rows changes nothing for the owner before, who uploads and pulls on from there (%s declared)',
+  async (release) => {
+    const { storage } = await leftByAlice();
+    const internal = ['cookie', 'pending', 'owner', 'declared', 'columns', 'identity'].map((name) => `_syncline_${name}`);
+    const contents = () => ['workbook', ...internal].map((name) => storage.sql.exec(`SELECT * FROM ${name}`).toArray());
+    const before = contents();
+    storage.sql.exec("CREATE TRIGGER kept BEFORE DELETE ON workbook BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    const declared = release === 'a table added' ? [...tables, sqliteTable('crayon', { id: text().primaryKey() })] : tables;
+    expect(() => new Device(storage, declared, { owner: 'bob', discardPending: true })).toThrow('refused');
+    storage.sql.exec('DROP TRIGGER kept');
+    expect(contents()).toEqual(before);
+    const { private: reopened } = new Device(storage, tables, { owner: 'alice' });
+    const { refetch, cookie } = reopened.pullRequest();
+    expect([refetch, cookie, reopened.pendingCount()]).toEqual([undefined, { version: 1, nonce: 1 }, 1]);
+  },
+);
 
 test('a pending write that cannot be read back does not keep out the next owner discarding it', async () => {
-  const storage = await leftByAlice();
+  const { storage } = await leftByAlice();
   storage.sql.exec("UPDATE _syncline_pending SET changes = 'broken'");
   expect(() => new Device(storage, tables, { owner: 'alice' })).toThrow();
   const bob = new Device(storage, tables, { owner: 'bob', discardPending: true });
