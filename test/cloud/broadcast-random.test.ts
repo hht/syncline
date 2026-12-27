@@ -7,7 +7,8 @@ import { cookieOf } from './test-fanout.ts';
 
 // Checks on a real shard what the Lean definition of its pushes proves: rows it sends hold every relevant change after their base, which
 // is the last point the connection was pushed. Rounds start anywhere, carry rows or not, and arrive in any order, late or twice, from a
-// space rebuilt or not; answers are as old as their way back; sends fail; the shard forgets at any time. The fanout simulation plays only
+// space rebuilt or not; answers are as old as their way back; sends fail; the shard forgets at any time. Nor does a connection that
+// heard of a rebuilt space end on the one before, whose rows an edge cache may still hold. The fanout simulation plays only
 // what the fanout sends, with answers made on arrival.
 
 beforeEach(() => {
@@ -118,6 +119,21 @@ class Shard {
     },
   };
 
+  /** Answers every query, those the answers set off too. */
+  async settle() {
+    while (this.#queries.length > 0) {
+      this.actions.answer();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+
+  /** How many connections heard of more than one incarnation, checking that each was last told of the latest it heard of. */
+  rebuilt() {
+    const heard = this.#sockets.map(({ sent }) => sent.map((text) => Number(JSON.parse(text).incarnation)));
+    for (const incarnations of heard) expect(incarnations.at(-1)).toBe(incarnations.length > 0 ? Math.max(...incarnations) : undefined);
+    return heard.filter((incarnations) => new Set(incarnations).size > 1).length;
+  }
+
   /** Checks every message with rows, returning how many rows there were. */
   check() {
     let rows = 0;
@@ -139,7 +155,9 @@ class Shard {
   }
 }
 
-test('rows a shard sends leave out no relevant change after their base, whatever it forgets, hears late, or cannot ask', async () => {
+type Action = keyof Shard['actions'];
+
+test('rows a shard sends leave out no relevant change after their base, and no connection ends on an earlier incarnation, whatever the shard forgets, hears late, or cannot ask', async () => {
   // Writes, rounds, and answers come more often than what goes wrong
   const often = ['write', 'write', 'send', 'send', 'send', 'answer', 'answer', 'connect'] as const;
   const action = fc.constantFrom(...often, ...(['resend', 'fail', 'forget', 'expire', 'rebuild', 'lose'] as const));
@@ -152,18 +170,32 @@ test('rows a shard sends leave out no relevant change after their base, whatever
     ['answer', 0],
     ['connect', 3],
   ] as const;
+  // After a rebuild: a late round reaching a shard without memory, a round of what the shard knew before, and, on a shard without
+  // connections, an answer from before the rebuild to a device connecting during it
+  const rebuilds = [
+    'send 21, rebuild 0, send 0, answer 0, forget 0, write 0, write 0, write 0, write 0, resend 0',
+    'send 5, write 0, send 85, rebuild 0, write 0, write 0, write 0, forget 0, resend 0, connect 0, answer 0, write 0, resend 15',
+    'connect 0, rebuild 0, write 0, send 1, answer 0',
+  ].map((script, index): [boolean, [Action, number][]] => {
+    const steps = script.split(', ').map((step) => step.split(' ') as [Action, string]);
+    return [index === 2, steps.map(([name, n]) => [name, Number(n)])];
+  });
   let rows = 0;
+  let rebuilt = 0;
   await fc.assert(
-    fc.asyncProperty(scripts, async (script) => {
+    fc.asyncProperty(fc.boolean(), scripts, async (empty, script) => {
       const shard = new Shard();
-      for (const [name, n] of [...caughtUp, ...script]) {
+      for (const [name, n] of empty ? script : [...caughtUp, ...script]) {
         shard.actions[name](n);
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
       rows += shard.check();
+      await shard.settle();
+      rebuilt += shard.rebuilt();
     }),
-    { numRuns: Number(process.env.RUNS ?? 2000), seed: Number(process.env.SEED ?? 3) },
+    { numRuns: Number(process.env.RUNS ?? 2500), seed: Number(process.env.SEED ?? 3), examples: rebuilds },
   );
-  // Without rows sent the test would say nothing
+  // Without rows sent and connections that outlive a rebuild the test would say nothing
   expect(rows).toBeGreaterThan(2000);
+  expect(rebuilt).toBeGreaterThan(100);
 });

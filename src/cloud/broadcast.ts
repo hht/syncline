@@ -28,7 +28,7 @@ import type { Round, Subscribed } from './shared.ts';
  * each connection records the last point pushed to it, chaining notifications on top, and the version through which it holds every
  * relevant change (stored in attachment, surviving hibernation), which rounds unrelated to its subscription move on. Rows go only to a
  * connection holding everything through the round's base, and any other gets a hint, whatever the shard itself knows.
- * When a received round cannot chain (missed round, distinct incarnation: incarnations are random nonces without ordering, and an older incarnation's round may arrive late; or the empty round of a fresh fanout reaching a shard that knows nothing): fetches the latest round from the shared space, records it unless it knows a newer one by then, and pushes hints to every connection. A shard that lost its memory (reset or eviction) still chains non-empty rounds.
+ * When a received round cannot chain (missed round, distinct incarnation: incarnations are random nonces without ordering, and an older incarnation's round may arrive late; or, reaching a shard that knows nothing, the empty round of a fresh fanout or one of another incarnation than a connection was told of): fetches the latest round from the shared space, records it unless it knows a newer one by then, and pushes hints to every connection. A shard that lost its memory (reset or eviction) still chains any other round.
  * When a device connects, it is registered in the push list and fetches the latest round for catch-up (used only for this connection):
  * pushes hints until catch-up completes; sends an empty catch-up if the fetched round exactly matches the device cookie, otherwise sends a hint;
  * skips catch-up if the fetch fails, sending hints for all subsequent rounds (never sending an empty catch-up chained to the device cookie, which would omit intermediate changes in future notifications). Does not close the connection: closing devices simultaneously causes reconnect stampedes that overwhelm the shard.
@@ -121,6 +121,8 @@ export class Broadcast<S extends Socket> {
   #known: Round | undefined;
   /** Active query to the shared space; concurrent requests await the same promise. */
   #asking: Promise<Round> | undefined;
+  /** Incarnations of the rounds received since the last query started. */
+  readonly #heard = new Set<number>();
   /** Last query result and timestamp: within askInterval and not older than needed, avoids repeated requests from clients connecting with forged large cookies. */
   #asked: { round: Round; at: number } | undefined;
 
@@ -160,20 +162,24 @@ export class Broadcast<S extends Socket> {
 
   /**
    * Processes a shared space round (ArriveChained and ArriveUnchained in model/Fanout.tla): if unchained (distinct incarnation, base version newer than known cookie,
-   * or nothing known and the round is empty),
+   * or nothing known and the round is empty or of another incarnation than a connection was told of),
    * queries the latest round, records it unless a newer one arrived meanwhile, and pushes hints to every connection; throws if the query fails (prompting shared space retry with backoff).
    * If chained and newer, pushes to every connection and updates the known round; drops retransmissions and late arrivals not newer than
    * the known round (a shard that lost it chains a late arrival instead, LateRounds in model/Fanout.tla).
    * Updates state only after pushing: on partial push failure, the shared space retry still delivers to remaining connections without skipping.
    */
   async notify(round: Round) {
+    this.#heard.add(round.incarnation);
     const known = this.#known;
+    const due = known ? undefined : this.#due(pointOf(round));
     // A shard that lost known (reset or eviction) still chains a non-empty round: the shared space only sends from a version this shard
     // acknowledged, so its connections hold what came before it, but for one whose catch-up failed, which its own record tells; only the
-    // empty round of a fresh fanout cannot chain.
+    // empty round of a fresh fanout cannot chain. Nor can one of another incarnation than a connection was last told of: of the two, only
+    // the shared space knows the later, and hinting at the earlier could take a device back to rows an edge cache still holds.
     const chained = known
       ? known.incarnation === round.incarnation && round.base.version <= known.cookie.version
-      : round.base.version < round.cookie.version;
+      : round.base.version < round.cookie.version &&
+        !due?.some(({ attachment: { pushed } }) => pushed && pushed.incarnation !== round.incarnation);
     if (!chained) {
       const { rows: _, ...latest } = await this.#ask(pointOf(round));
       this.#push(latest);
@@ -181,7 +187,7 @@ export class Broadcast<S extends Socket> {
       return;
     }
     if (known && round.cookie.version <= known.cookie.version) return;
-    this.#push(round);
+    this.#push(round, due);
     this.#known = round;
   }
 
@@ -191,13 +197,12 @@ export class Broadcast<S extends Socket> {
    * otherwise filters changes relevant to the socket's subscription, chaining notifications onto the socket's last pushed point, or only
    * recording the round if no changes match. Pushes hints if filtered ops exceed size limits or memory budget.
    */
-  #push(round: Round) {
-    const at = pointOf(round);
+  #push(round: Round, due = this.#due(pointOf(round))) {
     const spread = this.#spread();
     // Groups sockets by identical subscription, last pushed point, and whether they hold everything before the round, as one that does not
     // would make a hint of the rows the others can take: filters and serializes once per group.
     const groups = new Map<string, { socket: S; attachment: Attachment }[]>();
-    for (const target of this.#due(at)) {
+    for (const target of due) {
       const { sub, pushed } = target.attachment;
       const key = `${sub} ${pushed?.incarnation} ${pushed?.cookie.version} ${joins(round, pushed)}`;
       const group = groups.get(key);
@@ -276,11 +281,21 @@ export class Broadcast<S extends Socket> {
     return this.#query();
   }
 
-  /** Starts a query of the latest round, shared by callers until it settles, and caches its result. */
+  /**
+   * Starts a query of the latest round, shared by callers until it settles, and caches its result. An answer of another incarnation than
+   * a round that came meanwhile may be from before the rebuild, so it asks again: an answer asked for since is of the later one.
+   */
   #query() {
-    this.#asking = this.#latest()
+    const answer = async (): Promise<Round> => {
+      this.#heard.clear();
+      const round = await this.#latest();
+      return [...this.#heard].some((incarnation) => incarnation !== round.incarnation) ? answer() : round;
+    };
+    this.#asking = answer()
       .then((round) => {
         this.#asked = { round, at: Date.now() };
+        // Known only from before the rebuild: forgotten before any connection hears of the later incarnation, or rounds of the earlier would chain
+        if (this.#known?.incarnation !== round.incarnation) this.#known = undefined;
         return round;
       })
       .finally(() => {

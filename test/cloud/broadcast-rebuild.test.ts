@@ -157,3 +157,17 @@ test('devices connecting at once to a shard that has not heard of a rebuild ask 
   expect(run.asked).toEqual(['latest', 'latest']);
   for (const socket of sockets) expect(hinted(socket)).toEqual(run.space().head());
 });
+
+test('late round of the prior incarnation reaches a shard without memory whose connection heard of the new one: the shard asks, and the device hears nothing that would take it back', async () => {
+  const run = await setup();
+  const { connect, restart, shard, asked } = run;
+  const { round: late } = unsent(run.space());
+  const socket = await connect();
+  const space = await rebuiltAndNotified(run);
+  expect(hinted(socket)).toEqual(space.head());
+  restart();
+  asked.length = 0;
+  const heard = socket.sent.length;
+  await shard().notify(late);
+  expect([asked, socket.sent.slice(heard)]).toEqual([['latest'], []]);
+});
