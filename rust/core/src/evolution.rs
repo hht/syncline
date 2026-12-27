@@ -6,7 +6,7 @@
 
 use crate::effects::Effects;
 use crate::error::Error;
-use crate::shadow_tables::drop_shadow;
+use crate::shadow_tables::{drop_respelled, drop_shadow};
 use crate::sql::{column_names, quote};
 use crate::tables::Table;
 use crate::unknown_rows::UnknownRows;
@@ -169,9 +169,27 @@ pub fn returning(db: &rusqlite::Connection, space: &str, names: &[String]) -> ru
     Ok(back)
 }
 
+/// Drops the records and shadow tables kept of the tables in `names`, just declared, under another case: the app dropped the table a
+/// release declared so, and SQLite takes both cases for one table. Names compare exactly wherever a declaration has passed the check
+/// against the stored case, which holds only once nothing keeps the other case. That the table was synced stays recorded ([`returning`]).
+///
+/// # Errors
+/// Database read/write error.
+///
+/// # Panics
+/// Never: table names are always valid JSON.
+fn respell(db: &rusqlite::Connection, names: &[String]) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM _syncline_declared WHERE EXISTS (SELECT 1 FROM json_each(?) WHERE value = name COLLATE NOCASE AND value <> name)",
+        [serde_json::to_string(names).expect("table names serialize to JSON")],
+    )?;
+    drop_respelled(db, names)
+}
+
 /// Updates declared table list for `space` (private space is empty string), taking each table from any space that declared it before, and wiping the rows of [`returning`] tables before they are
 /// readable (an owner switch while they were out of sync could not reach them); returns whether a full refetch is required (some were wiped).
 pub fn redeclare(db: &rusqlite::Connection, effects: &mut Effects, space: &str, names: &[String]) -> Result<bool, Error> {
+    respell(db, names)?;
     let back = returning(db, space, names)?;
     let unknown = UnknownRows::new(space);
     for name in &back {
