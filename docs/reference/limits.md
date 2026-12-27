@@ -112,7 +112,7 @@ Past either one, the cloud closes the connection with 1013. The device retries l
 
 ### Connections
 
-A private space accepts 32 concurrent connections (`connections`). A new connection closes the oldest one, and that device waits a random time up to 30 seconds before reconnecting. Devices beyond the limit that stay online take turns.
+A private space accepts 32 concurrent connections (`connections`). A new connection closes those whose token has expired, then, past the limit, the oldest one, and that device waits a random time up to 30 seconds before reconnecting. Devices beyond the limit that stay online take turns.
 
 ### Held writes
 

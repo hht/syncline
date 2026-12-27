@@ -160,16 +160,16 @@ export class Server<S extends Socket> {
     this.#sockets.acceptWebSocket(socket);
     socket.serializeAttachment({ expiresAt, acceptedAt: Date.now() } satisfies Attachment);
     // Rejects expired auth forwarded by ingress without sending catch-up.
-    if (this.#closeExpired(socket)) return;
+    if (!this.#live(socket)) return;
     if (this.schemaConflict(fingerprint)) return closeSocket(this.#events, socket, schemaMismatch, 'schema');
     // Refused before the limit applies, so a socket that never opens closes no other.
     if (!cookie) return closeSocket(this.#events, socket, pullNeeded, 'no cookie');
     // Cookie is off current history: incremental catch-up cannot chain; client must full-pull over HTTP (Connect in TLA+ models).
     if (!this.#space.onHistory(cookie)) return closeSocket(this.#events, socket, pullNeeded, 'not on history');
-    // Enforces connections limit: excess connections usually stem from unclean disconnects; closes oldest accepted sockets.
+    // Enforces connections limit: excess connections usually stem from unclean disconnects; closes expired sockets, then the oldest accepted.
     // getWebSockets in workerd returns newest-to-oldest, so reversing preserves FIFO order when timestamps match.
     // @see https://github.com/cloudflare/workerd/blob/v1.20261012.1/src/workerd/io/legacy-hibernation-manager.c%2B%2B
-    const others = this.#sockets.getWebSockets().filter((other) => other !== socket && other.readyState === WebSocket.OPEN);
+    const others = this.#sockets.getWebSockets().filter((other) => other !== socket && this.#live(other));
     const excess = others.length + 1 - this.#connections;
     if (excess > 0)
       for (const { stale } of others
@@ -198,8 +198,7 @@ export class Server<S extends Socket> {
    * Sockets closed by cloud (e.g. rejected on accept with 4000) ignore incoming messages (HandlePush accepts pushes only from active connections).
    */
   receive(socket: S, message: string) {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    if (this.#closeExpired(socket)) return;
+    if (!this.#live(socket)) return;
     this.#announce((running) => this.#push(socket, message, running));
   }
 
@@ -325,8 +324,7 @@ export class Server<S extends Socket> {
 
   /** Sends text to all open, unexpired sockets, closing expired connections. */
   #send(text: string) {
-    for (const socket of this.#sockets.getWebSockets())
-      if (socket.readyState === WebSocket.OPEN && !this.#closeExpired(socket)) socket.send(text);
+    for (const socket of this.#sockets.getWebSockets()) if (this.#live(socket)) socket.send(text);
   }
 
   /**
@@ -361,10 +359,11 @@ export class Server<S extends Socket> {
     return fitsBytes(text, this.#socketLimit) ? text : undefined;
   }
 
-  /** Closes socket with expired if auth timestamp has passed, returning true if closed. */
-  #closeExpired(socket: S) {
-    if (Date.now() < (socket.deserializeAttachment() as Attachment).expiresAt) return false;
+  /** Whether socket is open with its auth timestamp ahead; closes it with expired once that has passed. */
+  #live(socket: S) {
+    if (socket.readyState !== WebSocket.OPEN) return false;
+    if (Date.now() < (socket.deserializeAttachment() as Attachment).expiresAt) return true;
     closeSocket(this.#events, socket, expired, 'expired');
-    return true;
+    return false;
   }
 }
