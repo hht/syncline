@@ -12,9 +12,9 @@
 //! Subscriptions change with tokens: cloud replans from cookie and landed subscription for the
 //! new subscription; if the returned subscription differs from staged chunks, the stage is cleared.
 //! Connection messages carry that connection's subscription, and differing from landed triggers pull.
-//! Connection pokes apply only when not pulling, stage is empty, base matches local cookie exactly,
+//! Connection pokes apply only when not pulling, stage is empty, base is at or before local cookie,
 //! and subscriptions match; pokes not newer than local cookie are skipped; others (pull in flight,
-//! cookie mismatch, shard hints) record target position (version and incarnation, memory-only),
+//! base past local cookie, shard hints) record target position (version and incarnation, memory-only),
 //! which drives chained pulls; new pull requests carry the target as floor (version and incarnation:
 //! fresh cache key avoiding older chunks or chunks from previous incarnation), matching Outgoing in model/Shared.tla.
 //! Incarnation is a random nonce generated when space is created (changes upon rebuild, version resets

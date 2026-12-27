@@ -68,6 +68,7 @@ Details for [Models and model checking](model.md): intentionally injecting any o
 - Subsequent pull requests computed before current round watermark (i.e. cache keys exclude watermark) (`MCSharedRule`: S1)
 - Notices compare only version without incarnation (`MCSharedRebuild`: S1)
 - Notices do not check base (`MCSharedRebuild`: S1)
+- Apply a notice ending before the cookie, which goes back to it (`MCSharedRebuild`: S1)
 - Apply notices while staged chunks exist (`MCSharedRebuild`: S1)
 - Apply notices while pulls are in flight, and omit comparing pull results against cursor (`MCSharedRebuild`: S1)
 - Devices ignore hints (`MCLiveShared`: S2)
@@ -94,6 +95,7 @@ Details for [Models and model checking](model.md): intentionally injecting any o
 - Send empty catch-up chained onto device cookie when head version cannot be queried (`MCFanoutLive`: `CatchesUp`)
 - Shard acknowledgments adopt head instead of reverting to persisted version after shared space actor restart (`MCFanout`: S2)
 - Not reported: rows sent to a connection that does not hold everything before the round (`base > cThrough` removed from `PushAll`). It takes three writes and four faults, past what exhaustive search finishes, and 126,000 random walks of 80 steps did not meet it. The rule is proven instead (`proofs/Thm/Push/Rules.lean`), and `test/cloud/broadcast-random.test.ts` fails without it.
+- Not reported: the device applying a notice from a base past its cookie, or one ending before it (either comparison removed from `Deliver`). This model holds no rows, and `Shared.tla` reports both, above.
 - Tokens never expire (`Expire` removed; `MCFanoutLate`: `CatchesUp`; a round the fanout gave up on reaches the shard after a reset, moves its known version back, and the hint it pushes to a device whose catch-up was lost names a version the device then holds, so nothing tells it about the latest)
 
 ## Schedule (`Schedule.tla`)

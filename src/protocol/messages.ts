@@ -54,7 +54,7 @@ export type KeyRange = { key: string[]; after?: Record<string, Value>; until?: R
 
 /**
  * Notification or final pull chunk carrying a patch of operations up to a commit cookie.
- * Requires device cookie to match base. Reports lmids for confirmed mutations.
+ * Requires device cookie to match base; a notification in a shared space applies past base too. Reports lmids for confirmed mutations.
  * In a shared space, next allows resuming pulls if intermediate cached chunks were overtaken, and landed encodes the applied subscription.
  */
 export type Poke = {

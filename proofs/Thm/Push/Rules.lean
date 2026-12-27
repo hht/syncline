@@ -9,7 +9,9 @@ import Spec.Push
 3. What a connection holds never goes back within an incarnation (`never_back`).
 4. A round with rows that starts no later than what the connection holds costs no pull: it sends its rows, or nothing when none is
    relevant (`no_hint`).
-5. What is news is told: a round sends its rows or a hint, each naming its version, or nothing only when the connection held everything
+5. Rows of a round that joins land on a device at any version from the last one pushed to its connection up to before the round's (`lands`),
+   so what other subscriptions wrote before its last pull never costs it another.
+6. What is news is told: a round sends its rows or a hint, each naming its version, or nothing only when the connection held everything
    before it and it holds nothing relevant (`told`); a catch-up sends a message naming its version, a hint unless the shared space
    answered (`caught_up`).
 
@@ -167,7 +169,23 @@ theorem no_hint (p : Pushed) (r : Round) (joined : joins p r = true) (rows : r.r
   · simp only [Bool.and_self, ite_true]
     split <;> simp
 
-/-- Rule 5: of a round that is news, a connection hears its version, unless it joins and holds nothing relevant. -/
+/-- Rule 5: rows of a round that joins land on a device anywhere from the last version pushed to its connection up to before the round's, as a
+pull leaves it that landed what other subscriptions wrote since. -/
+theorem lands {p : Pushed} {r : Round} {m : Message} (joined : joins p r = true) (rows : r.rows = true)
+    (sent : (push relevant (some p) r).1 = some m) {d : Device} (same : d.incarnation = p.incarnation) (low : p.last ≤ d.cookie)
+    (high : d.cookie < r.version) : (d.land m).cookie = r.version := by
+  have inc : p.incarnation = r.incarnation := by simp [joins] at joined; exact joined.1
+  simp only [push, joined, rows] at sent
+  split at sent
+  · simp at sent
+  · simp only [Bool.and_self, ite_true] at sent
+    split at sent
+    · simp at sent
+    · simp only [Option.some.injEq] at sent
+      subst sent
+      simp [Device.land, same, inc, low, high]
+
+/-- Rule 6: of a round that is news, a connection hears its version, unless it joins and holds nothing relevant. -/
 theorem told {p : Option Pushed} {r : Round} (isNews : news p r.incarnation r.version = true) :
     (push relevant p r).1 = some (.hint r.incarnation r.version) ∨
     (∃ base c, (push relevant p r).1 = some (.rows r.incarnation base r.version c)) ∨
@@ -185,7 +203,7 @@ theorem told {p : Option Pushed} {r : Round} (isNews : news p r.incarnation r.ve
       · simp
     · simp [joined]
 
-/-- Rule 5: a catch-up that is news names its version, in a hint unless the shared space answered. -/
+/-- Rule 6: a catch-up that is news names its version, in a hint unless the shared space answered. -/
 theorem caught_up {p : Option Pushed} {cookie i v : Nat} {answered : Bool} (isNews : news p i v = true) :
     (catchUp p cookie i v answered).1 = some (.hint i v) ∨
     answered = true ∧ cookie = v ∧ (catchUp p cookie i v answered).1 = some (.rows i v v []) := by

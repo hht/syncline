@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { expired, pullNeeded } from '../../src/protocol/messages.ts';
+import { project } from '../support/test-cabinet.ts';
 import { RecordingSocket } from '../support/test-sockets.ts';
 import { last, setup, subscriptions, unsent } from './test-broadcast.ts';
 
@@ -72,6 +73,30 @@ test('the answer to a connecting device catches up that connection only: a round
   expect(last(await connect('admin'))).toMatchObject({ cookie: round.cookie, patch: [] });
   await shard().notify(round);
   expect(last(earlier)).toMatchObject({ base: cabinet.cookie(), cookie: round.cookie, patch: [{ row: { id: 'p2' } }] });
+});
+
+test('a device whose pull landed writes of other subscriptions too takes later rounds from the connection, without pulling for each', async () => {
+  const { space, cabinet, shard, commit, connect, pullAll, projects } = await setup();
+  const socket = await connect();
+  await cabinet.notified(last(socket), false);
+  const heard = () => cabinet.notified(JSON.parse(socket.sent.at(-1) ?? ''), false);
+  // A round too large to send becomes a hint, and another subscription's write lands before the pull it sets off
+  const base = space().head();
+  space().mutate((tx) => tx.upsert(project, { id: 'p2', status: 'published' }), 0);
+  await shard().notify(space().round(0, base));
+  await heard();
+  await commit('secret', 'draft');
+  await pullAll();
+  expect(cabinet.behind()).toBe(false);
+  // The next round starts past the device, which is past the last change the shard told it of
+  await commit('secret', 'draft');
+  for (const id of ['p3', 'p4', 'p5']) {
+    await commit(id);
+    await heard();
+    expect([cabinet.behind(), cabinet.cookie()], id).toEqual([false, space().head()]);
+    await commit('secret', 'draft');
+  }
+  expect(projects().map(({ id }) => id)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
 });
 
 test('a connection whose token expires while its catch-up query is out closes as expired, with no catch-up', async () => {

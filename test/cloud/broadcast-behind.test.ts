@@ -5,7 +5,7 @@ import { RecordingSocket } from '../support/test-sockets.ts';
 import { cookieOf } from './test-fanout.ts';
 
 // Verifies that a connection the shard left behind is sent no rows past the changes it missed, but a hint, whatever left it behind: its
-// device lands rows based on its cookie, so it would lose those changes and never know.
+// device lands rows based at or before its cookie, so it would lose those changes and never know.
 
 beforeEach(() => void vi.stubGlobal('reportError', () => undefined));
 afterEach(() => void vi.unstubAllGlobals());

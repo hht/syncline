@@ -14,6 +14,9 @@ import Thm.Push.Rules
 /-- info: 'Push.no_hint' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Push.no_hint
 
+/-- info: 'Push.lands' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Push.lands
+
 /-- info: 'Push.told' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Push.told
 

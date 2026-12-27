@@ -63,7 +63,7 @@ impl Point {
 /// Confirmed sequence numbers per client from the cloud.
 pub type Lmids = std::collections::HashMap<String, i64>;
 
-/// Notification and final pulled chunk: applied only when the device cookie matches `base`; `lmids` records the processed mutation sequence number per client. Chunked final responses include the request `cursor`.
+/// Notification and final pulled chunk: applied only when the device cookie matches `base` (in shared spaces, a notification also past `base`); `lmids` records the processed mutation sequence number per client. Chunked final responses include the request `cursor`.
 /// `space` is the boundary-verified space identity (for private spaces), `held` contains mutations held by the cloud after `base`, and `checksum` contains range checksums for this version when requested.
 /// Shared space final chunks additionally carry `seen` (see `Chunk`), `next`, and `landed` (opaque subscription tokens saved on write and echoed back on pull);
 /// all shared space messages carry `sub` (subscription fingerprint) and `incarnation` (space incarnation).
