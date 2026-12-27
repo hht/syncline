@@ -166,7 +166,8 @@ export class Exports {
    */
   chore(key: string, started: number): Chore | undefined {
     const name = key.slice(this.#prefix.length);
-    const exporter = key.startsWith(this.#prefix) ? this.#exports[name] : undefined;
+    // Own names only: an exporter removed since may have been named as something every object inherits, such as toString
+    const exporter = key.startsWith(this.#prefix) && Object.hasOwn(this.#exports, name) ? this.#exports[name] : undefined;
     return (
       exporter && {
         run: () => this.#exportTo(exporter, started),

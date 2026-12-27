@@ -65,3 +65,13 @@ test('a failed export backs off from its delay, and from at least a second', () 
     { base: 60_000, max: 3_600_000 },
   ]);
 });
+
+test('the scheduled task of an exporter removed since is none of the exporters left, also when it was named as something every object inherits', () => {
+  const left = new Exports(context, { exporters: { stats: exporter } });
+  expect(['stats', 'toString', 'constructor', 'gone'].map((name) => left.chore(`syncline:export:${name}`, 0) !== undefined)).toEqual([
+    true,
+    false,
+    false,
+    false,
+  ]);
+});
