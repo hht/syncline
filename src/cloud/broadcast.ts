@@ -150,6 +150,7 @@ export class Broadcast<S extends Socket> {
     const latest = await this.#ask(this.#known && pointOf(this.#known)).catch((error: unknown) => void report(error));
     const point = latest ?? this.#known;
     if (!point || socket.readyState !== WebSocket.OPEN) return;
+    if (Date.now() >= expiresAt) return closeSocket(this.#events, socket, expired, 'expired');
     const attachment = socket.deserializeAttachment() as Attachment;
     // Rounds that arrived while querying already brought the connection here or further; skip catch-up.
     if (!isNews(pointOf(point), attachment.pushed)) return;

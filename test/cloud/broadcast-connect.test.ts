@@ -73,3 +73,16 @@ test('the answer to a connecting device catches up that connection only: a round
   await shard().notify(round);
   expect(last(earlier)).toMatchObject({ base: cabinet.cookie(), cookie: round.cookie, patch: [{ row: { id: 'p2' } }] });
 });
+
+test('a connection whose token expires while its catch-up query is out closes as expired, with no catch-up', async () => {
+  const { shard, cabinet, restart, events } = await setup();
+  restart();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const socket = new RecordingSocket();
+  const accepting = shard().accept(socket, cabinet.cookie(), Date.now() + 1000, subscriptions.public);
+  vi.setSystemTime(Date.now() + 1000);
+  await accepting;
+  vi.useRealTimers();
+  expect([socket.sent, socket.closed]).toEqual([[], [expired]]);
+  expect(events).toEqual([{ type: 'connection.closed', code: expired, reason: 'expired' }]);
+});

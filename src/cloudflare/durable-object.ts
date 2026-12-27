@@ -162,6 +162,8 @@ export class SpaceObject<Env = unknown> extends ScheduledObject<Env> {
     if (schema) return new Response(schema, { status: schemaConflict, headers: { 'Content-Type': 'application/json' } });
     const body = await textWithin(request, pullBytes);
     if (body === undefined) return new Response(null, { status: 413 });
+    // The body may take past the token's expiry to arrive: refused as the entry refuses a pull sent then
+    if (Date.now() >= expires) return new Response(null, { status: 401 });
     let pull: PullRequest;
     try {
       pull = parsePullBody(body);
