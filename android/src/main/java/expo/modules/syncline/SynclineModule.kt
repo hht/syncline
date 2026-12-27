@@ -20,6 +20,8 @@ class SynclineModule : Module() {
   /** Active database handles keyed by JavaScript handle ID; mutations and access are synchronized on handles. */
   private val handles = HashMap<Int, Long>()
   private var next = 0
+  /** Whether the app context is going, as on a reload, which frees what sending needs once the module is told; synchronized on handles. */
+  private var destroyed = false
 
   override fun definition() = ModuleDefinition {
     Name("Syncline")
@@ -30,6 +32,8 @@ class SynclineModule : Module() {
       val id = synchronized(handles) {
         next += 1
         handles[next] = handle
+        // JavaScript may still open a database as the context goes: left running, it would hold the file from the next context
+        if (destroyed) SynclineNative.shutdown(handle)
         next
       }
       val release = {
@@ -38,11 +42,15 @@ class SynclineModule : Module() {
       }
       try {
         thread(name = "syncline-reader") {
-          while (true) {
-            val data = SynclineNative.next(handle) ?: break
-            sendEvent("message", mapOf("handle" to id, "data" to data))
+          try {
+            while (true) {
+              val data = SynclineNative.next(handle) ?: break
+              // Under the lock, so the context waits for a message being sent; sending only queues it for JavaScript
+              synchronized(handles) { if (!destroyed) sendEvent("message", mapOf("handle" to id, "data" to data)) }
+            }
+          } finally {
+            release()
           }
-          release()
         }
       } catch (refused: Throwable) {
         // Out of threads or memory (an OutOfMemoryError): a handle no one reads would hold the database file, and every later open
@@ -62,7 +70,10 @@ class SynclineModule : Module() {
     }
 
     OnDestroy {
-      synchronized(handles) { handles.values.forEach(SynclineNative::shutdown) }
+      synchronized(handles) {
+        destroyed = true
+        handles.values.forEach(SynclineNative::shutdown)
+      }
     }
   }
 
