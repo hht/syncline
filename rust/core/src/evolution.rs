@@ -285,6 +285,10 @@ pub fn redeclare(db: &rusqlite::Connection, effects: &mut Effects, space: &str, 
         effects.touch(name);
         unknown.clear(db, Some(name), None)?;
     }
+    // The same tables as last time, as at most opens: writing them again would cost each a commit, which waits for the disk
+    if declared(db, space)?.into_iter().collect::<HashSet<_>>() == names.iter().cloned().collect() {
+        return Ok(!back.is_empty());
+    }
     db.execute("DELETE FROM _syncline_declared WHERE space = ?", [space])?;
     for name in names {
         // A table has one owning space: the space it left (possibly unopened this session) must treat it as returning if it takes it back

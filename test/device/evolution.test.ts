@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, type SQLiteTable, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { expect, test } from 'vitest';
 import { Space } from '../../src/cloud/space.ts';
 import { PendingWritesError } from '../../src/expo/errors.ts';
@@ -175,4 +175,29 @@ test('app rolled back to release with fewer columns, cloud column is non-null wi
   const storage = deviceStorage('CREATE TABLE workbook (id TEXT PRIMARY KEY, note TEXT, stars INTEGER DEFAULT 0)');
   const rolledBack = new Device(storage, [workbook]);
   expect(rolledBack.private.judge(JSON.stringify({ declaration: declare([withStars]), retired: [] }))).toBeUndefined();
+});
+
+test('opening a database whose declarations did not change writes nothing, for the private space and shared ones: every commit waits for the disk', async () => {
+  const note = sqliteTable('note', { id: text().primaryKey(), body: text() });
+  const label = sqliteTable('label', { id: text().primaryKey(), name: text() });
+  const storage = deviceStorage();
+  /** Rows changed and schema changes made so far. */
+  const written = () => {
+    const [row] = storage.sql.exec('SELECT total_changes() + schema_version AS n FROM pragma_schema_version').toArray();
+    return Number(row?.n);
+  };
+  const open = async (privately: SQLiteTable[], shared: SQLiteTable[]) => {
+    const before = written();
+    const device = new Device(storage, privately);
+    await device.shared('cabinet', shared).opened();
+    device.close();
+    return written() - before;
+  };
+  expect(await open([note], [label])).toBeGreaterThan(0);
+  expect(await open([note], [label])).toBe(0);
+  // A table the shared space no longer declares, then one that moves to it
+  expect(await open([note], [])).toBeGreaterThan(0);
+  expect(await open([], [note])).toBeGreaterThan(0);
+  expect(storage.sql.exec('SELECT space, name FROM _syncline_declared').toArray()).toEqual([{ space: 'cabinet', name: 'note' }]);
+  expect(await open([], [note])).toBe(0);
 });
