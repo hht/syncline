@@ -59,7 +59,8 @@ const askInterval = 5000;
  * Default number of broadcast shards. Every server write calls each shard and waits for all of them, so the default stays small:
  * about 16,000 connections at 1,000 per shard. Measured on Cloudflare, a one-row write took 38 ms with 16 shards and 259 ms with
  * 128, and a round reaching all the connections of one shard added 20 ms to the write at 250 connections, 40 ms at 500, and 72 ms
- * at 1,000. A round reaching none of them, measured under 10 ms, since writes the record of each, about doubling its CPU in the shard.
+ * at 1,000. A round reaching none of them added 6 to 13 ms at 1,000, and 35 to 43 ms with subscriptions near their size limit, as it
+ * writes the record of each.
  */
 export const defaultShards = 16;
 
