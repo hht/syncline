@@ -71,7 +71,10 @@ export function judge(language: keyof typeof thresholds, report: string, files: 
     const ratio = total(files, metric);
     const minimum = thresholds[language][metric];
     lines.push(`  ${metric} ${percent(ratio).toFixed(2)}% (${ratio.hit}/${ratio.found}), minimum ${minimum}%`);
-    if (percent(ratio) < minimum)
+    // Nothing measured, as when no source path matched, must not pass as fully covered
+    if (ratio.found === 0)
+      problems.push({ file: report, line: 1, rule: 'coverage', message: `${language} ${metric}: the report holds none` });
+    else if (percent(ratio) < minimum)
       problems.push({
         file: report,
         line: 1,

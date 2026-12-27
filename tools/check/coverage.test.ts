@@ -55,3 +55,10 @@ test('fails each metric below its threshold and lists files by uncovered lines, 
   ]);
   expect(failing.lines.slice(3)).toEqual(['  rust/b.rs (3): 1-3', '  rust/a.rs (1): 4']);
 });
+
+test('fails a report holding no lines or no branches: nothing was measured', () => {
+  expect(judge('Rust', 'rust.lcov', []).problems.map(({ message }) => message)).toEqual([
+    'Rust lines: the report holds none',
+    'Rust branches: the report holds none',
+  ]);
+});
