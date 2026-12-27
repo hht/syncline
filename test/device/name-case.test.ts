@@ -215,6 +215,15 @@ test('of a table recorded under two cases, retiring keeps the local-only rows, a
   expect(ids(storage, 'item')).toContain('mine');
 });
 
+test('a table turned local-only leaves nothing of a download a space had begun of it under another case', async () => {
+  const { storage, device } = await withDrawer();
+  await device.shared('attic', [Item], 'admin').receive({ base: null, next: 'more', patch: [clear, put('Item', 'i1')] });
+  device.close();
+  storage.sql.exec('DROP TABLE Item');
+  new Device(storage, tables, { owner: 'alice', localOnly: [item] }).close();
+  expect(storage.sql.exec("SELECT name FROM sqlite_schema WHERE name LIKE '%shadow_item'").toArray()).toEqual([]);
+});
+
 test('a shared space switching owner and declaring under another case a table of the app leaves its rows', async () => {
   const { storage, open, device } = await withDrawer('CREATE TABLE Item (id TEXT PRIMARY KEY)', "INSERT INTO Item VALUES ('d1')");
   device.close();
