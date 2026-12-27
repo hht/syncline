@@ -30,7 +30,8 @@
 (* survive). A round chains when its base is at most known, or, with known *)
 (* unknown, when the round is not empty: chained rounds advance known and  *)
 (* push chained notices to connections whose subscriptions intersect       *)
-(* touched buckets. A round that does not chain waits for the shard's query*)
+(* touched buckets, if they hold everything relevant through its base, and *)
+(* hints if not. A round that does not chain waits for the shard's query*)
 (* for the latest version, then pushes hints to all connections at the     *)
 (* answer, records it as known, and only then acknowledges. Queries answer *)
 (* with the latest version when they complete; a shard reuses its last     *)
@@ -87,6 +88,7 @@ VARIABLES
     dPhase,     \* "asking" connected and waiting for catch-up / "open" catch-up done or lost
     cCookie,    \* Cookie the device's connection carried (0 once catch-up ends: read only while waiting for it)
     cPushed,    \* Last version pushed to this device connection (Unknown: nothing pushed yet)
+    cThrough,   \* Version through which nothing relevant to the connection was left out since cPushed (Unknown: nothing pushed yet)
     chan,       \* In-flight messages pushed from shard to device
     aSeen,      \* Highest version received by the resident device
     dCookie, dWant, dInflight, dIssued,
@@ -95,7 +97,7 @@ VARIABLES
     faults, conns
 
 shard == <<known, asked, held, asking>>
-conn == <<dShard, dPhase, cCookie, cPushed, chan, aSeen, gaps>>
+conn == <<dShard, dPhase, cCookie, cPushed, cThrough, chan, aSeen, gaps>>
 dev == <<dCookie, dWant, dInflight, dIssued, wasted>>
 vars == <<touched, cur, conf, sent, late, shard, conn, dev, faults, conns>>
 
@@ -105,23 +107,30 @@ Wide(lo, hi) == \E v \in lo + 1..hi : touched[v].wide
 \* Latest version relevant to subscription S
 RelLatestOf(S) == Max({0} \cup {v \in 1..Latest : touched[v].b \cap S # {} \/ touched[v].wide})
 
-\* Shard s pushes round (base, v] to its connections: hints push to every connection; notices push only when subscription intersects bk, chaining onto the previous version pushed to this connection (hints pushed if nothing pushed yet);
-\* connections already at or past v are skipped. A notice whose round starts past the connection's previous version misses what changed in between (gaps)
+\* Version v was pushed to the device's connection
+Pushed(v) == cPushed' = v /\ cThrough' = v
+
+\* Shard s pushes round (base, v] to its connections, skipping one that holds v already: hints push to every connection. Rows go only to a
+\* connection holding everything relevant through base, whose own record says so whatever the shard forgot: a notice chaining onto the
+\* previous version pushed to it if its subscription intersects bk, else nothing but the record that it holds v; any other gets a hint. A
+\* notice whose round starts past the connection's previous version misses what changed in between (gaps)
 PushAll(s, base, v, bk, hint) ==
-    /\ IF dShard = s /\ v > cPushed /\ (hint \/ bk \cap Sub # {})
-       THEN /\ chan' = Append(chan, IF hint \/ cPushed = Unknown THEN Hint(v) ELSE Notice(cPushed, v))
-            /\ cPushed' = v
-            /\ gaps' = IF ~hint /\ cPushed # Unknown /\ base > cPushed /\ (TouchedIn(cPushed, base) \cap Sub # {} \/ Wide(cPushed, base))
-                       THEN gaps + 1 ELSE gaps
-       ELSE UNCHANGED <<chan, cPushed, gaps>>
+    /\ IF dShard = s /\ v > cThrough
+       THEN IF hint \/ cPushed = Unknown \/ base > cThrough
+            THEN chan' = Append(chan, Hint(v)) /\ Pushed(v) /\ UNCHANGED gaps
+            ELSE IF bk \cap Sub # {}
+            THEN /\ chan' = Append(chan, Notice(cPushed, v)) /\ Pushed(v)
+                 /\ gaps' = IF base > cPushed /\ (TouchedIn(cPushed, base) \cap Sub # {} \/ Wide(cPushed, base)) THEN gaps + 1 ELSE gaps
+            ELSE cThrough' = v /\ UNCHANGED <<chan, cPushed, gaps>>
+       ELSE UNCHANGED <<chan, cPushed, cThrough, gaps>>
     /\ aSeen' = IF s = ResShard /\ (hint \/ bk \cap ResSub # {}) THEN Max({aSeen, v}) ELSE aSeen
 
 \* Catch-up message for the device's connection at k (scoped to this connection): if nothing pushed yet, an empty catch-up when k is a
 \* query answer (`answered`) equal to the connection's cookie, else a hint; if already pushed, a hint only when k is newer
 CatchupWith(k, answered) ==
-    /\ IF cPushed = Unknown \/ k > cPushed
-       THEN chan' = Append(chan, IF answered /\ cPushed = Unknown /\ k = cCookie THEN Notice(cCookie, cCookie) ELSE Hint(k)) /\ cPushed' = k
-       ELSE UNCHANGED <<chan, cPushed>>
+    /\ IF k > cThrough
+       THEN chan' = Append(chan, IF answered /\ cPushed = Unknown /\ k = cCookie THEN Notice(cCookie, cCookie) ELSE Hint(k)) /\ Pushed(k)
+       ELSE UNCHANGED <<chan, cPushed, cThrough>>
     /\ dPhase' = "open"
 
 \* Acknowledgment of round r by shard s: cur advances to the round's version; conf advances once all shards acknowledge the latest version
@@ -132,7 +141,7 @@ Ack(s, r) ==
 Init ==
     /\ touched = <<>> /\ cur = [s \in Shards |-> Unknown] /\ conf = Unknown /\ sent = [s \in Shards |-> NoRound] /\ late = [s \in Shards |-> NoRound]
     /\ known = [s \in Shards |-> Unknown] /\ asked = [s \in Shards |-> Unknown] /\ held = [s \in Shards |-> FALSE] /\ asking = [s \in Shards |-> FALSE]
-    /\ dShard = NoShard /\ dPhase = "open" /\ cCookie = 0 /\ cPushed = Unknown /\ chan = <<>> /\ aSeen = 0 /\ gaps = 0
+    /\ dShard = NoShard /\ dPhase = "open" /\ cCookie = 0 /\ cPushed = Unknown /\ cThrough = Unknown /\ chan = <<>> /\ aSeen = 0 /\ gaps = 0
     /\ dCookie = 0 /\ dWant = 0 /\ dInflight = Unknown /\ dIssued = 0 /\ wasted = 0
     /\ faults = 0 /\ conns = 0
 
@@ -153,8 +162,8 @@ Send(s) ==
 
 \* Chaining rule: a round chains onto known, or, with known unknown, when it is not empty. A shard that lost known (reset or eviction)
 \* still chains a non-empty round: its base is a version the shard acknowledged before (cur only advances on acknowledgment, and
-\* restarts roll it back), so every connection already holds what came before it; only the empty round of a fresh fanout (base = v,
-\* possibly ahead of what the shard processed) cannot chain
+\* restarts roll it back), so its connections hold what came before it, but for one whose catch-up was lost, which its own record tells
+\* (cThrough); only the empty round of a fresh fanout (base = v, possibly ahead of what the shard processed) cannot chain
 Chains(s, r) == IF known[s] = Unknown THEN r.b < r.v ELSE r.b <= known[s]
 
 \* Round reaches shard s and chains: pushes if newer than known; `ack` says whether the acknowledgment reaches the fanout
@@ -165,7 +174,7 @@ ArriveChained(s, ack) ==
        THEN /\ known' = [known EXCEPT ![s] = r.v] /\ PushAll(s, r.b, r.v, TouchedIn(r.b, r.v), r.many)
             \* An answer below known is never used again (catch-up and rounds need one at or past known): forgotten, so states differing only by it merge
             /\ asked' = [asked EXCEPT ![s] = IF @ < r.v THEN Unknown ELSE @]
-       ELSE UNCHANGED <<known, asked, chan, cPushed, aSeen, gaps>>
+       ELSE UNCHANGED <<known, asked, chan, cPushed, cThrough, aSeen, gaps>>
     /\ IF ack THEN Ack(s, r) /\ UNCHANGED faults ELSE faults < MaxFaults /\ faults' = faults + 1 /\ UNCHANGED <<cur, conf>>
     /\ sent' = [sent EXCEPT ![s] = NoRound]
     /\ UNCHANGED <<touched, late, held, asking, dShard, dPhase, cCookie, conns>> /\ UNCHANGED dev
@@ -185,7 +194,7 @@ ArriveUnchained(s, ack) ==
        \/ /\ ack
           /\ sent' = [sent EXCEPT ![s] = [NoRound EXCEPT !.v = r.v, !.waiting = TRUE]] /\ held' = [held EXCEPT ![s] = TRUE]
           /\ asking' = [asking EXCEPT ![s] = TRUE]
-          /\ UNCHANGED <<known, cur, conf, chan, cPushed, aSeen, gaps, faults>>
+          /\ UNCHANGED <<known, cur, conf, chan, cPushed, cThrough, aSeen, gaps, faults>>
     /\ UNCHANGED <<touched, late, asked, dShard, dPhase, cCookie, conns>> /\ UNCHANGED dev
 
 \* The device's connection to shard s waits for catch-up
@@ -206,9 +215,9 @@ Answer(s) ==
     /\ \E first \in BOOLEAN :
           IF Asking(s) /\ (first \/ ~held[s])
           THEN CatchupWith(Latest, TRUE)
-          ELSE /\ IF held[s] /\ dShard = s /\ Latest > cPushed
-                  THEN chan' = Append(chan, Hint(Latest)) /\ cPushed' = Latest
-                  ELSE UNCHANGED <<chan, cPushed>>
+          ELSE /\ IF held[s] /\ dShard = s /\ Latest > cThrough
+                  THEN chan' = Append(chan, Hint(Latest)) /\ Pushed(Latest)
+                  ELSE UNCHANGED <<chan, cPushed, cThrough>>
                /\ dPhase' = IF Asking(s) THEN "open" ELSE dPhase
     /\ cCookie' = IF Asking(s) THEN 0 ELSE cCookie
     /\ UNCHANGED <<touched, late, dShard, gaps, faults, conns>> /\ UNCHANGED dev
@@ -220,8 +229,8 @@ QueryFail(s) ==
     /\ asking' = [asking EXCEPT ![s] = FALSE] /\ held' = [held EXCEPT ![s] = FALSE]
     /\ sent' = IF sent[s].waiting THEN [sent EXCEPT ![s] = NoRound] ELSE sent
     /\ IF Asking(s)
-       THEN IF known[s] # Unknown THEN CatchupWith(known[s], FALSE) ELSE dPhase' = "open" /\ UNCHANGED <<chan, cPushed>>
-       ELSE UNCHANGED <<dPhase, chan, cPushed>>
+       THEN IF known[s] # Unknown THEN CatchupWith(known[s], FALSE) ELSE dPhase' = "open" /\ UNCHANGED <<chan, cPushed, cThrough>>
+       ELSE UNCHANGED <<dPhase, chan, cPushed, cThrough>>
     /\ cCookie' = IF Asking(s) THEN 0 ELSE cCookie
     /\ UNCHANGED <<touched, cur, conf, late, known, asked, dShard, aSeen, gaps, conns>> /\ UNCHANGED dev
 
@@ -240,12 +249,12 @@ ArriveLate(s) ==
             THEN /\ known' = [known EXCEPT ![s] = r.v] /\ PushAll(s, r.b, r.v, TouchedIn(r.b, r.v), r.many)
                  /\ asked' = [asked EXCEPT ![s] = IF @ < r.v THEN Unknown ELSE @]
                  /\ UNCHANGED <<held, asking>>
-            ELSE UNCHANGED <<known, asked, held, asking, chan, cPushed, aSeen, gaps>>
+            ELSE UNCHANGED <<known, asked, held, asking, chan, cPushed, cThrough, aSeen, gaps>>
        ELSE IF asked[s] >= r.v
             THEN /\ known' = [known EXCEPT ![s] = asked[s]] /\ PushAll(s, asked[s], asked[s], {}, TRUE)
                  /\ UNCHANGED <<asked, held, asking>>
             ELSE /\ held' = [held EXCEPT ![s] = TRUE] /\ asking' = [asking EXCEPT ![s] = TRUE]
-                 /\ UNCHANGED <<known, asked, chan, cPushed, aSeen, gaps>>
+                 /\ UNCHANGED <<known, asked, chan, cPushed, cThrough, aSeen, gaps>>
     /\ UNCHANGED <<touched, cur, conf, sent, dShard, dPhase, cCookie, faults, conns>> /\ UNCHANGED dev
 
 \* A round in flight is lost, or its send times out while it waits for the shard's query (the shard still settles it, unacknowledged); the
@@ -266,7 +275,7 @@ ShardReset(s) ==
     /\ sent' = IF sent[s].waiting THEN [sent EXCEPT ![s] = NoRound] ELSE sent
     /\ dPhase' = IF Asking(s) THEN "open" ELSE dPhase
     /\ cCookie' = IF Asking(s) THEN 0 ELSE cCookie
-    /\ UNCHANGED <<touched, cur, conf, late, dShard, cPushed, chan, aSeen, gaps, conns>> /\ UNCHANGED dev
+    /\ UNCHANGED <<touched, cur, conf, late, dShard, cPushed, cThrough, chan, aSeen, gaps, conns>> /\ UNCHANGED dev
 
 \* Shared space restart (deploy, memory eviction): rounds in flight are forgotten (rounds waiting for a shard's query still settle there,
 \* unacknowledged; rounds not yet arrived are lost or arrive late), and per-shard acknowledged versions roll back to persisted conf
@@ -284,9 +293,9 @@ Connect(s) ==
     /\ conns' = conns + 1
     /\ dShard' = s
     /\ \/ /\ asked[s] # Unknown /\ asked[s] >= known[s]
-          /\ chan' = Append(chan, IF asked[s] = dCookie THEN Notice(dCookie, dCookie) ELSE Hint(asked[s])) /\ cPushed' = asked[s]
+          /\ chan' = Append(chan, IF asked[s] = dCookie THEN Notice(dCookie, dCookie) ELSE Hint(asked[s])) /\ Pushed(asked[s])
           /\ dPhase' = "open" /\ UNCHANGED <<cCookie, asking>>
-       \/ /\ dPhase' = "asking" /\ cCookie' = dCookie /\ cPushed' = Unknown /\ asking' = [asking EXCEPT ![s] = TRUE]
+       \/ /\ dPhase' = "asking" /\ cCookie' = dCookie /\ Pushed(Unknown) /\ asking' = [asking EXCEPT ![s] = TRUE]
           /\ UNCHANGED chan
     /\ UNCHANGED <<touched, cur, conf, sent, late, known, asked, held, aSeen, gaps, faults>> /\ UNCHANGED dev
 
@@ -294,21 +303,21 @@ Connect(s) ==
 Disconnect ==
     /\ dShard # NoShard /\ conns < MaxConns
     /\ dShard' = NoShard /\ dPhase' = "open" /\ cCookie' = 0 /\ chan' = <<>>
-    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, cPushed, aSeen, gaps, faults, conns>> /\ UNCHANGED dev
+    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, cPushed, cThrough, aSeen, gaps, faults, conns>> /\ UNCHANGED dev
 
 \* Token expiry: the shard closes the connection and the device connects again with a fresh token, without spending the connection budget
 \* (tokens expire indefinitely often). A token outlives catch-up and the delivery of what was pushed: expiry comes only once both are done
 Expire ==
     /\ LateRounds /\ dShard # NoShard /\ dPhase = "open" /\ chan = <<>>
     /\ dShard' = NoShard /\ dPhase' = "open" /\ cCookie' = 0 /\ chan' = <<>> /\ conns' = conns - 1
-    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, cPushed, aSeen, gaps, faults>> /\ UNCHANGED dev
+    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, cPushed, cThrough, aSeen, gaps, faults>> /\ UNCHANGED dev
 
 \* Catch-up deadline: a connection that heard nothing after its catch-up was lost (query failure with nothing known, or shard reset) is
 \* given up, without spending the connection budget (each loss already spends a fault)
 GiveUp ==
     /\ dShard # NoShard /\ dPhase = "open" /\ cPushed = Unknown
     /\ dShard' = NoShard /\ conns' = conns - 1
-    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, dPhase, cCookie, cPushed, chan, aSeen, gaps, faults>> /\ UNCHANGED dev
+    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, dPhase, cCookie, cPushed, cThrough, chan, aSeen, gaps, faults>> /\ UNCHANGED dev
 
 Deliver ==
     /\ dShard # NoShard /\ chan # <<>>
@@ -317,7 +326,7 @@ Deliver ==
           THEN dCookie' = m.cookie /\ UNCHANGED dWant
           ELSE dWant' = Max({dWant, m.cookie}) /\ UNCHANGED dCookie
     /\ chan' = Tail(chan)
-    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, dShard, dPhase, cCookie, cPushed, aSeen, gaps, faults, conns, dInflight, dIssued, wasted>>
+    /\ UNCHANGED <<touched, cur, conf, sent, late, shard, dShard, dPhase, cCookie, cPushed, cThrough, aSeen, gaps, faults, conns, dInflight, dIssued, wasted>>
 
 \* Pull when behind, using target version as floor
 PullStart ==
@@ -355,9 +364,8 @@ Spec == Init /\ [][Next]_vars
 \* Pulls following a hint never receive stale responses below the target version (no redundant pulls). True by construction here (PullDone
 \* answers at or past the floor); the fanout simulation checks the part that can fail: no hint names a version past head
 NoWastedPull == wasted = 0
-\* No missed changes: between the version pushed to this connection and the version known to the shard, no relevant changes were skipped
-Covers == dShard # NoShard /\ cPushed # Unknown /\ known[dShard] # Unknown =>
-              TouchedIn(cPushed, known[dShard]) \cap Sub = {} /\ ~Wide(cPushed, known[dShard])
+\* What a connection's record says is true: nothing relevant lies between the version pushed to it and the version it holds everything through
+Covers == dShard # NoShard /\ cPushed # Unknown => TouchedIn(cPushed, cThrough) \cap Sub = {} /\ ~Wide(cPushed, cThrough)
 \* Every notice carries every relevant change since the version previously pushed to its connection
 Complete == gaps = 0
 \* S2: after backend writes quiesce, the device eventually catches up to its relevant head, and the resident device receives its relevant head

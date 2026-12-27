@@ -9,7 +9,7 @@ import { cookieOf, FanoutCloud, incarnation, pick, shardNames, type Weighted, wh
 // later writes, with or without their acknowledgment, rounds lost on the way, sends timing out while the shard still processes them, shard
 // queries answering late or failing, shard resets, shared space restarts, a device connecting, disconnecting, reading messages, and pulling)
 // and drives the real Fanout and two real Broadcast shards with them. The resident device stays connected to the first shard. After every
-// message a connection receives, it must chain onto the previous one and carry every row of its buckets in between (Covers, Complete),
+// message a connection receives, it must chain onto the previous one and carry every row of its buckets in between (Complete),
 // versions must only grow, and no hint may name a version past head (NoWastedPull); a final phase without writes or faults checks both
 // devices reach their relevant head (CatchesUp).
 // Left to other tests: incarnations other than one (space rebuilds), changing the shard set, and rounds the fanout gave up on arriving late

@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Spec.Push
 import Spec.Retries
 
 /-!
@@ -10,6 +11,9 @@ and these definitions on the same inputs. Functions:
 - `failed`: `{"delays", "last", "count", "started", "now"}` to how the query stands (`Retries.failed`, or `Retries.fresh` when `last` is null).
 - `play`: `{"delays", "limit", "broken", "events", "stop"}` to `[[time, state], ...]`, each run in order with what the query then shows
   (`Retries.play`), the first one at 0. `broken` holds `[from, until]` pairs and `events` `[time, "change" | "again"]` pairs.
+- `push`: `{"relevant", "events"}` to `[message, record]` for each event of a connection (`Push.step`). `relevant` holds
+  `[incarnation, version]` pairs, each event `{"base", "incarnation", "version", "flag"}`: a round carrying rows or not, or, without
+  `base`, a catch-up at the device's `cookie`, answered or not.
 
 `delays` holds the delay before each retry, its last one that of every later retry.
 -/
@@ -48,6 +52,40 @@ def stateName : State → String
   | .failing _ => "failing"
 end Retries
 
+namespace Push
+deriving instance ToJson for Pushed
+
+structure EventInput where
+  base : Option Nat
+  cookie : Nat
+  incarnation : Nat
+  version : Nat
+  flag : Bool
+  deriving FromJson
+
+structure PlayInput where
+  relevant : List (Nat × Nat)
+  events : List EventInput
+  deriving FromJson
+
+def eventOf (e : EventInput) : Event :=
+  match e.base with
+  | some base => .round ⟨e.incarnation, base, e.version, e.flag⟩
+  | none => .catchUp e.cookie e.incarnation e.version e.flag
+
+def messageJson : Message → Json
+  | .rows i base v c => Json.mkObj [("incarnation", i), ("base", base), ("version", v), ("changes", toJson c)]
+  | .hint i v => Json.mkObj [("incarnation", i), ("hint", v)]
+
+/-- Each event's message, null for none, with the record it leaves. -/
+def steps (i : PlayInput) : List Json :=
+  let relevant := fun a b => i.relevant.contains (a, b)
+  let run := i.events.foldl (init := ((none : Option Pushed), ([] : List Json))) fun (p, out) e =>
+    let (m, p') := step relevant p (eventOf e)
+    (p', Json.arr #[(m.map messageJson).getD .null, toJson p'] :: out)
+  run.2.reverse
+end Push
+
 open Retries
 
 def answer (function : String) (input : Json) : Except String Json := do
@@ -62,6 +100,7 @@ def answer (function : String) (input : Json) : Except String Json := do
     let broken := fun now => i.broken.any fun (start, stop) => start ≤ now && now < stop
     let runs := play (delayOf i.delays) i.limit broken i.stop 100000 ((0, .again) :: events) .rows []
     return toJson (runs.reverse.map fun (at_, s) => (at_, stateName s))
+  | "push" => return toJson (Push.steps (← fromJson? input))
   | other => throw s!"unknown function {other}"
 
 partial def loop (stdin stdout : IO.FS.Stream) : IO Unit := do
