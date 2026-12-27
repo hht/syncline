@@ -31,14 +31,16 @@ const task = 'syncline-background-sync';
  */
 const budget = 3 * 60_000;
 
+/** Rejects once `signal` aborts. */
+const aborted = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+
 /**
  * Defines background sync work. The `options` callback provides the database configuration (same as `openSyncline`); returns undefined
  * when signed out to skip the run. Must be called at the top level of a module.
  */
 export function defineBackgroundSync(options: () => OpenOptions | undefined | Promise<OpenOptions | undefined>) {
   defineTask(task, async () => {
-    const opened = await options();
-    if (!opened) return BackgroundTaskResult.Success;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('Background sync timed out')), budget);
     const expiration =
@@ -46,6 +48,9 @@ export function defineBackgroundSync(options: () => OpenOptions | undefined | Pr
         ? addExpirationListener(() => controller.abort(new Error('Operating system reclaimed background time')))
         : undefined;
     try {
+      // The app's callback may wait on something that never answers, such as secure storage while the device is locked
+      const opened = await Promise.race([options(), aborted(controller.signal)]);
+      if (!opened) return BackgroundTaskResult.Success;
       await syncOnce(opened, { signal: controller.signal });
       return BackgroundTaskResult.Success;
     } catch (error) {

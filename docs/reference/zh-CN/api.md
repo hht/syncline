@@ -329,7 +329,7 @@ function useUnsynced() {
 
 | 导出 | 说明 |
 |---|---|
-| `defineBackgroundSync(options)` | 定义一次后台运行同步什么。在应用入口模块的顶层调用它。`options` 是一个返回 `openSyncline` 选项或其 Promise 的函数。它返回 `undefined` 时，这次运行什么都不做。 |
+| `defineBackgroundSync(options)` | 定义一次后台运行同步什么。在应用入口模块的顶层调用它。`options` 是一个返回 `openSyncline` 选项或其 Promise 的函数。它返回 `undefined` 时，这次运行什么都不做；它抛错或超过 3 分钟没有结果时，这次运行失败。 |
 | `startBackgroundSync({ minimumInterval }?)` | 请操作系统唤醒应用来同步，间隔至少 `minimumInterval` 分钟。默认值和最小值：15。 |
 | `stopBackgroundSync()` | 停止后台运行。 |
 

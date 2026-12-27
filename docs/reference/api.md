@@ -327,7 +327,7 @@ It needs `expo-background-task` and `expo-task-manager`, in the versions under [
 
 | Export | Description |
 |---|---|
-| `defineBackgroundSync(options)` | Defines what a background run syncs. Call it at the top level of the app's entry module. `options` is a function returning the options of `openSyncline`, or a Promise of them. A run does nothing when it returns `undefined`. |
+| `defineBackgroundSync(options)` | Defines what a background run syncs. Call it at the top level of the app's entry module. `options` is a function returning the options of `openSyncline`, or a Promise of them. A run does nothing when it returns `undefined`, and fails when it throws or takes longer than 3 minutes. |
 | `startBackgroundSync({ minimumInterval }?)` | Asks the operating system to wake the app to sync, at least `minimumInterval` minutes apart. Default and minimum: 15. |
 | `stopBackgroundSync()` | Stops the background runs. |
 
