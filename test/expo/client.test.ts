@@ -89,3 +89,24 @@ test('an answered call is let go: nothing keeps its promise once the caller drop
   collect();
   expect(answered.deref()).toBeUndefined();
 });
+
+test.for(['breaks', 'closes'] as const)(
+  'a token the app gives once the engine %s is not sent: the call would start another engine',
+  async (end) => {
+    const sent: Call[] = [];
+    const { promise: token, resolve } = Promise.withResolvers<string>();
+    const client = new Client((call) => sent.push(call), { ...options, token: () => token });
+    client.open();
+    client.receive([{ type: 'token', request: 1, channel: '' }]);
+    if (end === 'breaks') client.broken(new Error('crashed'));
+    else {
+      const closing = client.close({ type: 'close' }, () => undefined);
+      client.receive([{ type: 'reply', id: sent.findLast(({ type }) => type === 'close')?.id as number } as never]);
+      await closing;
+    }
+    const before = sent.length;
+    resolve('late');
+    await new Promise((settled) => setTimeout(settled));
+    expect(sent.slice(before)).toEqual([]);
+  },
+);

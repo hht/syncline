@@ -206,7 +206,8 @@ export class Client {
         return console.warn(message.message);
       case 'token':
         // Always found: the core asks tokens only for connected channels, which #spaces recorded first, and #spaces only grows
-        return answerToken((this.#spaces.get(message.channel) as Space).token, message.request, this.#send);
+        // Not sent once the engine broke or closed while the app fetched the token: a call would start a new one
+        return answerToken((this.#spaces.get(message.channel) as Space).token, message.request, (call) => this.#broken || this.#send(call));
       case 'validate':
         return this.#send({ type: 'validated', write: message.write, ...validated(this.#validator, message.rows) });
       case 'broken':
